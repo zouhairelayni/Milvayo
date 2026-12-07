@@ -306,7 +306,8 @@
           }
         ]
       ],
-      "./src/platform/plugins/withSafeAlternateIcons.cjs"
+      "./src/platform/plugins/withSafeAlternateIcons.cjs",
+      "expo-status-bar"
     ]
   }
 }
