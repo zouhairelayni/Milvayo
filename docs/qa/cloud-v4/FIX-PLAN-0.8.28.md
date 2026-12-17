@@ -81,5 +81,21 @@ A batch is done only when its items reach **owner device-verified** (audit secti
 - **Approved additions after the freeze (2026-11-23 "yes to all")**: 0.8.40 restore a deleted task (BUILT), 0.8.41 board rename/archive (BUILT), 0.8.42 board create/delete + new sign-in screen (BUILT, Planner-tested only). Remaining: group/ungroup and linked objects, Canvas comments, projects and governance on v4.
 - 0.8.43 group/ungroup + linked objects (BUILT, Planner-tested only). Remaining: Canvas comments, projects and governance on v4.
 - 0.8.44 Canvas comments (BUILT, Planner-tested only).
-- 0.8.45 governance records: risks, work breakdown, budget lines, documents (BUILT, Planner-tested only). Remaining: 0.8.46 to 0.8.50 (see PLAN-projects-governance.md).
+- 0.8.45 governance records: risks, work breakdown, budget lines, documents (BUILT, Planner-tested only). 
+- 0.8.46 simple project lists (BUILT, Planner-tested only). 
+- 0.8.47 Kanban boards and dependency links (BUILT, Planner-tested only).
+- 0.8.61 emulator test fix: `security.emulator.test.cjs` F1 pulled after switching to protocol 4 (BUILT, test-only, not re-run on emulators).
+- 0.8.60 housekeeping: Cloud panel build text (BUILT, not run on a device); Android cleartext fix and the storage.rules warning deliberately not changed.
+- 0.8.59 legacy pull guard (BUILT, Planner-tested only) and an emulator test file for the 0.8.53 to 0.8.58 actions (written, NOT RUN).
+- 0.8.58 phase and release on a card (BUILT, Planner-tested only; needs the `data.phaseId` and `data.releaseId` indexes deployed).
+- 0.8.57 nested groups (BUILT, Planner-tested only; only the app-reachable two-level case; needs the `data.groupId` index deployed).
+- 0.8.56 Canvas thread move/delete (BUILT, Planner-tested only); task field removal proven not to arise from the app.
+- 0.8.55 delete a comment or a time entry (BUILT, Planner-tested only; author or manager; the app has no edit).
+- 0.8.54 sprint start/finish (BUILT, Planner-tested only; managers only; server writes the burndown history; 500-card limit).
+- 0.8.53 card in a planned sprint (BUILT, Planner-tested only; needs the new `data.sprintId` index deployed; started or finished sprints refused).
+- 0.8.52 project task configuration (BUILT, Planner-tested only; manager only; server checks every task).
+- 0.8.51 card board and column (BUILT, Planner-tested only).
+- 0.8.50 portfolios and programs (BUILT, Planner-tested only; managers only; project delete prunes them).
+- 0.8.49 create and delete a project (BUILT, Planner-tested only; manager only; delete needs archive first; no restore).
+- 0.8.48 project settings and archive (BUILT, Planner-tested only). Task configuration stays "not shared yet". Remaining: 0.8.49 and 0.8.50 (see PLAN-projects-governance.md). Open: sharing which board or column a card sits in.
 - Projects and governance: planned as six builds 0.8.45 to 0.8.50, see `PLAN-projects-governance.md` (4 decisions needed from the owner).

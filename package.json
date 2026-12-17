@@ -45,10 +45,10 @@
     "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "6.0.0",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@react-native/metro-config": "^0.88.1",
     "firebase-admin": "14.5.0",
-    "firebase-functions": "7.4.0"
+    "firebase-functions": "^7.4.0"
   },
   "overrides": {
     "@grpc/grpc-js": "1.14.7"

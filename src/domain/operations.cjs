@@ -10,12 +10,15 @@ const uniq=a=>new Set(a).size===a.length;
 const stamp=()=>new Date().toISOString();
 const token=p=>`${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}`;
 const existingIds=p=>new Set((p.tasks||[]).map(t=>t.id));
+// 0.8.46: the cleaner for ONE resource or reminder (also used by the cloud server).
+const resourceItem=x=>({id:txt(x.id,120)||token('resource'),name:txt(x.name,120)||'Contributor',weeklyHours:whole(x.weeklyHours,168),hourlyRate:whole(x.hourlyRate,100000)});
+const reminderItem=x=>({id:txt(x.id,120)||token('reminder'),taskId:txt(x.taskId,120),date:x.date,note:txt(x.note,500),done:x.done===true});
 function normalizeProjectExtras(p={}){
- const owners=list(p.resources,80).map(x=>({id:txt(x.id,120)||token('resource'),name:txt(x.name,120)||'Contributor',weeklyHours:whole(x.weeklyHours,168),hourlyRate:whole(x.hourlyRate,100000)}));
+ const owners=list(p.resources,80).map(resourceItem);
  const tasks=existingIds(p);
  const entries=list(p.timeEntries,10000).filter(x=>tasks.has(x.taskId)&&date(x.date)).map(x=>({id:txt(x.id,120)||token('time'),taskId:txt(x.taskId,120),owner:txt(x.owner,120),date:x.date,hours:whole(x.hours,24),rateAtEntry:Number.isFinite(x.rateAtEntry)&&x.rateAtEntry>=0&&x.rateAtEntry<=100000?x.rateAtEntry:null,note:txt(x.note,1000)}));
  const comments=list(p.comments,20000).filter(x=>tasks.has(x.taskId)).map(x=>({id:txt(x.id,120)||token('comment'),taskId:txt(x.taskId,120),author:txt(x.author,120)||'Local operator',body:txt(x.body,4000),at:txt(x.at,40)||stamp()}));
- const reminders=list(p.reminders,1000).filter(x=>tasks.has(x.taskId)&&date(x.date)).map(x=>({id:txt(x.id,120)||token('reminder'),taskId:txt(x.taskId,120),date:x.date,note:txt(x.note,500),done:x.done===true}));
+ const reminders=list(p.reminders,1000).filter(x=>tasks.has(x.taskId)&&date(x.date)).map(reminderItem);
  const b=p.budget||{};
  return {resources:owners,timeEntries:entries,comments,reminders,budget:{amount:whole(b.amount,10000000000),currency:txt(b.currency,3).toUpperCase()||'USD'},projectStatus:['On track','At risk','Off track','On hold'].includes(p.projectStatus)?p.projectStatus:'On track',goal:txt(p.goal,1000)};
 }
@@ -57,4 +60,4 @@ function csvCell(v){const raw=String(v??'').replace(/\r\n?/g,'\n');const secure=
 function tasksCsv(p){const headers=['ID','Title','Status','Priority','Owner','Start','Due','Parent','Progress','Estimate Hours','Sprint'];const rows=p.tasks.map(t=>[t.id,t.title,t.status,t.priority,t.owner,t.start,t.due,t.parentId,t.progress,t.estimateHours,t.sprintId]);return [headers,...rows].map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n';}
 function timeCsv(p){const headers=['Entry ID','Task ID','Date','Owner','Hours','Note'];return [headers,...(p.timeEntries||[]).map(x=>[x.id,x.taskId,x.date,x.owner,x.hours,x.note])].map(x=>x.map(csvCell).join(',')).join('\r\n')+'\r\n';}
 function templateProject(project,{name,code,id}){if(!name||!code||!id)throw Error('Template needs name, code and ID');const mapping=new Map(project.tasks.map((t,i)=>[t.id,`${id}-task-${i+1}`]));const tasks=project.tasks.map((t,i)=>({...t,id:mapping.get(t.id),parentId:mapping.get(t.parentId)||'',dependsOn:t.dependsOn.map(x=>mapping.get(x)).filter(Boolean),status:'Backlog',progress:0,verified:false,merged:false,tests:t.tests.map(q=>({...q,result:'pending',evidence:''})),evidence:'',actual:'',mainSha:'',branch:'',commit:'',releaseId:'',sprintId:'',createdAt:stamp(),updatedAt:stamp()}));return {...project,id,name:txt(name,180),code:txt(code,30),tasks,canvases:require('./canvas.cjs').rehomeBoards(project.canvases,id,mapping),archived:false,sprints:[],releases:[],scheduling:{calendar:project.scheduling?.calendar,links:(project.scheduling?.links||[]).map(l=>({...l,predecessorId:mapping.get(l.predecessorId),successorId:mapping.get(l.successorId)})).filter(l=>l.predecessorId&&l.successorId)},timeEntries:[],comments:[],reminders:[],budget:{amount:0,currency:project.budget?.currency||'USD'},importedAt:stamp(),version:'0.1.0',changelog:[],savedViews:[],projectStatus:'On track'};}
-module.exports={date,normalizeProjectExtras,validateExtras,addResource,deleteResource,logTime,removeTime,postComment,deleteComment,addReminder,finishReminder,deleteReminder,setBudget,timeSummary,capacitySummary,costSummary,health,normalizePortfolios,savePortfolio,deletePortfolio,sprintVelocity,csvCell,tasksCsv,timeCsv,templateProject};
+module.exports={date,resourceItem,reminderItem,normalizeProjectExtras,validateExtras,addResource,deleteResource,logTime,removeTime,postComment,deleteComment,addReminder,finishReminder,deleteReminder,setBudget,timeSummary,capacitySummary,costSummary,health,normalizePortfolios,savePortfolio,deletePortfolio,sprintVelocity,csvCell,tasksCsv,timeCsv,templateProject};

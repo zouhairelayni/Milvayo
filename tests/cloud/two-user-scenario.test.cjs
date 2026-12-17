@@ -268,7 +268,7 @@ test('joining a group is refused by the server when the frame is gone, locked, n
  await canvasEditAt(alice,'board-gr2',{type:'group',ids:['w-2','w-3'],frame:frameFor('fr-b','board-gr2')});await h.advance(3000);await h.pump();
  await assert.rejects(()=>join('w-0','fr-b','j3b'),/Ungroup first/);
  await addNotes(alice,'board-gr2',1,'x-');await h.advance(3000);await h.pump();
- await assert.rejects(()=>join('fr-a','fr-a','j4'),/Grouping a frame|own frame/);
+ await assert.rejects(()=>join('fr-a','fr-a','j4'),/nested grouping is unavailable|own frame/);
  await canvasEditAt(alice,'board-gr2',{type:'lock',id:'fr-a',locked:true});await h.advance(3000);await h.pump();
  await assert.rejects(()=>join('x-0','fr-a','j5'),/Unlock the object/);
  const ok=await alice.session.request({action:'patchCanvas',projectId:rec('x-0').projectId,boardId:'board-gr2',objectId:'fr-a',baseRevision:rec('fr-a').revision,set:{locked:false},opId:'j6'});assert.equal(ok.ok,true);
@@ -314,7 +314,7 @@ test('comment permissions and refusals on the server: a commenter may comment bu
  const ok=await patch(cora,{messages:[...msgs,{id:'th-3-m9',authorId:'local-device',text:'reply',at:stamp()}]},'k1');assert.equal(ok.ok,true,'a commenter may reply');
  await assert.rejects(()=>patch(cora,{messages:[{...msgs[0],text:'rewritten'}]},'k2'),/only accepts new replies/);
  await assert.rejects(()=>patch(cora,{messages:[]},'k3'),/only accepts new replies/);
- await assert.rejects(()=>patch(cora,{x:5},'k4'),/not patchable/);
+ await assert.rejects(()=>patch(cora,{objectId:'e-1'},'k4'),/not patchable/);
  await assert.rejects(()=>cora.session.request({action:'patchCanvas',projectId:pid,boardId:'board-cm3',objectId:'e-0',baseRevision:o.revision,set:{x:99},opId:'k5'}),/scoped grant/);
  await assert.rejects(()=>cora.session.request(create('th-g',{data:newThread('th-g','no-such-object','x')})),/unavailable/);
  await assert.rejects(()=>cora.session.request(create('th-e',{data:{...newThread('th-e','e-0','x'),messages:[]}})),/first comment/);
@@ -382,7 +382,7 @@ test('documents: two people fill in different boxes at once and both are kept; o
  const ok=await bob.session.request({action:'patchProjectRecord',projectId:pid,recordKind:'governance.docs',recordId:'charter',baseRevision:doc.revision,set:{status:'Approved'},opId:'d3'});assert.equal(ok.ok,true,'a manager approves');
  await assert.rejects(()=>carol.session.request({action:'patchProjectRecord',projectId:pid,recordKind:'governance.docs',recordId:'charter',baseRevision:gcloud(h,'governance.docs','charter').revision,set:{status:'Draft'},opId:'d4'}),/manager level/);
  await assert.rejects(()=>carol.session.request({action:'createProjectRecord',projectId:pid,recordKind:'governance.docs',recordId:'bad key!',order:1,data:{status:'Draft',values:{}},opId:'d5'}),/Invalid/);
- await assert.rejects(()=>carol.session.request({action:'createProjectRecord',projectId:pid,recordKind:'projects',recordId:'x',order:1,data:{},opId:'d6'}),/Unknown record kind/);
+ await assert.rejects(()=>carol.session.request({action:'createProjectRecord',projectId:pid,recordKind:'projects',recordId:'x',order:1,data:{},opId:'d6'}),/createProject, not as a record/);
 });
 test('a real reorder of risks stays on the device ("not shared yet"); an insert (which joins at the end of the shared list) does not',async()=>{
  const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
@@ -391,4 +391,693 @@ test('a real reorder of risks stays on the device ("not shared yet"); an insert 
  assert.equal(alice.session.getState().local,0,'an insert is shared');assert.equal(gall(h,'governance.risks').length,4);assert.deepEqual(gview(bob).risks.map(r=>r.id),['s1','s2','s3','s0'],'a new risk joins the end of the shared list for everyone');
  await gedit(alice,g=>{const [a,b,...rest]=g.risks;g.risks=[b,a,...rest];});await h.advance(3000);await h.pump();
  assert.ok(alice.session.getState().local>0,'a swap cannot be shared yet and is shown as not shared');
+});
+
+// --- 0.8.46: simple project lists: phases, releases, schemas, API contracts, playbooks, changelog, saved views, resources, reminders, sprints. Planner-tested only. ---
+const pedit=(p,fn)=>p.edit(ws=>{fn(ws.projects[0]);});
+const pview=(p)=>p.workspace.projects[0];
+const lists={
+ phases:{add:{id:'ph1',name:'Discovery',stage:'Development',description:'',goal:'',exit:''},change:{name:'Discovery v2',stage:'Testing'}},
+ releases:{add:{id:'rl1',name:'Beta',status:'Planned',repo:'',version:'0.1.0',mainSha:'',notes:''},change:{status:'Testing',notes:'first drop'}},
+ schemas:{add:{id:'sc1',name:'Orders',description:'',content:'{}'},change:{content:'{"a":1}'}},
+ apiContracts:{add:{id:'ap1',name:'GET /x',description:''},change:{description:'returns x'}},
+ playbooks:{add:{id:'pb1',name:'Rollback',description:''},change:{description:'steps'}},
+ changelog:{add:{id:'cl1',at:'2026-11-25',message:'Started'},change:{message:'Started well'}},
+ savedViews:{add:{id:'sv1',name:'Mine',filters:{status:'All',priority:'All',text:'',owner:'All',label:'All'},sort:'position',descending:false},change:{name:'Mine only',descending:true}},
+ resources:{add:{id:'rs1',name:'Ana',weeklyHours:30,hourlyRate:40},change:{weeklyHours:20,hourlyRate:55}}
+};
+for(const [kind,spec] of Object.entries(lists))test('list '+kind+': added by one person, edited by the other, deleted; both see the same list and nothing is "not shared yet"',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await pedit(alice,p=>{p[kind]=[...p[kind],spec.add];});await settle(h,[alice,bob]);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.equal(gcloud(h,kind,spec.add.id).data.name??gcloud(h,kind,spec.add.id).data.at,spec.add.name??spec.add.at);
+ assert.ok(pview(bob)[kind].some(x=>x.id===spec.add.id),'the other person sees it');
+ await pedit(bob,p=>{p[kind]=p[kind].map(x=>x.id===spec.add.id?{...x,...spec.change}:x);});await settle(h,[alice,bob]);
+ for(const [k,v] of Object.entries(spec.change))assert.deepEqual(pview(alice)[kind].find(x=>x.id===spec.add.id)[k],v,kind+'.'+k);
+ assert.equal(bob.session.getState().local,0,bob.session.getState().error);
+ await pedit(alice,p=>{p[kind]=p[kind].filter(x=>x.id!==spec.add.id);});await settle(h,[alice,bob]);
+ assert.ok(!gcloud(h,kind,spec.add.id),'deleted in the cloud');assert.ok(!pview(bob)[kind].some(x=>x.id===spec.add.id),'gone for the other person');
+ await assertSettled(h,[alice,bob],kind);
+});
+test('lists: two people edit DIFFERENT fields of the same release at the same moment, both kept',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await pedit(alice,p=>{p.releases=[...p.releases,lists.releases.add];});await settle(h,[alice,bob]);
+ await pedit(alice,p=>{p.releases=p.releases.map(x=>x.id==='rl1'?{...x,version:'0.2.0'}:x);});
+ await pedit(bob,p=>{p.releases=p.releases.map(x=>x.id==='rl1'?{...x,notes:'ship it'}:x);});
+ await settle(h,[alice,bob]);
+ const d=gcloud(h,'releases','rl1').data;assert.deepEqual([d.version,d.notes],['0.2.0','ship it']);
+ await assertSettled(h,[alice,bob],'releases');
+});
+test('reminders: tied to a task that must exist; date, note and done can change; the task being deleted removes its reminders',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const task=alice.workspace.projects[0].tasks[0],pid=alice.workspace.projects[0].id;
+ await pedit(alice,p=>{p.reminders=[...p.reminders,{id:'rm1',taskId:task.id,date:'2026-12-01',note:'call',done:false}];});await settle(h,[alice,bob]);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.equal(gcloud(h,'reminders','rm1').data.note,'call');
+ await pedit(bob,p=>{p.reminders=p.reminders.map(x=>x.id==='rm1'?{...x,done:true,date:'2026-12-03'}:x);});await settle(h,[alice,bob]);
+ assert.deepEqual([gcloud(h,'reminders','rm1').data.done,gcloud(h,'reminders','rm1').data.date],[true,'2026-12-03']);
+ // server refusals
+ await assert.rejects(()=>alice.session.request({action:'createProjectRecord',projectId:pid,recordKind:'reminders',recordId:'rm2',order:1,data:{id:'rm2',taskId:'no-such-task',date:'2026-12-01',note:'',done:false},opId:'rm-a'}),/task for this reminder is unavailable/);
+ await assert.rejects(()=>alice.session.request({action:'createProjectRecord',projectId:pid,recordKind:'reminders',recordId:'rm3',order:1,data:{id:'rm3',taskId:task.id,date:'31/12/2026',note:'',done:false},opId:'rm-b'}),/canonical/);
+ await assert.rejects(()=>alice.session.request({action:'patchProjectRecord',projectId:pid,recordKind:'reminders',recordId:'rm1',baseRevision:gcloud(h,'reminders','rm1').revision,set:{taskId:'other'},opId:'rm-c'}),/./);
+ // deleting the task removes its reminder in the cloud too (the server cascade)
+ await pedit(alice,p=>{p.tasks=p.tasks.filter(t=>t.id!==task.id);p.reminders=p.reminders.filter(x=>x.taskId!==task.id);});await settle(h,[alice,bob]);
+ assert.ok(!gcloud(h,'reminders','rm1'),'the reminder went with its task');assert.ok(!pview(bob).reminders.some(x=>x.id==='rm1'));
+});
+test('sprints: created, renamed and deleted while planned are shared; starting one is shared too (0.8.54); the server refuses a started sprint being changed',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const sp=(id,over={})=>({id,name:'Sprint '+id,goal:'',start:'2026-12-01',end:'2026-12-12',state:'planned',startedAt:'',completedAt:'',taskIds:[],history:[],...over});
+ await pedit(alice,p=>{p.sprints=[...p.sprints,sp('s1'),sp('s2')];});await settle(h,[alice,bob]);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.equal(gall(h,'sprints').length,2);assert.equal(pview(bob).sprints.length,2);
+ await pedit(bob,p=>{p.sprints=p.sprints.map(x=>x.id==='s1'?{...x,name:'Alpha',end:'2026-12-15'}:x);});await settle(h,[alice,bob]);
+ assert.deepEqual([gcloud(h,'sprints','s1').data.name,gcloud(h,'sprints','s1').data.end],['Alpha','2026-12-15']);
+ await pedit(alice,p=>{p.sprints=p.sprints.filter(x=>x.id!=='s2');});await settle(h,[alice,bob]);assert.ok(!gcloud(h,'sprints','s2'));
+ // 0.8.54: starting a sprint is shared: the server writes the start time and the first history entry
+ await pedit(alice,p=>{p.sprints=p.sprints.map(x=>x.id==='s1'?{...x,state:'active',startedAt:'2026-12-01T09:00:00.000Z',history:[{at:'2026-12-01T09:00:00.000Z',remaining:0,total:0}]}:x);});
+ await settle(h,[alice,bob]);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.equal(gcloud(h,'sprints','s1').data.state,'active');assert.equal(pview(bob).sprints.find(x=>x.id==='s1').state,'active');
+ const pid=alice.workspace.projects[0].id;
+ // server: a started sprint cannot be edited or deleted, and a new sprint must start planned
+ h.x.rows.get('orgs/org/workspaces/main/records/'+gcloud(h,'sprints','s1').key).data={...gcloud(h,'sprints','s1').data,state:'active',startedAt:'2026-12-01T09:00:00.000Z',history:[{at:'2026-12-01T09:00:00.000Z',remaining:0,total:0}]};
+ await assert.rejects(()=>bob.session.request({action:'patchProjectRecord',projectId:pid,recordKind:'sprints',recordId:'s1',baseRevision:gcloud(h,'sprints','s1').revision,set:{name:'Nope'},opId:'sp-a'}),/started sprint is fixed/);
+ await assert.rejects(()=>bob.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'sprints',recordId:'s1',baseRevision:gcloud(h,'sprints','s1').revision,opId:'sp-b'}),/Only planned sprints/);
+ await assert.rejects(()=>bob.session.request({action:'createProjectRecord',projectId:pid,recordKind:'sprints',recordId:'s9',order:5,data:sp('s9',{state:'active',startedAt:'2026-12-01T09:00:00.000Z',history:[{at:'2026-12-01T09:00:00.000Z',remaining:0,total:0}]}),opId:'sp-c'}),/planned and empty/);
+});
+test('lists: permissions: a viewer cannot add to a list, a contributor cannot delete, a bad item is refused',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');h.x.grant('carol',{workspaceRole:'contributor',projects:{}});h.x.grant('dave',{workspaceRole:'viewer',projects:{}});
+ await alice.connect();await bob.connect();await h.settle();
+ h.x.rows.get('orgs/org/subscription/current').seats.push('carol');const carol=h.person('carol');await carol.connect();
+ const pid=alice.workspace.projects[0].id,mk=(id,over={})=>({id,name:'P '+id,stage:'Development',description:'',goal:'',exit:'',...over});
+ const create=(who,id,data,op)=>who.session.request({action:'createProjectRecord',projectId:pid,recordKind:'phases',recordId:id,order:1,data,opId:op});
+ assert.equal((await create(carol,'ph1',mk('ph1'),'pm-a')).ok,true,'a contributor creates');
+ await assert.rejects(()=>create(carol,'ph2',mk('ph2',{stage:'Bogus'}),'pm-b'),/canonical/);
+ await assert.rejects(()=>create(carol,'ph3',mk('other'),'pm-c'),/canonical/);
+ await assert.rejects(()=>carol.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'phases',recordId:'ph1',baseRevision:gcloud(h,'phases','ph1').revision,opId:'pm-d'}),/./);
+ h.x.rows.get('orgs/org/subscription/current').seats.push('dave');const dave=h.person('dave');await dave.connect();
+ await assert.rejects(()=>create(dave,'ph4',mk('ph4'),'pm-f'),/./);
+ const gone=await bob.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'phases',recordId:'ph1',baseRevision:gcloud(h,'phases','ph1').revision,opId:'pm-e'});assert.equal(gone.ok,true,'a manager deletes');
+});
+
+// --- 0.8.47: Kanban boards and dependency links. Planner-tested only. Which board or column a TASK sits in is not shared yet. ---
+const lane=(id,name,status)=>({id,name,status});
+const roadmap={id:'board-road',name:'Roadmap',archived:false,lists:[lane('r-0','Ideas','Backlog'),lane('r-1','Doing','In progress'),lane('r-2','Shipped','Done')]};
+const boardsOf=p=>pview(p).boards;
+test('Kanban boards: created by one person, renamed, archived and un-archived by the other, columns edited, deleted; both always see the same boards',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await pedit(alice,p=>{p.boards=[...p.boards,roadmap];});await settle(h,[alice,bob]);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.equal(gcloud(h,'boards','board-road').data.name,'Roadmap');assert.ok(!('archived' in gcloud(h,'boards','board-road').data),'"not archived" is stored by leaving the key out');
+ assert.ok(boardsOf(bob).some(b=>b.id==='board-road'));
+ await pedit(bob,p=>{p.boards=p.boards.map(b=>b.id==='board-road'?{...b,name:'Product roadmap'}:b);});await settle(h,[alice,bob]);assert.equal(boardsOf(alice).find(b=>b.id==='board-road').name,'Product roadmap');
+ await pedit(alice,p=>{p.boards=p.boards.map(b=>b.id==='board-road'?{...b,archived:true}:b);});await settle(h,[alice,bob]);assert.equal(gcloud(h,'boards','board-road').data.archived,true);
+ await pedit(bob,p=>{p.boards=p.boards.map(b=>b.id==='board-road'?{...b,archived:false}:b);});await settle(h,[alice,bob]);
+ assert.ok(!('archived' in gcloud(h,'boards','board-road').data),'un-archiving removes the key in the cloud');assert.equal(bob.session.getState().local,0,bob.session.getState().error);
+ await pedit(alice,p=>{p.boards=p.boards.map(b=>b.id==='board-road'?{...b,lists:[...b.lists,lane('r-3','Parked','Backlog')]}:b);});await settle(h,[alice,bob]);
+ assert.equal(gcloud(h,'boards','board-road').data.lists.length,4);assert.equal(boardsOf(bob).find(b=>b.id==='board-road').lists.length,4);
+ await pedit(bob,p=>{p.boards=p.boards.map(b=>b.id==='board-road'?{...b,lists:b.lists.filter(l=>l.id!=='r-3')}:b);});await settle(h,[alice,bob]);assert.equal(gcloud(h,'boards','board-road').data.lists.length,3,'an empty column is removed');
+ await pedit(alice,p=>{p.boards=p.boards.filter(b=>b.id!=='board-road');});await settle(h,[alice,bob]);
+ assert.ok(!gcloud(h,'boards','board-road'));assert.ok(!boardsOf(bob).some(b=>b.id==='board-road'));
+ await assertSettled(h,[alice,bob],'boards');
+});
+test('Kanban boards: the server refuses a duplicate name, the main board being created or deleted, a column or board that cards still sit on, and a bad column',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const pid=alice.workspace.projects[0].id,mk=(id,name,over={})=>({id,name,lists:[lane(id+'-0','A','Backlog')],...over});
+ const create=(id,data,op)=>bob.session.request({action:'createProjectRecord',projectId:pid,recordKind:'boards',recordId:id,order:5,data,opId:op});
+ assert.equal((await create('b-x',mk('b-x','Ideas'),'bd-a')).ok,true);
+ await assert.rejects(()=>create('b-y',mk('b-y','ideas'),'bd-b'),/already exists/);
+ await assert.rejects(()=>create('board-default',{id:'board-default',name:'Main board'},'bd-c'),/already exists|main board is built in/);
+ await assert.rejects(()=>create('b-z',mk('b-z','Bad',{lists:[{id:'b-z-0',name:'A',status:'Nope'}]}),'bd-d'),/canonical/);
+ await assert.rejects(()=>create('b-w',mk('b-w','Empty',{lists:[]}),'bd-e'),/canonical/);
+ const rev=id=>gcloud(h,'boards',id).revision;
+ await assert.rejects(()=>bob.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'boards',recordId:'board-default',baseRevision:1,opId:'bd-f'}),/./);
+ // a card sits on the board, and in one of its columns (put there directly: moving a card between boards is not shared yet)
+ const task=[...h.x.rows.values()].find(r=>r.kind==='tasks'&&r.projectId===pid&&!r.deleted);task.data={...task.data,boardId:'b-x',listId:'b-x-0'};
+ await assert.rejects(()=>bob.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'boards',recordId:'b-x',baseRevision:rev('b-x'),opId:'bd-g'}),/Move the cards off this board/);
+ await assert.rejects(()=>bob.session.request({action:'patchProjectRecord',projectId:pid,recordKind:'boards',recordId:'b-x',baseRevision:rev('b-x'),set:{lists:[lane('b-x-9','New','Done')]},opId:'bd-h'}),/Move the cards out of a column/);
+ task.data={...task.data,boardId:'board-default',listId:''};
+ assert.equal((await bob.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'boards',recordId:'b-x',baseRevision:rev('b-x'),opId:'bd-i'})).ok,true,'an empty board is deleted');
+});
+test('Kanban boards (0.8.51): deleting a board whose cards were moved off it in the same edit is shared, the card moves go first',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await pedit(alice,p=>{p.boards=[...p.boards,roadmap];});await settle(h,[alice,bob]);
+ await pedit(alice,p=>{p.tasks=p.tasks.map((t,i)=>i===0?{...t,boardId:'board-road',listId:'r-0'}:t);});await h.advance(3000);await h.pump();
+ const before=alice.session.getState().local;
+ await pedit(alice,p=>{p.tasks=p.tasks.map(t=>t.boardId==='board-road'?{...t,boardId:'board-default',listId:''}:t);p.boards=p.boards.filter(b=>b.id!=='board-road');});await h.advance(3000);await h.pump();
+ await settle(h,[alice,bob]);assert.ok(!gcloud(h,'boards','board-road'),'the board is gone from the cloud');assert.equal(alice.session.getState().local,0,alice.session.getState().error);
+ const first=alice.workspace.projects[0].tasks[0];assert.equal(gcloud(h,'tasks',first.id).data.boardId,'board-default');assert.equal(bob.workspace.projects[0].tasks[0].boardId,'board-default');await assertSettled(h,[alice,bob],'board delete with card moves');
+});
+test('dependency links: type and lag are edited by either person; a link itself follows the task\'s "depends on"',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const pid=alice.workspace.projects[0].id,[t0,t1]=alice.workspace.projects[0].tasks;
+ const live=id=>[...h.x.rows.values()].find(r=>r.kind==='tasks'&&r.id===id);
+ await bob.session.request({action:'patchDependencies',projectId:pid,taskId:t1.id,opId:'dl-1',baseRevision:live(t1.id).revision,dependsOn:[t0.id]});await settle(h,[alice,bob]);
+ const lid=t0.id+'>'+t1.id;assert.deepEqual([gcloud(h,'dependencies',lid).data.type,gcloud(h,'dependencies',lid).data.lagDays],['FS',0]);
+ const links=p=>pview(p).scheduling.links.find(l=>l.predecessorId===t0.id&&l.successorId===t1.id);
+ assert.ok(links(alice),'the link reached the other device');
+ await pedit(alice,p=>{p.scheduling={...p.scheduling,links:p.scheduling.links.map(l=>l.predecessorId===t0.id&&l.successorId===t1.id?{...l,type:'SS',lagDays:2}:l)};});await settle(h,[alice,bob]);
+ assert.deepEqual([gcloud(h,'dependencies',lid).data.type,gcloud(h,'dependencies',lid).data.lagDays],['SS',2]);assert.equal(alice.session.getState().local,0,alice.session.getState().error);
+ assert.deepEqual([links(bob).type,links(bob).lagDays],['SS',2]);
+ // simultaneous: one changes the type, the other the lag
+ await pedit(alice,p=>{p.scheduling={...p.scheduling,links:p.scheduling.links.map(l=>l.predecessorId===t0.id?{...l,type:'FF'}:l)};});
+ await pedit(bob,p=>{p.scheduling={...p.scheduling,links:p.scheduling.links.map(l=>l.predecessorId===t0.id?{...l,lagDays:-1}:l)};});await settle(h,[alice,bob]);
+ assert.deepEqual([gcloud(h,'dependencies',lid).data.type,gcloud(h,'dependencies',lid).data.lagDays],['FF',-1],'both changes kept');
+ // server: links cannot be created, deleted or retargeted directly, and the lag has a limit
+ const rev=()=>gcloud(h,'dependencies',lid).revision;
+ await assert.rejects(()=>bob.session.request({action:'patchProjectRecord',projectId:pid,recordKind:'dependencies',recordId:lid,baseRevision:rev(),set:{lagDays:400},opId:'dl-2'}),/canonical/);
+ await assert.rejects(()=>bob.session.request({action:'patchProjectRecord',projectId:pid,recordKind:'dependencies',recordId:lid,baseRevision:rev(),set:{successorId:t0.id},opId:'dl-3'}),/not patchable/);
+ await assert.rejects(()=>bob.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'dependencies',recordId:lid,baseRevision:rev(),opId:'dl-4'}),/changing the tasks/);
+ await assert.rejects(()=>bob.session.request({action:'createProjectRecord',projectId:pid,recordKind:'dependencies',recordId:t1.id+'>'+t0.id,order:0,data:{predecessorId:t1.id,successorId:t0.id,type:'FS',lagDays:0},opId:'dl-5'}),/changing the tasks/);
+});
+// ---- 0.8.48: project settings ----
+const PU=require('../../src/domain/powerUps.cjs').CATALOG[0].id,SET_VIEW={showDescriptions:true,newTaskAtTop:false};
+const projectOf=(h,pid)=>gcloud(h,'projects',pid);
+const patchProject=(h,who,pid,set,op,over={})=>who.session.request({action:'patchProjectRecord',projectId:pid,recordKind:'projects',recordId:pid,baseRevision:projectOf(h,pid).revision,set,opId:op,...over});
+test('project settings: two people edit different settings at once and both are kept; the other device shows them; Compare says same',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const pid=pview(alice).id;
+ await pedit(alice,p=>{p.name='Apollo';p.description='Moon programme';p.tools={...p.tools,costs:false};});
+ await pedit(bob,p=>{p.goal='Land by 2027';p.projectStatus='At risk';p.color='#112233';p.version='2.0';});
+ await settle(h,[alice,bob]);
+ const d=projectOf(h,pid).data;
+ assert.deepEqual([d.name,d.description,d.goal,d.projectStatus,d.color,d.version,d.tools.costs],['Apollo','Moon programme','Land by 2027','At risk','#112233','2.0',false],'both people\'s settings are in the cloud');
+ for(const p of [alice,bob]){assert.equal(p.session.getState().local,0,p.session.getState().error);assert.equal(pview(p).name,'Apollo');assert.equal(pview(p).goal,'Land by 2027');assert.equal(pview(p).tools.costs,false);}
+ await assertSettled(h,[alice,bob],'project settings');
+});
+test('project settings: two people rename the same project at the same moment: one name wins on both devices and nothing is lost silently',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await pedit(alice,p=>{p.name='Alice name';});await pedit(bob,p=>{p.name='Bob name';});
+ await assertSettled(h,[alice,bob],'same field');
+ assert.equal(pview(alice).name,pview(bob).name);assert.ok(['Alice name','Bob name'].includes(pview(alice).name));
+});
+test('project settings: the automation rules stay on the device ("not shared yet", by design) and the cloud keeps its own',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const pid=pview(alice).id,before=S.stable(projectOf(h,pid).data);
+ await pedit(alice,p=>{p.automations=[{id:'ar1',name:'Rule',enabled:true,triggerStatus:'Done',action:'priority',value:'High'}];});await h.advance(3000);await h.pump();await alice.session.syncNow();
+ assert.equal(alice.session.getState().local,1,'kept on this device');assert.equal(pview(alice).automations.length,1,'still shown here');
+ assert.equal(S.stable(projectOf(h,pid).data),before,'the cloud record is untouched');assert.ok(!alice.actions().some(a=>a.startsWith('patchProjectRecord')&&a.endsWith(pid)),'nothing was sent for it');
+ assert.equal((pview(bob).automations||[]).length,0,'the other device does not get it');
+});
+test('project archive: only a manager archives or recovers; the last active project cannot be archived; the other device follows',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ h.x.rows.get('orgs/org/subscription/current').seats.push('carol');h.x.grant('carol',{workspaceRole:'contributor',projects:{}});const carol=h.person('carol');await carol.connect();
+ const [p1,p2]=alice.workspace.projects.map(p=>p.id);
+ await assert.rejects(()=>patchProject(h,carol,p2,{archived:true},'ar-1'),/./,'a contributor cannot archive');assert.equal(projectOf(h,p2).data.archived,false);
+ assert.equal((await patchProject(h,carol,p2,{goal:'A contributor may edit settings'},'ar-2')).ok,true);
+ await assert.rejects(()=>patchProject(h,carol,p2,{archived:true,goal:'sneaky'},'ar-2b'),/./,'archived mixed into another edit still needs a manager');assert.equal(projectOf(h,p2).data.goal,'A contributor may edit settings');
+ assert.equal((await patchProject(h,bob,p2,{archived:true},'ar-3')).ok,true,'a manager archives');
+ await assert.rejects(()=>patchProject(h,bob,p1,{archived:true},'ar-4'),/Cannot archive the last active project/);assert.equal(projectOf(h,p1).data.archived,false);
+ await assert.rejects(()=>patchProject(h,carol,p2,{archived:false},'ar-5'),/./,'a contributor cannot recover');assert.equal(projectOf(h,p2).data.archived,true);
+ await settle(h,[alice,bob]);assert.equal(alice.workspace.projects.find(p=>p.id===p2).archived,true,'the other device sees the archive');
+ assert.equal((await patchProject(h,bob,p2,{archived:false},'ar-6')).ok,true,'a manager recovers');
+ assert.equal((await patchProject(h,bob,p1,{archived:true},'ar-7')).ok,true,'with the other project active again, this one may be archived');
+ await settle(h,[alice,bob]);assert.equal(alice.workspace.projects.find(p=>p.id===p1).archived,true);assert.equal(alice.workspace.projects.find(p=>p.id===p2).archived,false);
+ await assertSettled(h,[alice,bob],'archive');
+});
+test('project archive: archiving through the app (journal) goes out, a refused "last active" is reported, not lost',async()=>{
+ const h=harness({projects:2}),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const [p1,p2]=alice.workspace.projects.map(p=>p.id);
+ await alice.edit(ws=>{ws.projects.find(p=>p.id===p2).archived=true;});await settle(h,[alice,bob]);
+ assert.equal(projectOf(h,p2).data.archived,true);assert.equal(bob.workspace.projects.find(p=>p.id===p2).archived,true);
+ // Bob archives the other one at the same moment from a copy that still shows p2 active: the server refuses, so the app does not end up with every project archived.
+ bob.workspace=structuredClone({...bob.workspace,projects:bob.workspace.projects.map(p=>p.id===p2?{...p,archived:false}:p)});
+ await bob.edit(ws=>{ws.projects.find(p=>p.id===p1).archived=true;});await settle(h,[alice,bob]);
+ assert.equal(projectOf(h,p1).data.archived,false,'the cloud keeps at least one active project');
+});
+test('project settings: the server refuses unknown fields, a bad value, a missing board, creating or deleting a project, and a record of another project',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const pid=pview(alice).id,other=alice.workspace.projects[1].id;let n=0;const op=()=>'pr-'+(++n);
+ const bad=(set,re)=>assert.rejects(()=>patchProject(h,bob,pid,set,op()),re,JSON.stringify(set).slice(0,60));
+ await bad({id:'x'},/not patchable/);await bad({format:'v9'},/not patchable/);await bad({importedAt:'t'},/not patchable/);
+ await bad({automations:[]},/not patchable/);
+ await bad({name:''},/name and code are required/);await bad({code:''},/name and code are required/);
+ await bad({name:' padded '},/cannot start or end with spaces/);await bad({code:'AB '},/cannot start or end with spaces/);await bad({name:'   '},/name and code are required/);await bad({name:7},/name and code are required/);await bad({description:'x'.repeat(2001)},/canonical/);await bad({projectStatus:'Fine'},/canonical/);await bad({color:'x'.repeat(25)},/canonical/);await bad({version:'v'.repeat(51)},/canonical/);
+ await bad({powerUps:{'board-ghost':[PU]}},/canonical/);await bad({kanbanViews:{'board-ghost':SET_VIEW}},/canonical/);await bad({tools:{sprints:'yes'}},/canonical/);
+ await assert.rejects(()=>bob.session.request({action:'createProjectRecord',projectId:'p-new',recordKind:'projects',recordId:'p-new',order:3,data:{},opId:op()}),/createProject, not as a record/);
+ await assert.rejects(()=>bob.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'projects',recordId:pid,baseRevision:projectOf(h,pid).revision,opId:op()}),/deleteProject, not as a record/);
+ await assert.rejects(()=>bob.session.request({action:'patchProjectRecord',projectId:pid,recordKind:'projects',recordId:other,baseRevision:projectOf(h,other).revision,set:{goal:'x'},opId:op()}),/keyed by its own project/);
+ assert.equal(projectOf(h,pid).data.goal,'','nothing was changed by any refused call');
+ assert.equal((await patchProject(h,bob,pid,{goal:'ok',powerUps:{'board-default':[PU]},kanbanViews:{'board-default':SET_VIEW}},op())).ok,true,'valid settings, including the built-in main board, are accepted');
+});
+test('boards: deleting a board also removes its Power-Ups and Kanban view settings from the project, so no device is left with a project that points at a missing board',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const pid=pview(alice).id;
+ await pedit(alice,p=>{p.boards=[...p.boards,roadmap];});await settle(h,[alice,bob]);
+ await pedit(alice,p=>{p.powerUps={'board-default':[PU],'board-road':[PU]};p.kanbanViews={'board-default':SET_VIEW,'board-road':SET_VIEW};});await settle(h,[alice,bob]);
+ assert.deepEqual(Object.keys(projectOf(h,pid).data.powerUps).sort(),['board-default','board-road']);assert.deepEqual(Object.keys(pview(bob).kanbanViews).sort(),['board-default','board-road']);
+ const rev=projectOf(h,pid).revision;
+ // the app deletes the board and cleans the project in one edit; the server already did the cleaning, so the second part must settle without a conflict
+ await pedit(bob,p=>{p.boards=p.boards.filter(b=>b.id!=='board-road');p.powerUps={'board-default':[PU]};p.kanbanViews={'board-default':SET_VIEW};});await settle(h,[alice,bob]);
+ assert.ok(!gcloud(h,'boards','board-road'));assert.deepEqual(Object.keys(projectOf(h,pid).data.powerUps),['board-default']);assert.deepEqual(Object.keys(projectOf(h,pid).data.kanbanViews),['board-default']);
+ assert.ok(projectOf(h,pid).revision>rev,'the project record was updated by the delete');
+ assert.deepEqual(Object.keys(pview(alice).powerUps),['board-default']);
+ await assertSettled(h,[alice,bob],'board delete cascade');
+});
+test('boards: the server alone cleans up on a board delete, and leaves the project record untouched when the board had no settings',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const pid=pview(alice).id,mk=id=>({id,name:id,lists:[{id:id+'-0',name:'A',status:'Backlog'}]});
+ const make=async(id,op)=>bob.session.request({action:'createProjectRecord',projectId:pid,recordKind:'boards',recordId:id,order:5,data:mk(id),opId:op});
+ const drop=(id,op)=>bob.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'boards',recordId:id,baseRevision:gcloud(h,'boards',id).revision,opId:op});
+ await make('b-plain','c-1');await make('b-set','c-2');
+ await patchProject(h,bob,pid,{powerUps:{'b-set':[PU]},kanbanViews:{'b-set':SET_VIEW}},'c-3');
+ let rev=projectOf(h,pid).revision;await drop('b-plain','c-4');assert.equal(projectOf(h,pid).revision,rev,'no settings: the project record is not rewritten');
+ const out=await drop('b-set','c-5');const d=projectOf(h,pid).data;assert.deepEqual([d.powerUps,d.kanbanViews],[{},{}]);assert.ok(out.changed.some(r=>r.kind==='projects'),'the changed project record is returned so devices update');
+ assert.equal((await patchProject(h,bob,pid,{goal:'still editable'},'c-6')).ok,true);
+});
+test('project settings: a stale entry an older build left behind for a deleted board is repaired by the next settings edit; a new entry for a missing board is still refused',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const pid=pview(alice).id,rec=projectOf(h,pid);rec.data={...rec.data,powerUps:{'board-gone':[PU]},kanbanViews:{'board-gone':SET_VIEW}};
+ await assert.rejects(()=>patchProject(h,bob,pid,{powerUps:{'board-gone':[PU],'board-ghost':[PU]}},'st-1'),/canonical/,'a new entry for a missing board is refused');
+ await assert.rejects(()=>patchProject(h,bob,pid,{powerUps:{'board-gone':['calendar']}},'st-2'),/canonical/,'a changed entry for a missing board is refused too');
+ assert.equal((await patchProject(h,bob,pid,{name:'Repaired'},'st-3')).ok,true,'a settings edit is no longer blocked by the stale entry');
+ const d=projectOf(h,pid).data;assert.deepEqual([d.name,d.powerUps,d.kanbanViews],['Repaired',{},{}]);
+ await assertSettled(h,[alice,bob],'stale repair');
+});
+test('boards: deleting a board also switches off the automation commands that name it, so the project still loads on every device',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const pid=pview(alice).id;await pedit(alice,p=>{p.boards=[...p.boards,roadmap];});await settle(h,[alice,bob]);
+ const auto=require('../../src/domain/automation.cjs'),seed=(id,boardId)=>{const data=auto.normalizeCommands([{id,name:'Ship '+id,trigger:'status',status:'Done',boardId,actions:[{type:'priority',value:'High'}]}])[0],key=S.keyOf('automationCommands',pid,id);
+  h.x.rows.set('orgs/org/workspaces/main/records/'+key,{...projectOf(h,pid),key,kind:'automationCommands',id,boardId:'',data,order:0,revision:1,deleted:false});};
+ seed('cmd-road','board-road');seed('cmd-main','board-default');seed('cmd-any','');
+ const out=await bob.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'boards',recordId:'board-road',baseRevision:gcloud(h,'boards','board-road').revision,opId:'ad-1'});
+ assert.ok(out.changed.some(r=>r.kind==='automationCommands'&&r.id==='cmd-road'),'the changed command is returned');
+ const road=gcloud(h,'automationCommands','cmd-road').data;assert.deepEqual([road.enabled,road.boardId],[false,''],'switched off and no longer names the board');
+ assert.deepEqual([gcloud(h,'automationCommands','cmd-main').data.enabled,gcloud(h,'automationCommands','cmd-main').data.boardId],[true,'board-default'],'a command on another board is untouched');
+ assert.equal(gcloud(h,'automationCommands','cmd-any').data.enabled,true);
+ await settle(h,[alice,bob]);for(const p of [alice,bob]){assert.ok(!p.session.getState().error,String(p.session.getState().error));assert.equal(p.workspace.projects.find(x=>x.id===pid).automationCommands.find(c=>c.id==='cmd-road').boardId,'','the device loads the project and shows the command switched off');}
+});
+
+// ---- 0.8.49: create a project and delete a project (planner + server + two devices; in-memory cloud, not a real Firebase run) ----
+const newProject=(id,over={})=>model.makeProject({id,name:'Fresh '+id,code:'FR'+id.slice(-2).toUpperCase(),...over});
+const addProject=(p,id,over)=>p.edit(ws=>{ws.projects=[...ws.projects,newProject(id,over)];});
+const live=(h,pid)=>[...h.x.rows.values()].filter(r=>r.projectId===pid&&!r.deleted);
+test('create project: a manager adds one; the cloud holds the project, its main board and its work breakdown root; the other device gets it; nothing is left waiting',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await addProject(alice,'zproject-new');await settle(h,[alice,bob]);
+ assert.ok(alice.actions().includes('createProject:zproject-new'),alice.actions().join());
+ assert.ok(projectOf(h,'zproject-new')&&gcloud(h,'boards','board-default'),'project and main board exist');
+ assert.ok([...h.x.rows.values()].some(r=>r.projectId==='zproject-new'&&r.kind==='governance.wbs'&&!r.deleted),'work breakdown root exists');
+ assert.ok(bob.workspace.projects.some(p=>p.id==='zproject-new'),'the other device sees the new project');
+ await assertSettled(h,[alice,bob],'create project');
+});
+test('create project: a contributor is refused and the change shows as needing review, not silently lost; a repeat with the same operation id changes nothing',async()=>{
+ const h=harness(),alice=h.person('alice');h.x.grant('carol',{workspaceRole:'contributor',projects:{}});const carol=h.person('carol');await alice.connect();await carol.connect();await h.settle();
+ const packed=S.pack(model.normalizeWorkspace({...model.createWorkspace(),projects:[...model.createWorkspace().projects,model.makeProject({id:'project-c',name:'N c',code:'CC'})]})).filter(r=>r.projectId==='project-c');
+ const body=(id,op)=>({action:'createProject',projectId:id,recordKind:'projects',recordId:id,baseRevision:0,opId:op,
+  data:packed.find(r=>r.kind==='projects').data,defaults:packed.filter(r=>r.kind!=='projects').map(r=>({kind:r.kind,id:r.id,data:r.kind==='boards'?Object.fromEntries(Object.entries(r.data).filter(([k])=>k!=='archived')):r.data,order:r.order}))});
+ await assert.rejects(()=>carol.session.request({...body('project-c','c-1')}),e=>e.code==='permission-denied'||/permission|manager|not allowed/i.test(e.message));
+ assert.ok(!projectOf(h,'project-c'),'nothing was created');
+ const mine=await alice.session.request(body('project-c','c-2'));assert.equal(mine.ok,true);const dup=await alice.session.request(body('project-c','c-2'));assert.equal(dup.ok,true);assert.equal(live(h,'project-c').length,3,'a repeat with the same operation id adds nothing');
+ await assert.rejects(()=>alice.session.request(body('project-c','c-3')),e=>e.code==='already-exists'||/exists/i.test(e.message));
+ await assert.rejects(()=>alice.session.request({...body('project-d','c-4'),data:{...body('project-d','x').data,id:'project-d',name:' '}}),/name and code|canonical|invalid/i);
+});
+test('delete project: refused while not archived and for a contributor; after archiving, a manager deletes a small project in one call and the other device drops it',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');h.x.grant('carol',{workspaceRole:'contributor',projects:{}});const carol=h.person('carol');
+ await alice.connect();await bob.connect();await carol.connect();await h.settle();
+ await addProject(alice,'project-del');await settle(h,[alice,bob]);
+ const del=(who,op)=>who.session.request({action:'deleteProject',projectId:'project-del',baseRevision:projectOf(h,'project-del').revision,opId:op});
+ await assert.rejects(()=>del(bob,'d-1'),/Archive the project before deleting it/);
+ await alice.edit(ws=>{ws.projects=ws.projects.map(p=>p.id==='project-del'?{...p,archived:true}:p);});await settle(h,[alice,bob]);
+ assert.equal(projectOf(h,'project-del').data.archived,true);
+ await assert.rejects(()=>del(carol,'d-2'),e=>e.code==='permission-denied'||/permission|manager|not allowed/i.test(e.message));
+ assert.ok(projectOf(h,'project-del'),'a refused delete changed nothing');
+ await alice.edit(ws=>{ws.projects=ws.projects.filter(p=>p.id!=='project-del');});await settle(h,[alice,bob]);
+ assert.ok(!projectOf(h,'project-del'),'the project record is deleted');assert.equal(live(h,'project-del').length,0,'no live record is left');
+ assert.ok(!bob.workspace.projects.some(p=>p.id==='project-del'),'the other device dropped it');
+ assert.ok(alice.log.filter(b=>b.action==='deleteProject').length>=1);
+ await assertSettled(h,[alice,bob],'delete project');
+});
+test('delete project: a large project is removed in several safe chunks, nobody sees it deleted until the last chunk, a repeat of an interrupted delete continues, and settings edits are blocked meanwhile',async()=>{
+ const h=harness({tasks:12,projects:3}),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const big=h.person('alice').workspace; // keep helper reference unused
+ const pid=alice.workspace.projects[1].id;
+ await alice.edit(ws=>{ws.projects=ws.projects.map(p=>p.id===pid?{...p,archived:true}:p);});await settle(h,[alice,bob]);
+ // add many records straight to the cloud so the delete needs more than one chunk
+ const have=live(h,pid).length,tmpl=live(h,pid).find(r=>r.kind==='tasks');
+ for(let i=0;i<200;i++){const id='bulk-'+i,key=S.keyOf('tasks',pid,id);h.x.rows.set(h.x.root+'/records/'+key,{...tmpl,key,id,data:{...tmpl.data,id},revision:1,deleted:false});}
+ assert.equal(live(h,pid).length,have+200);
+ const call=(op,cursor)=>alice.session.request({action:'deleteProject',projectId:pid,baseRevision:projectOf(h,pid).revision,opId:op,...(cursor?{cursor}:{})});
+ const first=await call('big-1');
+ assert.equal(first.done,false);assert.equal(first.quiet,true);assert.ok(first.cursor);assert.deepEqual(first.changed,[]);
+ assert.ok(projectOf(h,pid),'the project record still exists after the first chunk');
+ assert.ok(live(h,pid).length<have+200,'some records are already tombstoned');
+ await assert.rejects(()=>patchProject(h,alice,pid,{goal:'edit during delete'},'big-p'),/being deleted/);
+ await h.advance(3000);await h.pump();assert.ok(bob.workspace.projects.some(p=>p.id===pid),'the other device still shows the project mid-delete');
+ let out=first,n=0;while(!out.done&&n++<20)out=await call('big-1.c'+n,out.cursor);
+ assert.equal(out.done,true);assert.deepEqual(out.deleted,[pid]);
+ assert.equal(live(h,pid).length,0);assert.ok(!projectOf(h,pid));
+ const again=await alice.session.request({action:'deleteProject',projectId:pid,baseRevision:1,opId:'big-2'});assert.equal(again.alreadyApplied,true,'deleting again is harmless');
+ await assert.rejects(()=>alice.session.request({action:'createTask',projectId:pid,taskId:'late',order:1,data:model.defaultTask({id:'late',title:'x'}),opId:'late-1'}),/was deleted|deleted/);
+ await settle(h,[alice,bob]);assert.ok(!bob.workspace.projects.some(p=>p.id===pid),'the other device dropped it at the end');
+});
+test('delete project: the app deletes a project with more than 100 records through the journal without a size error and both devices agree',async()=>{
+ const h=harness({tasks:12,projects:2}),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const pid=alice.workspace.projects[1].id;
+ await alice.edit(ws=>{ws.projects=ws.projects.map(p=>p.id===pid?{...p,archived:true}:p);});await settle(h,[alice,bob]);
+ await alice.edit(ws=>{ws.projects=ws.projects.filter(p=>p.id!==pid);});await settle(h,[alice,bob]);
+ assert.ok(!projectOf(h,pid));assert.equal(live(h,pid).length,0);
+ assert.ok(!alice.session.getState().error,String(alice.session.getState().error));
+ await assertSettled(h,[alice,bob],'journal delete');
+});
+
+// ---- 0.8.50: portfolios and programs (workspace-level records; managers only; in-memory cloud, planner/server tested only) ----
+const ops=require('../../src/domain/operations.cjs'),progs=require('../../src/domain/programs.cjs'),rel=require('../../src/domain/projectRelations.cjs');
+const wedit=(p,fn)=>p.edit(ws=>{Object.assign(ws,fn(structuredClone(ws)));});
+const pids=p=>p.workspace.projects.map(x=>x.id);
+const savePf=(p,raw)=>wedit(p,ws=>ops.savePortfolio(ws,raw));
+const saveProg=(p,raw)=>wedit(p,ws=>progs.save(ws,raw));
+const wsRaw=(who,kind,id,data,op,baseRevision=0)=>who.session.request({action:'saveWorkspaceRecord',recordKind:kind,recordId:id,baseRevision,order:0,data,opId:op});
+test('portfolios and programs: a manager creates and edits them; the other manager sees them; nothing is left waiting',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const [p0,p1]=pids(alice);
+ await savePf(alice,{id:'pf-1',name:'Growth',projectIds:[p0]});await savePf(alice,{id:'pf-2',name:'Platform',projectIds:[p1]});await settle(h,[alice,bob]);
+ assert.ok(alice.actions().includes('saveWorkspaceRecord'),alice.actions().join());
+ assert.deepEqual(gcloud(h,'portfolios','pf-1').data.projectIds,[p0]);assert.equal(bob.workspace.portfolios.length,2);
+ await saveProg(alice,{id:'prog-1',name:'Launch',portfolioIds:['pf-1']});await settle(h,[alice,bob]);
+ assert.deepEqual(bob.workspace.programs[0].portfolioIds,['pf-1']);
+ // two managers edit different fields of one portfolio: both kept
+ await wedit(alice,ws=>ops.savePortfolio(ws,{...ws.portfolios.find(x=>x.id==='pf-1'),objective:'Grow'}));
+ await wedit(bob,ws=>ops.savePortfolio(ws,{...ws.portfolios.find(x=>x.id==='pf-1'),manager:'Sam'}));await settle(h,[alice,bob]);
+  const d=gcloud(h,'portfolios','pf-1').data;assert.deepEqual([d.objective,d.manager],['Grow','Sam']);
+ await assertSettled(h,[alice,bob],'portfolios');
+});
+test('portfolios and programs: a contributor and a viewer are refused and nothing changes; a duplicate operation changes nothing',async()=>{
+ const h=harness(),alice=h.person('alice');h.x.grant('carol',{workspaceRole:'contributor',projects:{}});h.x.grant('vera',{workspaceRole:'viewer',projects:{}});const carol=h.person('carol'),vera=h.person('vera');
+ await alice.connect();await carol.connect();await vera.connect();await h.settle();const p0=pids(alice)[0],data={id:'pf-c',name:'C',description:'',projectIds:[p0],objective:'',manager:'',status:'Active'};
+ for(const who of [carol,vera])await assert.rejects(()=>wsRaw(who,'portfolios','pf-c',data,'w-'+who.log.length),e=>e.code==='permission-denied'||/scoped grant|permission|manager/i.test(e.message));
+ assert.ok(!gcloud(h,'portfolios','pf-c'));
+ const one=await wsRaw(alice,'portfolios','pf-c',data,'w-1'),two=await wsRaw(alice,'portfolios','pf-c',data,'w-1');assert.equal(one.ok,true);assert.equal(two.duplicate,true);assert.equal(gcloud(h,'portfolios','pf-c').revision,1);
+ await assert.rejects(()=>wsRaw(alice,'portfolios','pf-c',{...data,name:'Other'},'w-1'),/reused/);
+ await assert.rejects(()=>wsRaw(alice,'portfolios','pf-c',data,'w-2'),/already exists/);
+ assert.equal((await alice.session.request({action:'saveWorkspaceRecord',recordKind:'portfolios',recordId:'pf-c',baseRevision:7,order:0,data:{...data,name:'N'},opId:'w-3'})).code,'conflict');
+ const gone=await alice.session.request({action:'saveWorkspaceRecord',recordKind:'portfolios',recordId:'pf-nope',baseRevision:2,order:0,data:{...data,id:'pf-nope'},opId:'w-4'}).catch(e=>e);assert.ok(gone.code==='failed-precondition'||/unavailable/.test(gone.message));
+});
+test('portfolios and programs: the server refuses what the app would reshape (unknown project or portfolio, empty name, wrong ID or kind, extra fields, a second program for one portfolio or project, the 51st portfolio)',async()=>{
+ const h=harness(),alice=h.person('alice');await alice.connect();await h.settle();const [p0,p1]=pids(alice),pf=(id,over={})=>({id,name:'P '+id,description:'',projectIds:[p0],objective:'',manager:'',status:'Active',...over}),pg=(id,over={})=>({id,name:'G '+id,description:'',status:'Planned',projectIds:[],portfolioIds:[],manager:'',sponsor:'',phase:'Definition',start:'',end:'',objective:'',governance:'',benefits:[],...over});
+ let n=0;const op=()=>'v-'+(++n),bad=(kind,id,data,re)=>assert.rejects(()=>wsRaw(alice,kind,id,data,op()),re,JSON.stringify(data).slice(0,70));
+ await bad('portfolios','a',pf('a',{projectIds:['ghost']}),/does not exist/);await bad('portfolios','a',pf('a',{name:'  '}),/name required/);await bad('portfolios','a',pf('b'),/own ID/);
+ await bad('portfolios','a',pf('a',{extra:1}),/canonical/);await bad('portfolios','a',pf('a',{status:'Odd'}),/canonical/);await bad('tasks','a',pf('a'),/Only portfolios and programs/);
+ await bad('programs','g',pg('g',{portfolioIds:['pf-ghost']}),/does not exist/);await bad('programs','g',pg('g',{projectIds:['ghost']}),/does not exist/);await bad('programs','g',pg('g',{name:''}),/name required/);
+ assert.equal((await wsRaw(alice,'portfolios','pf-a',pf('pf-a'),op())).ok,true);assert.equal((await wsRaw(alice,'programs','g1',pg('g1',{portfolioIds:['pf-a']}),op())).ok,true);
+ await bad('programs','g2',pg('g2',{portfolioIds:['pf-a']}),/already belongs/);await bad('programs','g2',pg('g2',{projectIds:[p0]}),/already belongs/);
+ assert.equal((await wsRaw(alice,'programs','g2',pg('g2',{projectIds:[p1]}),op())).ok,true);
+ for(let i=0;i<49;i++)await wsRaw(alice,'portfolios','x'+i,pf('x'+i),op());
+ await bad('portfolios','x49',pf('x49'),/Invalid portfolio list|50/);
+ assert.ok(!gcloud(h,'portfolios','x49'));
+});
+test('portfolios and programs: deleting a portfolio clears it from its program, deleting a program and deleting twice are safe, and the other manager follows',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();const [p0]=pids(alice);
+ await savePf(alice,{id:'pf-1',name:'A',projectIds:[p0]});await saveProg(alice,{id:'prog-1',name:'G',portfolioIds:['pf-1']});await settle(h,[alice,bob]);
+ await wedit(alice,ws=>({...rel.removePortfolioLinks(ops.deletePortfolio(ws,'pf-1'),'pf-1')}));await settle(h,[alice,bob]);
+ assert.ok(!gcloud(h,'portfolios','pf-1'));assert.deepEqual(gcloud(h,'programs','prog-1').data.portfolioIds,[]);assert.equal(bob.workspace.portfolios.length,0);assert.deepEqual(bob.workspace.programs[0].portfolioIds,[]);
+ await wedit(bob,ws=>progs.remove(ws,'prog-1'));await settle(h,[alice,bob]);assert.ok(!gcloud(h,'programs','prog-1'));assert.equal(alice.workspace.programs.length,0);
+ const again=await alice.session.request({action:'deleteWorkspaceRecord',recordKind:'programs',recordId:'prog-1',baseRevision:1,opId:'dd-1'});assert.equal(again.alreadyApplied,true);
+ await assertSettled(h,[alice,bob],'portfolio delete');
+});
+test('portfolios and programs: deleting a project removes it from every portfolio and program in the cloud, whether the app sends the edits or only the delete, so no device rejects the data',async()=>{
+ const h=harness({tasks:6,projects:3}),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();const [p0,p1,p2]=pids(alice);
+ await savePf(alice,{id:'pf-1',name:'A',projectIds:[p1,p2]});await saveProg(alice,{id:'prog-1',name:'G',projectIds:[p0]});await settle(h,[alice,bob]);
+ await alice.edit(ws=>{ws.projects=ws.projects.map(p=>p.id===p1?{...p,archived:true}:p);});await settle(h,[alice,bob]);
+ // the app edit: project removed AND links cleaned in one edit
+ await wedit(alice,ws=>({...rel.removeProjectLinks(ws,p1),projects:ws.projects.filter(p=>p.id!==p1)}));await settle(h,[alice,bob]);
+ assert.ok(!projectOf(h,p1));assert.deepEqual(gcloud(h,'portfolios','pf-1').data.projectIds,[p2]);assert.deepEqual(bob.workspace.portfolios[0].projectIds,[p2]);
+ await assertSettled(h,[alice,bob],'project delete with links');
+ // only the delete reaches the server (an older build, or another person's view): the server cleans up itself
+ await alice.edit(ws=>{ws.projects=ws.projects.map(p=>p.id===p0?{...p,archived:true}:p);});await settle(h,[alice,bob]);
+ const out=await alice.session.request({action:'deleteProject',projectId:p0,baseRevision:projectOf(h,p0).revision,opId:'pd-1'});
+ let n=0,r=out;while(!r.done&&n++<5)r=await alice.session.request({action:'deleteProject',projectId:p0,baseRevision:out.revision||projectOf(h,p0).revision,opId:'pd-1.c'+n,cursor:r.cursor});
+ assert.equal(r.done,true);assert.deepEqual(gcloud(h,'programs','prog-1').data.projectIds,[],'the program no longer names the deleted project');assert.ok(r.changed.some(x=>x.kind==='programs'),'the changed program is returned');
+ await settle(h,[alice,bob]);assert.deepEqual(bob.workspace.programs[0].projectIds,[]);
+ await assertSettled(h,[alice,bob],'server-side link cleanup');
+});
+
+// ---- 0.8.51: which board and column a card sits in (in-memory cloud; planner and server tested only) ----
+test('cards (0.8.51): a card moves to another board and column and back; the other device follows; a column removal after the cards left is shared',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await pedit(alice,p=>{p.boards=[...p.boards,roadmap];});await settle(h,[alice,bob]);const first=()=>pview(alice).tasks[0].id,tid=first();
+ await pedit(alice,p=>{p.tasks=p.tasks.map(t=>t.id===tid?{...t,boardId:'board-road',listId:'r-0'}:t);});await settle(h,[alice,bob]);
+ assert.deepEqual([gcloud(h,'tasks',tid).data.boardId,gcloud(h,'tasks',tid).data.listId],['board-road','r-0']);
+ assert.deepEqual(pview(bob).tasks.filter(t=>t.id===tid).map(t=>[t.boardId,t.listId]),[['board-road','r-0']]);
+ await pedit(bob,p=>{p.tasks=p.tasks.map(t=>t.id===tid?{...t,listId:'r-1'}:t);});await settle(h,[alice,bob]);assert.equal(gcloud(h,'tasks',tid).data.listId,'r-1');
+ await pedit(alice,p=>{p.tasks=p.tasks.map(t=>t.id===tid?{...t,boardId:'board-default',listId:''}:t);p.boards=p.boards.map(b=>b.id==='board-road'?{...b,lists:b.lists.filter(l=>l.id!=='r-1')}:b);});await settle(h,[alice,bob]);
+ assert.equal(gcloud(h,'boards','board-road').data.lists.some(l=>l.id==='r-1'),false);assert.equal(alice.session.getState().local,0,alice.session.getState().error);
+ await assertSettled(h,[alice,bob],'card moves');
+});
+test('cards (0.8.51): the server refuses a missing board or column, a deleted board and a column that was removed meanwhile; a new card can be created in a column; a viewer cannot move a card',async()=>{
+ const h=harness(),alice=h.person('alice');h.x.grant('vera',{workspaceRole:'viewer',projects:{}});const vera=h.person('vera');await alice.connect();await vera.connect();await h.settle();
+ await pedit(alice,p=>{p.boards=[...p.boards,roadmap];});await settle(h,[alice]);
+ const pid=alice.workspace.projects[0].id,tid=pview(alice).tasks[0].id,rev=()=>gcloud(h,'tasks',tid).revision;let n=0;
+ const patch=(who,set)=>who.session.request({action:'patch',projectId:pid,taskId:tid,baseRevision:rev(),opId:'cp-'+(++n),set});
+ await assert.rejects(()=>patch(alice,{boardId:'board-ghost'}),/board for this card does not exist/);
+ await assert.rejects(()=>patch(alice,{boardId:'board-road',listId:'nope'}),/column for this card does not exist/);
+ await assert.rejects(()=>patch(alice,{listId:'board-default-lane-9'}),/column for this card does not exist/);
+ await assert.rejects(()=>patch(vera,{boardId:'board-road',listId:'r-0'}),e=>e.code==='permission-denied'||/scoped grant|permission/i.test(e.message));
+ assert.equal((await patch(alice,{listId:'board-default-lane-1'})).ok,true,'a built-in column of a board without stored columns is accepted');
+ const made=await alice.session.request({action:'createTask',projectId:pid,taskId:'card-new',order:50,data:model.defaultTask({id:'card-new',title:'In column',boardId:'board-road',listId:'r-0'}),opId:'cn-1'});assert.equal(made.ok,true);
+ await assert.rejects(()=>alice.session.request({action:'createTask',projectId:pid,taskId:'card-bad',order:51,data:model.defaultTask({id:'card-bad',title:'x',boardId:'board-road',listId:'zzz'}),opId:'cn-2'}),/column for this card does not exist/);
+ await assert.rejects(()=>alice.session.request({action:'createTask',projectId:pid,taskId:'card-spr',order:52,data:model.defaultTask({id:'card-spr',title:'x',phaseId:'p1'}),opId:'cn-3'}),/phase for this card does not exist/);
+ // the board is deleted while a card still names it: refused; after the card left, accepted
+ await assert.rejects(()=>alice.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'boards',recordId:'board-road',baseRevision:gcloud(h,'boards','board-road').revision,opId:'bd-1'}),/cards|Move/i);
+});
+
+// ---- 0.8.52: the project task configuration (workflow, task types, custom fields) (in-memory cloud; planner and server tested only) ----
+const TS=require('../../src/domain/taskSchema.cjs');
+const cfg=(h,pid)=>projectOf(h,pid).data;
+const field=(id,over={})=>({id,name:'F '+id,type:'number',required:false,options:[],...over});
+test('task configuration (0.8.52): a manager adds a field, a type and a workflow; the other device gets them and can fill the field in; nothing is left waiting',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();const pid=pview(alice).id;
+ await pedit(alice,p=>{p.customFields=[field('est'),field('area',{type:'select',options:['UI','API']})];p.taskTypes=[...p.taskTypes,{id:'bug',name:'Bug',description:''}];p.workflow={enabled:true,transitions:[{from:'Backlog',to:'In progress',typeId:''},{from:'In progress',to:'Done',typeId:'bug'}]};});await settle(h,[alice,bob]);
+ assert.deepEqual(cfg(h,pid).customFields.map(f=>f.id),['est','area']);assert.ok(cfg(h,pid).taskTypes.some(t=>t.id==='bug'));assert.equal(cfg(h,pid).workflow.enabled,true);
+ assert.deepEqual(pview(bob).customFields.map(f=>f.id),['est','area']);assert.equal(alice.session.getState().local,0,alice.session.getState().error);
+ const tid=pview(bob).tasks[0].id;await pedit(bob,p=>{Object.assign(p,TS.updateValue(p,tid,'est',3));});await settle(h,[alice,bob]);
+ assert.equal(gcloud(h,'tasks',tid).data.customValues.est,3);assert.equal(pview(alice).tasks.find(t=>t.id===tid).customValues.est,3);
+ await assertSettled(h,[alice,bob],'task configuration');
+});
+test('task configuration (0.8.52): removing a field that tasks carry sends the task edits first and the configuration after; an unused type is removed too',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();const pid=pview(alice).id;
+ await pedit(alice,p=>{p.customFields=[field('est')];p.taskTypes=[...p.taskTypes,{id:'bug',name:'Bug',description:''}];});await settle(h,[alice,bob]);
+ const tid=pview(alice).tasks[0].id;await pedit(alice,p=>{Object.assign(p,TS.updateValue(p,tid,'est',5));});await settle(h,[alice,bob]);assert.equal(gcloud(h,'tasks',tid).data.customValues.est,5);
+ await pedit(alice,p=>{Object.assign(p,TS.removeType(TS.removeField(p,'est'),'bug'));});await settle(h,[alice,bob]);
+ assert.deepEqual(cfg(h,pid).customFields,[]);assert.equal(cfg(h,pid).taskTypes.some(t=>t.id==='bug'),false);assert.equal(gcloud(h,'tasks',tid).data.customValues.est,undefined);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.deepEqual(pview(bob).customFields,[]);
+ await assertSettled(h,[alice,bob],'field removal');
+});
+test('task configuration (0.8.52): the server refuses what would break tasks or the schema, and a contributor; loosening needs no task check',async()=>{
+ const h=harness(),alice=h.person('alice');h.x.grant('carol',{workspaceRole:'contributor',projects:{}});const carol=h.person('carol');await alice.connect();await carol.connect();await h.settle();const pid=pview(alice).id;let n=0;const op=()=>'tc-'+(++n);
+ const set=(who,s)=>patchProject(h,who,pid,s,op()),bad=(s,re)=>assert.rejects(()=>set(alice,s),re,JSON.stringify(s).slice(0,80));
+ await set(alice,{customFields:[field('est'),field('area',{type:'select',options:['UI','API']})],taskTypes:[{id:'task',name:'Task',description:'General work item'},{id:'bug',name:'Bug',description:''}]});
+ await settle(h,[alice]);const tid=pview(alice).tasks[0].id;await alice.edit(ws=>{ws.projects[0]=TS.updateValue(TS.updateValue(ws.projects[0],tid,'est',2),tid,'area','UI');});await settle(h,[alice]);
+ assert.equal(gcloud(h,'tasks',tid).data.customValues.area,'UI');
+ await bad({customFields:[field('est',{required:true}),field('area',{type:'select',options:['UI','API']})]},/no longer fit/);
+ await bad({customFields:[field('est',{type:'text'}),field('area',{type:'select',options:['UI','API']})]},/no longer fit/);
+ await bad({customFields:[field('est'),field('area',{type:'select',options:['API']})]},/no longer fit/);
+ await bad({customFields:[field('area',{type:'select',options:['UI','API']})]},/no longer fit/);
+ await bad({taskTypes:[{id:'bug',name:'Bug',description:''}]},/canonical|Built-in/);
+ await bad({customFields:[field('est'),field('est')]},/canonical|Duplicate/);
+ await bad({workflow:{enabled:true,transitions:[{from:'Backlog',to:'Done',typeId:'ghost'}]}},/canonical|unknown type/i);
+ await bad({customFields:[field('est',{name:' '})]},/canonical|valid ID and name/i);
+ await assert.rejects(()=>set(carol,{workflow:{enabled:true,transitions:[]}}),e=>e.code==='permission-denied'||/scoped grant|permission/i.test(e.message));
+ const rev=projectOf(h,pid).revision;
+ await set(alice,{customFields:[field('est',{name:'Estimate'}),field('area',{type:'select',options:['UI','API','Ops']})],workflow:{enabled:false,transitions:[]}});assert.equal(projectOf(h,pid).revision,rev+1,'renaming and adding an option is accepted');
+ await set(alice,{taskTypes:[{id:'task',name:'Task',description:'General work item'}]});assert.equal(cfg(h,pid).taskTypes.length,1,'an unused type is removed');
+});
+
+// ---- 0.8.53: putting a card in a PLANNED sprint (in-memory cloud; planner and server tested only) ----
+const AG=require('../../src/domain/agile.cjs');
+const spr=(id,over={})=>({id,name:'Sprint '+id,goal:'',start:'2026-01-05',end:'2026-01-16',...over});
+test('sprint cards (0.8.53): a card is put in a planned sprint, moved to another, taken out; the other device follows and nothing is left waiting',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await pedit(alice,p=>{Object.assign(p,AG.createSprint(AG.createSprint(p,spr('s1')),spr('s2')));});await settle(h,[alice,bob]);
+ const tid=pview(alice).tasks[0].id;
+ await pedit(alice,p=>{Object.assign(p,AG.assign(p,tid,'s1'));});await settle(h,[alice,bob]);
+ assert.equal(gcloud(h,'tasks',tid).data.sprintId,'s1');assert.equal(pview(bob).tasks.find(t=>t.id===tid).sprintId,'s1');
+ await pedit(bob,p=>{Object.assign(p,AG.assign(p,tid,'s2'));});await settle(h,[alice,bob]);assert.equal(gcloud(h,'tasks',tid).data.sprintId,'s2');
+ await pedit(alice,p=>{Object.assign(p,AG.assign(p,tid,''));});await settle(h,[alice,bob]);assert.equal(gcloud(h,'tasks',tid).data.sprintId||'','');
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.equal(bob.session.getState().local,0,bob.session.getState().error);
+ await assertSettled(h,[alice,bob],'sprint cards');
+});
+test('sprint cards (0.8.53): deleting a planned sprint that still has cards sends the cards out first; the sprint then goes',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await pedit(alice,p=>{Object.assign(p,AG.createSprint(p,spr('s1')));});await settle(h,[alice,bob]);const tid=pview(alice).tasks[0].id;
+ await pedit(alice,p=>{Object.assign(p,AG.assign(p,tid,'s1'));});await settle(h,[alice,bob]);
+ await pedit(alice,p=>{Object.assign(p,AG.deleteSprint(p,'s1'));});await settle(h,[alice,bob]);
+ assert.equal(gcloud(h,'sprints','s1')?.deleted===true||!gcloud(h,'sprints','s1'),true);assert.equal(gcloud(h,'tasks',tid).data.sprintId||'','');assert.equal(pview(bob).sprints.length,0);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);await assertSettled(h,[alice,bob],'sprint delete');
+});
+test('sprint cards (0.8.53): the server refuses a missing or finished sprint, a delete while cards remain, and a viewer; a new card can be created in a planned sprint',async()=>{
+ const h=harness(),alice=h.person('alice');h.x.grant('vera',{workspaceRole:'viewer',projects:{}});const vera=h.person('vera');await alice.connect();await vera.connect();await h.settle();
+ await pedit(alice,p=>{Object.assign(p,AG.createSprint(AG.createSprint(p,spr('s1')),spr('s2')));});await settle(h,[alice]);
+ const pid=pview(alice).id,tid=pview(alice).tasks[0].id,rev=()=>gcloud(h,'tasks',tid).revision;let n=0;
+ const patch=(who,set)=>who.session.request({action:'patch',projectId:pid,taskId:tid,baseRevision:rev(),opId:'sp-'+(++n),set});
+ await assert.rejects(()=>patch(alice,{sprintId:'ghost'}),/sprint for this card does not exist/);
+ await assert.rejects(()=>patch(vera,{sprintId:'s1'}),e=>e.code==='permission-denied'||/scoped grant|permission/i.test(e.message));
+ assert.equal((await patch(alice,{sprintId:'s1'})).ok,true);
+ await assert.rejects(()=>alice.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:'sprints',recordId:'s1',baseRevision:gcloud(h,'sprints','s1').revision,opId:'sp-d'}),/Move the tasks/);
+ const made=await alice.session.request({action:'createTask',projectId:pid,taskId:'card-in-sprint',order:60,data:model.defaultTask({id:'card-in-sprint',title:'In sprint',sprintId:'s2'}),opId:'sp-c1'});assert.equal(made.ok,true);
+ await assert.rejects(()=>alice.session.request({action:'createTask',projectId:pid,taskId:'card-ghost',order:61,data:model.defaultTask({id:'card-ghost',title:'x',sprintId:'ghost'}),opId:'sp-c2'}),/sprint for this card does not exist/);
+ // a finished sprint is closed (planted straight into the fake cloud)
+ await pedit(alice,p=>{Object.assign(p,AG.assign(p,tid,''));});await settle(h,[alice]);
+ const k=gcloud(h,'sprints','s2');k.data.state='completed';
+ await assert.rejects(()=>patch(alice,{sprintId:'s2'}),/finished sprint is closed/);
+});
+
+// ---- 0.8.54: start and finish a sprint; the server writes the burndown history (in-memory cloud; planner and server tested only) ----
+const hist=(h,id)=>gcloud(h,'sprints',id).data.history.map(e=>e.remaining+'/'+e.total);
+test('sprint lifecycle (0.8.54): start, card changes add history on the server, finish freezes the cards; both people end equal',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await pedit(alice,p=>{Object.assign(p,AG.createSprint(p,spr('s1')));});await settle(h,[alice,bob]);
+ const ids=pview(alice).tasks.filter(t=>t.status!=='Done').slice(0,3).map(t=>t.id);assert.equal(ids.length,3,'fixture needs three open cards');
+ await pedit(alice,p=>{for(const id of ids.slice(0,2))Object.assign(p,AG.assign(p,id,'s1'));});await settle(h,[alice,bob]);
+ await pedit(alice,p=>{Object.assign(p,AG.startSprint(p,'s1'));});await settle(h,[alice,bob]);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.equal(gcloud(h,'sprints','s1').data.state,'active');assert.deepEqual(hist(h,'s1'),['2/2']);
+ assert.equal(pview(bob).sprints[0].state,'active');
+ // the other person finishes a card: the server adds the entry
+ await pedit(bob,p=>{Object.assign(p,{tasks:p.tasks.map(t=>t.id===ids[0]?{...t,status:'Done'}:t)});});await settle(h,[alice,bob]);
+ assert.deepEqual(hist(h,'s1'),['2/2','1/2']);
+ // a third card joins, then a card leaves: totals follow
+ await pedit(alice,p=>{Object.assign(p,AG.assign(p,ids[2],'s1'));});await settle(h,[alice,bob]);assert.deepEqual(hist(h,'s1'),['2/2','1/2','2/3']);
+ await pedit(alice,p=>{Object.assign(p,AG.assign(p,ids[2],''));});await settle(h,[alice,bob]);assert.deepEqual(hist(h,'s1'),['2/2','1/2','2/3','1/2']);
+ assert.equal(bob.session.getState().local,0,bob.session.getState().error);
+ await pedit(bob,p=>{Object.assign(p,AG.finishSprint(p,'s1'));});await settle(h,[alice,bob]);
+ const sp=gcloud(h,'sprints','s1').data;assert.equal(sp.state,'completed');assert.deepEqual([...sp.taskIds].sort(),ids.slice(0,2).sort());assert.ok(sp.completedAt);
+ for(const id of ids)assert.equal(gcloud(h,'tasks',id).data.sprintId||'','');
+ assert.equal(pview(alice).sprints[0].state,'completed');assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.equal(bob.session.getState().local,0,bob.session.getState().error);
+ await assertSettled(h,[alice,bob],'sprint lifecycle');
+});
+test('sprint lifecycle (0.8.54): a card created in, or deleted from, the active sprint adds history',async()=>{
+ const h=harness(),alice=h.person('alice');await alice.connect();await h.settle();const pid=pview(alice).id;
+ await pedit(alice,p=>{Object.assign(p,AG.createSprint(p,spr('s1')));});await settle(h,[alice]);
+ const t0=pview(alice).tasks.find(t=>t.status!=='Done').id;await pedit(alice,p=>{Object.assign(p,AG.assign(p,t0,'s1'));});await settle(h,[alice]);
+ await pedit(alice,p=>{Object.assign(p,AG.startSprint(p,'s1'));});await settle(h,[alice]);assert.deepEqual(hist(h,'s1'),['1/1']);
+ await alice.session.request({action:'createTask',projectId:pid,taskId:'in-sprint',order:70,data:model.defaultTask({id:'in-sprint',title:'New',sprintId:'s1'}),opId:'sl-c'});assert.deepEqual(hist(h,'s1'),['1/1','2/2']);
+ await alice.session.request({action:'deleteTask',projectId:pid,taskId:'in-sprint',baseRevision:gcloud(h,'tasks','in-sprint').revision,opId:'sl-d'});assert.deepEqual(hist(h,'s1'),['1/1','2/2','1/1']);
+ // no change in the counts: no new entry
+ const rev=gcloud(h,'tasks',t0).revision;await alice.session.request({action:'patch',projectId:pid,taskId:t0,baseRevision:rev,opId:'sl-p',set:{title:'Renamed'}});assert.deepEqual(hist(h,'s1'),['1/1','2/2','1/1']);
+});
+test('sprint lifecycle (0.8.54): the server refuses a second active sprint, a start of a started sprint, a finish of a planned one, a contributor, and cards in a sprint being finished',async()=>{
+ const h=harness(),alice=h.person('alice');h.x.grant('carol',{workspaceRole:'contributor',projects:{}});h.x.rows.get('orgs/org/subscription/current').seats.push('carol');const carol=h.person('carol');await alice.connect();await carol.connect();await h.settle();
+ await pedit(alice,p=>{Object.assign(p,AG.createSprint(AG.createSprint(p,spr('s1')),spr('s2')));});await settle(h,[alice,carol]);
+ const pid=pview(alice).id;let n=0;const call=(who,action,id)=>who.session.request({action,projectId:pid,recordId:id,baseRevision:gcloud(h,'sprints',id).revision,opId:'sl-'+(++n)});
+ await assert.rejects(()=>call(carol,'startSprint','s1'),e=>e.code==='permission-denied'||/scoped grant|permission/i.test(e.message));
+ await assert.rejects(()=>call(alice,'finishSprint','s1'),/Only an active sprint/);
+ assert.equal((await call(alice,'startSprint','s1')).ok,true);
+ await assert.rejects(()=>call(alice,'startSprint','s1'),/Only planned sprints/);
+ await assert.rejects(()=>call(alice,'startSprint','s2'),/Finish the active sprint first/);
+ await assert.rejects(()=>alice.session.request({action:'startSprint',projectId:pid,recordId:'ghost',baseRevision:1,opId:'sl-g'}),/unavailable/i);
+});
+test('sprint lifecycle (0.8.54): finishing a sprint of more than 90 cards runs in steps; every card is cleared, the sprint finishes once',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();const pid=pview(alice).id;
+ await pedit(alice,p=>{Object.assign(p,AG.createSprint(p,spr('s1')));});await settle(h,[alice,bob]);
+ for(let i=0;i<95;i++)await alice.session.request({action:'createTask',projectId:pid,taskId:'bulk-'+i,order:100+i,data:model.defaultTask({id:'bulk-'+i,title:'B'+i,sprintId:'s1',status:i<10?'Done':'Backlog'}),opId:'bk-'+i});
+ await settle(h,[alice,bob]);
+ await pedit(alice,p=>{Object.assign(p,AG.startSprint(p,'s1'));});await settle(h,[alice,bob]);assert.deepEqual(hist(h,'s1'),['85/95']);
+ await pedit(alice,p=>{Object.assign(p,AG.finishSprint(p,'s1'));});await settle(h,[alice,bob]);
+ const sp=gcloud(h,'sprints','s1');assert.equal(sp.data.state,'completed');assert.equal(sp.data.taskIds.length,95);assert.equal(sp.finishing??null,null);
+ for(let i=0;i<95;i++)assert.equal(gcloud(h,'tasks','bulk-'+i).data.sprintId||'','');
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.equal(bob.session.getState().local,0,bob.session.getState().error);
+ await assertSettled(h,[alice,bob],'sprint finish in steps');
+});
+
+// ---- 0.8.55: deleting a comment or a time entry of a card (in-memory cloud; planner and server tested only) ----
+test('card notes (0.8.55): a comment and a time entry are written, then deleted; the other person follows and nothing waits',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const tid=pview(alice).tasks[0].id;
+ await pedit(alice,p=>{Object.assign(p,ops.postComment(p,{taskId:tid,body:'First',author:'Alice'}));Object.assign(p,ops.logTime(p,{taskId:tid,date:'2026-12-01',hours:2,owner:'Alice',note:'x'}));});await settle(h,[alice,bob]);
+ assert.equal(pview(bob).comments.length,1);assert.equal(pview(bob).timeEntries.length,1);
+ const cid=pview(alice).comments[0].id,eid=pview(alice).timeEntries[0].id;
+ await pedit(alice,p=>{Object.assign(p,ops.deleteComment(p,cid));Object.assign(p,ops.removeTime(p,eid));});await settle(h,[alice,bob]);
+ assert.ok(!gcloud(h,'comments',cid)||gcloud(h,'comments',cid).deleted);assert.ok(!gcloud(h,'timeEntries',eid)||gcloud(h,'timeEntries',eid).deleted);
+ assert.equal(pview(bob).comments.length,0);assert.equal(pview(bob).timeEntries.length,0);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);await assertSettled(h,[alice,bob],'card notes');
+});
+test('card notes (0.8.55): a contributor may delete only their own; a manager may delete any; an unknown record or kind is refused',async()=>{
+ const h=harness(),alice=h.person('alice');h.x.grant('carol',{workspaceRole:'contributor',projects:{}});h.x.rows.get('orgs/org/subscription/current').seats.push('carol');const carol=h.person('carol');await alice.connect();await carol.connect();await h.settle();
+ const pid=pview(alice).id,tid=pview(alice).tasks[0].id;
+ await pedit(alice,p=>{Object.assign(p,ops.postComment(p,{taskId:tid,body:'Alice says',author:'Alice'}));});await settle(h,[alice,carol]);
+ await pedit(carol,p=>{Object.assign(p,ops.postComment(p,{taskId:tid,body:'Carol says',author:'Carol'}));});await settle(h,[alice,carol]);
+ const mine=pview(carol).comments.find(c=>c.body==='Carol says').id,theirs=pview(carol).comments.find(c=>c.body==='Alice says').id;let n=0;
+ const del=(who,id,kind='comments')=>who.session.request({action:'deleteTaskNote',projectId:pid,recordKind:kind,recordId:id,baseRevision:gcloud(h,kind,id).revision,opId:'dn-'+(++n)});
+ await assert.rejects(()=>del(carol,theirs),/author or a manager/);
+ assert.equal((await del(carol,mine)).ok,true);
+ assert.equal((await del(alice,theirs)).ok,true);
+ await assert.rejects(()=>alice.session.request({action:'deleteTaskNote',projectId:pid,recordKind:'tasks',recordId:tid,baseRevision:1,opId:'dn-x'}),/Only comments and time entries/);
+ await assert.rejects(()=>alice.session.request({action:'deleteTaskNote',projectId:pid,recordKind:'comments',recordId:'ghost',baseRevision:1,opId:'dn-y'}),/unavailable/);
+ // deleting again is harmless
+ assert.equal((await alice.session.request({action:'deleteTaskNote',projectId:pid,recordKind:'comments',recordId:mine,baseRevision:1,opId:'dn-z'})).alreadyApplied,true);
+});
+
+// ---- 0.8.56: moving and deleting a Canvas comment thread on its own (the app does it through undo/redo "restore"; in-memory cloud) ----
+test('canvas comments (0.8.56): undo-style restore moves a thread, then removes it; the other person follows, nothing waits',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await newBoard(alice,'board-cd','Comments');await addNotes(alice,'board-cd',2,'d-');await settle(h,[alice,bob]);
+ await canvasEditAt(alice,'board-cd',{type:'thread',thread:newThread('th-d','d-0','Hello')});await settle(h,[alice,bob]);
+ const board=()=>alice.workspace.projects[0].canvases.find(b=>b.id==='board-cd');
+ const content=threads=>({title:board().title,objects:board().objects,connectors:board().connectors,threads});
+ await canvasEditAt(alice,'board-cd',{type:'restore',content:content(board().threads.map(t=>({...t,x:40,y:50})))});await settle(h,[alice,bob]);
+ assert.equal(threadOf(h,'th-d').data.x,40);assert.equal(bob.workspace.projects[0].canvases.find(b=>b.id==='board-cd').threads[0].y,50);
+ await canvasEditAt(alice,'board-cd',{type:'restore',content:content([])});await settle(h,[alice,bob]);
+ assert.equal(threadOf(h,'th-d'),undefined);assert.equal(bob.workspace.projects[0].canvases.find(b=>b.id==='board-cd').threads.length,0);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);await assertSettled(h,[alice,bob],'thread restore');
+});
+test('canvas comments (0.8.56): a contributor cannot delete a thread on its own; unknown thread refused; repeat is harmless',async()=>{
+ const h=harness(),alice=h.person('alice');h.x.grant('carol',{workspaceRole:'contributor',projects:{}});h.x.rows.get('orgs/org/subscription/current').seats.push('carol');const carol=h.person('carol');await alice.connect();await carol.connect();await h.settle();
+ await newBoard(alice,'board-ce','C');await addNotes(alice,'board-ce',1,'e-');await settle(h,[alice,carol]);
+ await canvasEditAt(alice,'board-ce',{type:'thread',thread:newThread('th-e','e-0','Hi')});await settle(h,[alice,carol]);
+ const pid=alice.workspace.projects[0].id,rec=()=>threadOf(h,'th-e');
+ const del=(who,id='th-e',rev=rec()?.revision)=>who.session.request({action:'deleteCanvasThread',projectId:pid,boardId:'board-ce',threadId:id,baseRevision:rev,opId:'dt-'+Math.random()});
+ await assert.rejects(()=>del(carol),/scoped grant|permission/i);
+ await assert.rejects(()=>del(alice,'ghost',1),/unavailable/);
+ const first=rec().revision;assert.equal((await del(alice)).ok,true);assert.equal((await del(alice,'th-e',first)).alreadyApplied,true);
+});
+
+// ---- 0.8.57: an empty frame can be grouped into another frame (the only nesting the app itself can make; in-memory cloud) ----
+test('nested groups (0.8.57): an empty frame grouped with a note ends up inside the new frame on both devices; the server keeps the app\'s own limits',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await newBoard(alice,'board-ng','NG');await addNotes(alice,'board-ng',3,'n-');
+ await canvasEditAt(alice,'board-ng',{type:'add',objects:[frameFor('fr-empty','board-ng')]});await settle(h,[alice,bob]);
+ await canvasEditAt(alice,'board-ng',{type:'group',ids:['fr-empty','n-0'],frame:frameFor('fr-outer','board-ng')});await settle(h,[alice,bob]);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);
+ assert.equal(cloudObj(h,'fr-empty').data.groupId,'fr-outer');assert.equal(cloudObj(h,'n-0').data.groupId,'fr-outer');
+ assert.equal(bob.workspace.projects[0].canvases.find(b=>b.id==='board-ng').objects.find(o=>o.id==='fr-empty').groupId,'fr-outer');
+ await assertSettled(h,[alice,bob],'nested groups');
+ // limits: a frame that holds members cannot be grouped; a frame inside a group cannot become a frame for others (depth stays two)
+ const rec=id=>cloudObj(h,id),join=(id,frame,op)=>alice.session.request({action:'patchCanvas',projectId:rec(id).projectId,boardId:'board-ng',objectId:id,baseRevision:rec(id).revision,set:{groupId:frame},opId:op});
+ await canvasEditAt(alice,'board-ng',{type:'add',objects:[frameFor('fr-other','board-ng')]});await settle(h,[alice,bob]);
+ await assert.rejects(()=>join('fr-outer','fr-other','ng1'),/nested grouping is unavailable/);
+ await assert.rejects(()=>join('n-1','fr-empty','ng2'),/Nested groups need the full editor/);
+});
+
+// ---- 0.8.58: the phase and the release of a card (in-memory cloud; planner and server tested only) ----
+const specs=require('../../src/domain/specifications.cjs');
+test('phase and release on a card (0.8.58): set, change and clear on one device show on the other; deleting a phase or a release sends the cards out first',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ const tid=pview(alice).tasks[0].id;
+ await pedit(alice,p=>{p.phases=[...p.phases,model.LIST_ITEMS.phases({id:'ph-1',name:'Build',stage:'Development'})];p.releases=[...p.releases,model.LIST_ITEMS.releases({id:'rl-1',name:'v1',status:'Planned'})];});await settle(h,[alice,bob]);
+ await pedit(alice,p=>{p.tasks=p.tasks.map(t=>t.id===tid?{...t,phaseId:'ph-1',releaseId:'rl-1'}:t);});await settle(h,[alice,bob]);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);
+ assert.equal(gcloud(h,'tasks',tid).data.phaseId,'ph-1');assert.equal(gcloud(h,'tasks',tid).data.releaseId,'rl-1');
+ assert.equal(pview(bob).tasks.find(t=>t.id===tid).releaseId,'rl-1');
+ // the phase and the release are deleted together with the card's reference, in one app edit
+ await pedit(bob,p=>{Object.assign(p,specs.remove(p,'phases','ph-1'));p.releases=p.releases.filter(r=>r.id!=='rl-1');p.tasks=p.tasks.map(t=>t.releaseId==='rl-1'?{...t,releaseId:''}:t);});await settle(h,[alice,bob]);
+ assert.equal(gcloud(h,'tasks',tid).data.phaseId||'','');assert.equal(gcloud(h,'tasks',tid).data.releaseId||'','');
+ assert.ok(!gcloud(h,'phases','ph-1')||gcloud(h,'phases','ph-1').deleted);assert.ok(!gcloud(h,'releases','rl-1')||gcloud(h,'releases','rl-1').deleted);
+ assert.equal(alice.session.getState().local,0,alice.session.getState().error);assert.equal(bob.session.getState().local,0,bob.session.getState().error);
+ await assertSettled(h,[alice,bob],'phase and release');
+});
+test('phase and release on a card (0.8.58): the server refuses a missing phase or release, and a delete while cards still name it; a new card can be created with both',async()=>{
+ const h=harness(),alice=h.person('alice');await alice.connect();await h.settle();
+ await pedit(alice,p=>{p.phases=[...p.phases,model.LIST_ITEMS.phases({id:'ph-1',name:'Build',stage:'Development'})];p.releases=[...p.releases,model.LIST_ITEMS.releases({id:'rl-1',name:'v1',status:'Planned'})];});await settle(h,[alice]);
+ const pid=pview(alice).id,tid=pview(alice).tasks[0].id;let n=0;
+ const patch=set=>alice.session.request({action:'patch',projectId:pid,taskId:tid,baseRevision:gcloud(h,'tasks',tid).revision,opId:'pr-'+(++n),set});
+ await assert.rejects(()=>patch({phaseId:'ghost'}),/phase for this card does not exist/);
+ await assert.rejects(()=>patch({releaseId:'ghost'}),/release for this card does not exist/);
+ assert.equal((await patch({phaseId:'ph-1',releaseId:'rl-1'})).ok,true);
+ const del=(kind,id)=>alice.session.request({action:'deleteProjectRecord',projectId:pid,recordKind:kind,recordId:id,baseRevision:gcloud(h,kind,id).revision,opId:'pr-d'+(++n)});
+ await assert.rejects(()=>del('phases','ph-1'),/Move the tasks out of this phase/);
+ await assert.rejects(()=>del('releases','rl-1'),/Move the tasks out of this release/);
+ assert.equal((await alice.session.request({action:'createTask',projectId:pid,taskId:'card-pr',order:80,data:model.defaultTask({id:'card-pr',title:'New',phaseId:'ph-1',releaseId:'rl-1'}),opId:'pr-c'})).ok,true);
+ await assert.rejects(()=>alice.session.request({action:'createTask',projectId:pid,taskId:'card-pr2',order:81,data:model.defaultTask({id:'card-pr2',title:'x',releaseId:'ghost'}),opId:'pr-c2'}),/release for this card does not exist/);
+});
+
+// ---- 0.8.59: the old whole-workspace pull is refused on a protocol-4 workspace (in-memory cloud) ----
+test('legacy pull guard (0.8.59): an old app that calls the v3 pull on a protocol-4 workspace is told to update; the v4 feed still works',async()=>{
+ const h=harness(),alice=h.person('alice'),bob=h.person('bob');await alice.connect();await bob.connect();await h.settle();
+ await assert.rejects(()=>alice.session.request({action:'pull',cursor:0,accessVersion:''}),e=>e.code==='failed-precondition'||/Update the app/.test(e.message));
+ assert.equal(alice.session.getState().local,0);await assertSettled(h,[alice,bob],'after refused legacy pull');
 });

@@ -15,12 +15,13 @@ const classOf=c=>c.patch||eligible(c)?'A':eligibleB(c)?'B':null;
 function needsConfiguration(old,next){return !S.equal(old?.data.customValues,next.data.customValues)||old?.data.status!==next.data.status||old?.data.taskTypeId!==next.data.taskTypeId;}
 // Extended field set for the v4 field patch. Every field here is a single-task scalar or list with no cross-record reference;
 // the set is proven against canonical validation by tests/cloud/patch-fields.test.cjs. References (parent, board, phase, release, sprint, dependsOn) stay out.
-const EXTENDED=new Set(['start','due','milestone','estimateHours','progress','labels','repo','branch','commit','mainSha','githubLinks','attachments','expected','rollback','taskTypeId','tests','evidence','actual']);
+// 0.8.51: which Kanban board and column a card sits in. 0.8.53: which planned sprint it belongs to. The server checks that the board and column exist (taskSpec in server/patch.cjs).
+const EXTENDED=new Set(['boardId','sprintId','phaseId','releaseId','start','due','milestone','estimateHours','progress','labels','repo','branch','commit','mainSha','githubLinks','attachments','expected','rollback','taskTypeId','tests','evidence','actual']);
 const PATCHABLE=new Set([...WORKFLOW,...EXTENDED]);
 const VERIFIED_LOCKED=['tests','evidence','actual'];
 function eligiblePatch(change){const a=change.before,b=change.after;if(!(a&&b&&!a.deleted&&!b.deleted&&a.kind==='tasks'&&sameKey(a,b)))return false;
  const changed=fields(a.data,b.data);if(changed.some(k=>VERIFIED_LOCKED.includes(k))&&b.data.verified)return false;
- return changed.every(k=>PATCHABLE.has(k)&&(!['verified','merged'].includes(k)||b.data[k]===false)&&(k!=='listId'||b.data.listId===''));}
+ return changed.every(k=>PATCHABLE.has(k)&&(!['verified','merged'].includes(k)||b.data[k]===false));}
 function validatePatch(old,next,project){
  if(!eligiblePatch({before:old,after:next}))throw Error('Task change requires canonical validation');
  if(!S.equal(model.defaultTask(next.data),next.data))throw Error('Cloud change violates the canonical task schema');

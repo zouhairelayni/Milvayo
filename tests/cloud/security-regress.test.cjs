@@ -62,7 +62,7 @@ test('ACL writes survive two transient RTDB failures and surface the third',asyn
 });
 
 test('viewer pulls keep administrator read counts hidden on cache hits and role changes',async()=>{
- const x=database(workspace());x.grant('bob',{workspaceRole:'viewer',projects:{}});
+ const x=database(workspace());x.rows.set(x.root,{...x.rows.get(x.root),protocol:3});x.grant('bob',{workspaceRole:'viewer',projects:{}});// 0.8.59: the v3 pull is only for v3 workspaces
  const first=await x.run('bob',{action:'pull'}),cached=await x.run('bob',{action:'pull'});
  assert.equal(first.measured.documentReads,null);assert.equal(cached.measured.recordCacheHit,true);assert.equal(cached.measured.documentReads,null);
  const owner=await x.run('alice',{action:'pull'}),ownerCached=await x.run('alice',{action:'pull'});

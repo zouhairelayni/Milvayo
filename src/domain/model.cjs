@@ -27,6 +27,15 @@ const unique=(items)=>[...new Set(items)];
 const dateOnly=(x)=>gantt.dayNumber(x)!==null?x:'';
 const safeUrl=(x)=>{const u=str(x,3000).trim();return /^https?:\/\//i.test(u)?u:'';};
 const safeArray=(x,max,label)=>{if(!Array.isArray(x))return [];if(x.length>max)throw Error(`${label} exceeds ${max} item limit`);return x;};
+// 0.8.46: the cleaner for ONE item of each simple project list. makeProject and the cloud server both use these, so the cloud can never hold an item the app would reshape.
+const LIST_ITEMS=Object.freeze({
+ phases:p=>({id:str(p.id,120)||id('phase'),name:str(p.name,180),stage:STAGES.includes(p.stage)?p.stage:'Development',description:str(p.description,4000),goal:str(p.goal,4000),exit:str(p.exit,4000)}),
+ releases:r=>({id:str(r.id,120)||id('release'),name:str(r.name,180),status:['Planned','Testing','Ready','Released'].includes(r.status)?r.status:'Planned',repo:str(r.repo,120),version:str(r.version,40),mainSha:str(r.mainSha,120),notes:str(r.notes,3000)}),
+ schemas:s=>({id:str(s.id,120)||id('schema'),name:str(s.name,180),description:str(s.description,12000),content:str(s.content,20000)}),
+ apiContracts:s=>({id:str(s.id,120)||id('api'),name:str(s.name,180),description:str(s.description,12000)}),
+ playbooks:s=>({id:str(s.id,120)||id('playbook'),name:str(s.name,180),description:str(s.description,12000)}),
+ changelog:s=>({id:str(s.id,120)||id('changelog'),at:str(s.at,50),message:str(s.message,3000)})
+});
 function validateUnique(items,label){const ids=new Set();for(const item of items){if(ids.has(item.id))throw Error(`Duplicate ${label} ID: ${item.id}`);ids.add(item.id);}}
 function normalizeRule(rule={}){return {id:str(rule.id,120)||id('rule'),name:str(rule.name,140)||'Automation',enabled:rule.enabled!==false,triggerStatus:STATUSES.includes(rule.triggerStatus)?rule.triggerStatus:'Done',action:['priority','stage','owner','dueDays'].includes(rule.action)?rule.action:'priority',value:str(rule.value,180)};}
 
@@ -58,12 +67,12 @@ function makeProject(o={}){
   sprints:agile.normalizeAgile(o).sprints,
   savedViews:safeArray(o.savedViews,50,'Saved views').map(planning.normalizeView),
   automationCommands:automation.normalizeCommands(o.automationCommands||[]),automationHistory:automation.normalizeHistory(o.automationHistory||[]),
-  automations:safeArray(o.automations,50,'Automations').map(normalizeRule), phases:safeArray(o.phases,200,'Phases').map(p=>({id:str(p.id,120)||id('phase'),name:str(p.name,180),stage:STAGES.includes(p.stage)?p.stage:'Development',description:str(p.description,4000),goal:str(p.goal,4000),exit:str(p.exit,4000)})),
-  releases:safeArray(o.releases,500,'Releases').map(r=>({id:str(r.id,120)||id('release'),name:str(r.name,180),status:['Planned','Testing','Ready','Released'].includes(r.status)?r.status:'Planned',repo:str(r.repo,120),version:str(r.version,40),mainSha:str(r.mainSha,120),notes:str(r.notes,3000)})),
-  tasks:safeArray(o.tasks,10000,'Tasks').map((t,i)=>defaultTask({...t,position:Number.isFinite(t.position)?t.position:i})),schemas:safeArray(o.schemas,200,'Schemas').map(s=>({id:str(s.id,120)||id('schema'),name:str(s.name,180),description:str(s.description,12000),content:str(s.content,20000)})),
-  apiContracts:safeArray(o.apiContracts,400,'API contracts').map(s=>({id:str(s.id,120)||id('api'),name:str(s.name,180),description:str(s.description,12000)})),
-  playbooks:safeArray(o.playbooks,200,'Playbooks').map(s=>({id:str(s.id,120)||id('playbook'),name:str(s.name,180),description:str(s.description,12000)})),
-  changelog:safeArray(o.changelog,1000,'Changelog').map(s=>({id:str(s.id,120)||id('changelog'),at:str(s.at,50),message:str(s.message,3000)}))};
+  automations:safeArray(o.automations,50,'Automations').map(normalizeRule), phases:safeArray(o.phases,200,'Phases').map(p=>LIST_ITEMS.phases(p)),
+  releases:safeArray(o.releases,500,'Releases').map(r=>LIST_ITEMS.releases(r)),
+  tasks:safeArray(o.tasks,10000,'Tasks').map((t,i)=>defaultTask({...t,position:Number.isFinite(t.position)?t.position:i})),schemas:safeArray(o.schemas,200,'Schemas').map(s=>LIST_ITEMS.schemas(s)),
+  apiContracts:safeArray(o.apiContracts,400,'API contracts').map(s=>LIST_ITEMS.apiContracts(s)),
+  playbooks:safeArray(o.playbooks,200,'Playbooks').map(s=>LIST_ITEMS.playbooks(s)),
+  changelog:safeArray(o.changelog,1000,'Changelog').map(s=>LIST_ITEMS.changelog(s))};
  return projectScheduling.normalizeProjectScheduling({...project,kanbanViews:kanbanUX.normalizeViews(project),scheduling:o.scheduling});
 }
 function demoProject(){return makeProject({id:'sample-workspace',name:'Northstar Studio',code:'NST',description:'Illustrative project only. Import your own roadmap whenever ready.',version:'0.1.0',
@@ -199,4 +208,4 @@ function canRelease(release,project){
   const linked=project.tasks.filter(t=>t.releaseId===release.id);
   return linked.length>0 && !!release.mainSha.trim() && linked.every(t=>t.status==='Done'&&!blockers(project,t).length&&canMerge(t)&&t.merged);
 }
-module.exports={createWorkspaceNormalizer,specifications,kanbanUX,powerUps,boards,automation,operations,projectScheduling,taskWorkflows,planning,taskSchema,agile,gantt,deleteTaskWithLinks,archiveProject,selectWorkspaceProject,validateProject,setTaskDependencies,blockers,moveTask,shiftDate,FORMAT,STATUSES,PRIORITIES,STAGES,id,iso,defaultTask,makeProject,demoProject,createWorkspace,normalizeWorkspace,importProject,canVerify,canMerge,verifyTask,mergeTask,workspaceSnapshot,projectSnapshot,restoreSnapshot,canRelease};
+module.exports={LIST_ITEMS,createWorkspaceNormalizer,specifications,kanbanUX,powerUps,boards,automation,operations,projectScheduling,taskWorkflows,planning,taskSchema,agile,gantt,deleteTaskWithLinks,archiveProject,selectWorkspaceProject,validateProject,setTaskDependencies,blockers,moveTask,shiftDate,FORMAT,STATUSES,PRIORITIES,STAGES,id,iso,defaultTask,makeProject,demoProject,createWorkspace,normalizeWorkspace,importProject,canVerify,canMerge,verifyTask,mergeTask,workspaceSnapshot,projectSnapshot,restoreSnapshot,canRelease};

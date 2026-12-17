@@ -1,7 +1,7 @@
 // /tests/cloud/v4-writes.test.cjs
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {database,generate}=require('../helpers/cloud-fake.cjs'),{alignOrders,requestFor,createSender,publicRecord,plan,localAcks}=require('../../src/cloud/v4Writes.cjs'),S=require('../../src/cloud/schema.cjs'),model=require('../../src/domain/model.cjs');
+const {database,generate}=require('../helpers/cloud-fake.cjs'),{alignOrders,requestFor,createSender,publicRecord,plan,localAcks,collapseProjectDeletes}=require('../../src/cloud/v4Writes.cjs'),S=require('../../src/cloud/schema.cjs'),model=require('../../src/domain/model.cjs');
 // How a queued change becomes one v4 server call (src/cloud/v4Writes.cjs), checked against the real handlers on the in-memory database.
 const T0=Date.parse('2026-11-19T12:00:00.000Z');
 const world=()=>{const x=database(generate({tasks:14,objects:3,projects:1}),{protocol:4});x.project=[...x.rows.values()].find(r=>r.kind==='projects').projectId;return x;};
@@ -32,7 +32,30 @@ test('mapping: anything not supported yet is refused with a clear message and ne
  refuses([change(t,{...withData(t,{title:'b'}),order:5})].map(c=>({...c,after:{...c.after,data:{}}})),/removing the field title/);
  assert.throws(()=>requestFor([change(t,withData(t,{title:'b'})),change(other,withData(other,{title:'x'}))],'o'),/several records/,'the one-call form refuses what needs two calls');
  refuses([change(null,{key:'k',kind:'risks',projectId:'p',boardId:'b',id:'o',order:0,data:{}})],/adding this kind/);
- refuses([change({key:'k',kind:'projects',projectId:'p',boardId:'',id:'p',order:0,revision:1,data:{}},{key:'k',kind:'projects',projectId:'p',boardId:'',id:'p',order:0,data:{name:'z'}})],/this kind of record/);
+ // 0.8.48: project settings are sent as a patch; the task configuration, unknown properties and removed fields stay on the device; a change of position alone sends nothing.
+ const proj={key:'k',kind:'projects',projectId:'p',boardId:'',id:'p',order:0,revision:1,data:{name:'a',workflow:{enabled:false,transitions:[]}}},pset=d=>({...proj,data:{...proj.data,...d}});
+ assert.deepEqual(requestFor([change(proj,pset({name:'z'}))],'o').request,{action:'patchProjectRecord',projectId:'p',recordKind:'projects',recordId:'p',baseRevision:1,set:{name:'z'},opId:'o'});
+ assert.equal(requestFor([change(proj,pset({workflow:{enabled:true,transitions:[]}}))],'o').request.set.workflow.enabled,true,'0.8.52: the task configuration is sent');
+ refuses([change(proj,pset({automations:[]}))],/project property automations/);
+ refuses([change(proj,pset({format:'x'}))],/project property format/);
+ refuses([change(proj,{...proj,data:{workflow:proj.data.workflow}})],/removing the field name/);
+ assert.deepEqual(Object.keys(requestFor([change(proj,pset({name:'z',workflow:{enabled:true,transitions:[]}}))],'o').request.set).sort(),['name','workflow']);
+ assert.deepEqual(requestFor([change(proj,{...pset({}),order:3})],'o'),{noop:true},'a change of position alone sends nothing');
+ // 0.8.49: creating a project is one call with its main board and root; a project record alone is refused; deleting a project is one call whatever it owned.
+ const main={key:'kb',kind:'boards',projectId:'p',boardId:'',id:'board-default',order:0,data:{id:'board-default',name:'Main board',archived:false,lists:[]}},root={key:'kw',kind:'governance.wbs',projectId:'p',boardId:'',id:'w0',order:0,data:{id:'w0',parent:null,name:'Root'}};
+ refuses([change(null,proj)],/main board and work breakdown root/);
+ const made=plan([change(null,proj),change(null,main),change(null,root)],'o');
+ assert.equal(made.length,1,'a new project is one call');
+ assert.deepEqual([made[0].request.action,made[0].request.projectId,made[0].request.data.name,made[0].request.defaults.map(d=>d.id)],['createProject','p','a',['board-default','w0']]);
+ assert.ok(!('archived' in made[0].request.defaults[0].data),'the main board is sent the way the server stores it (no archived:false)');
+ const withViews=plan([change(null,{...proj,data:{...proj.data,powerUps:{'board-default':['github'],'b2':['github']},kanbanViews:{'b2':{showDescriptions:true,newTaskAtTop:false}}}}),change(null,main),change(null,root)],'o');
+ assert.deepEqual(withViews.map(s=>s.request.action),['createProject','patchProjectRecord'],'settings for other boards follow once those boards exist');
+ assert.deepEqual(Object.keys(withViews[0].request.data.powerUps),['board-default']);assert.deepEqual(withViews[1].request.set,{powerUps:{'board-default':['github'],'b2':['github']},kanbanViews:{'b2':{showDescriptions:true,newTaskAtTop:false}}});
+ const ptask={key:'kt',kind:'tasks',projectId:'p',boardId:'',id:'t',order:0,revision:1,data:{title:'a',dependsOn:[]}},qtask={...ptask,key:'ko',projectId:'q',id:'o'};
+ const gone=plan([change(proj,null),change(ptask,null),change(main,null),change(qtask,withData(qtask,{title:'edited elsewhere'}))],'o');
+ assert.deepEqual(gone.map(s=>s.request.action),['deleteProject','patch'],'the deleted project is one call; another project is untouched by it');
+ assert.deepEqual(gone[0].request,{action:'deleteProject',projectId:'p',baseRevision:1,opId:gone[0].request.opId});
+ assert.equal(collapseProjectDeletes([change(proj,null),change(ptask,null),change(qtask,withData(qtask,{title:'x'}))]).length,2);
  assert.deepEqual(requestFor([],'o'),{noop:true});assert.throws(()=>requestFor(null,'o'),/empty/);
 });
 test('sending: an edit reaches the server as a patch and the acknowledgment carries clean records',async t=>{
@@ -183,13 +206,40 @@ test('0.8.42 Canvas boards: a create is createCanvasBoard (before the notes put 
  const other=item('canvas.objects','x1','otherboard');assert.ok(plan([change(other,null),change(b,null)],'o').some(s=>s.request.action==='deleteCanvasObjects'),'items of a different board are still their own delete');
 });
 
-test('0.8.44 Canvas comments: a new thread is one create (after the object it is on); a reply or a resolve is a patch of only messages / resolvedAt; moving a thread is kept on the device',()=>{
+test('0.8.44 Canvas comments: a new thread is one create (after the object it is on); a reply or a resolve is a patch of only messages / resolvedAt; moving a thread (0.8.56) is a patch of x / y; changing its anchor is kept on the device',()=>{
  const P='proj1',B='b1',th=(over={},extra={})=>publicRecord({key:'canvas.threads~'+P+'~'+B+'~t1',kind:'canvas.threads',projectId:P,boardId:B,id:'t1',order:2,revision:4,data:{id:'t1',objectId:'o1',x:0,y:0,resolvedAt:null,messages:[{id:'m1',authorId:'local-device',text:'hi',at:'2026-11-24T10:00:00.000Z'}],...over},...extra});
  const t=th();assert.deepEqual(requestFor([change(null,t)],'o').request,{action:'createCanvasThread',projectId:P,boardId:B,threadId:'t1',order:2,data:t.data,opId:'o'});
  const reply=th({messages:[...t.data.messages,{id:'m2',authorId:'local-device',text:'ok',at:'2026-11-24T10:05:00.000Z'}]});
  const r=requestFor([change(t,reply)],'o').request;assert.deepEqual({action:r.action,threadId:r.threadId,baseRevision:r.baseRevision,keys:Object.keys(r.set)},{action:'patchCanvasThread',threadId:'t1',baseRevision:4,keys:['messages']});
  assert.deepEqual(requestFor([change(t,th({resolvedAt:'2026-11-24T11:00:00.000Z'}))],'o').request.set,{resolvedAt:'2026-11-24T11:00:00.000Z'});
- assert.throws(()=>requestFor([change(t,th({x:90}))],'o'),e=>e.local===true);
+ assert.deepEqual(requestFor([change(t,th({x:90}))],'o').request.set,{x:90});assert.throws(()=>requestFor([change(t,th({objectId:'o2'}))],'o'),e=>e.local===true);
  const obj=publicRecord({key:'canvas.objects~'+P+'~'+B+'~o1',kind:'canvas.objects',projectId:P,boardId:B,id:'o1',order:1,revision:0,data:{id:'o1',boardId:B,type:'note',x:0,y:0,width:240,height:144,zIndex:1,locked:false,groupId:'',text:'n'}});
  assert.deepEqual(plan([change(null,t),change(null,obj)],'o').map(s=>s.request.action),['createCanvasObject','createCanvasThread']);
+});
+
+// 0.8.50: portfolios and programs (workspace-level records, whole record with its base revision).
+test('portfolios and programs: create, edit and delete map to the workspace actions; a project delete is sent last; an unchanged record sends nothing; the app\'s move-to-end on save keeps the stored position',()=>{
+ const pf=(id,data,order=0,revision=0)=>({key:'portfolios~~~'+id,kind:'portfolios',projectId:'',boardId:'',id,order,revision,data:{id,name:'N',description:'',projectIds:[],objective:'',manager:'',status:'Active',...data}});
+ const a=pf('pf-1',{},0,3),b=pf('pf-1',{objective:'Grow'},0,3);
+ assert.deepEqual((({opId,...r})=>r)(requestFor([change(null,pf('pf-9',{}))],'o').request),{action:'saveWorkspaceRecord',recordKind:'portfolios',recordId:'pf-9',baseRevision:0,order:0,data:pf('pf-9',{}).data});
+ const edit=requestFor([change(a,b)],'o').request;assert.deepEqual([edit.action,edit.baseRevision,edit.data.objective],['saveWorkspaceRecord',3,'Grow']);
+ assert.deepEqual(requestFor([change(a,a)],'o'),{noop:true});
+ const del=requestFor([change(a,null)],'o').request;assert.deepEqual([del.action,del.recordKind,del.recordId,del.baseRevision],['deleteWorkspaceRecord','portfolios','pf-1',3]);
+ assert.throws(()=>requestFor([change(a,{...b,order:5})],'o'),e=>e.local===true&&/reordering portfolios/.test(e.message));
+ const proj=publicRecord({key:'projects~p1~~p1',kind:'projects',projectId:'p1',boardId:'',id:'p1',order:0,revision:4,data:{id:'p1',name:'P',code:'P'}});
+ assert.deepEqual(plan([change(proj,null),change(a,b),change(pf('pf-2',{}),null)],'o').map(s=>s.request.action),['saveWorkspaceRecord','deleteWorkspaceRecord','deleteProject'],'edits first, then deletes, the project delete last');
+ // the app's save moves the edited portfolio to the end: its stored position must stay, so the edit is one change, not a reorder
+ const local=[pf('pf-1',{},0,1),pf('pf-2',{},1,1)],next=[pf('pf-2',{},0),pf('pf-1',{objective:'x'},1)];
+ assert.deepEqual(alignOrders(next,local).map(r=>[r.id,r.order]),[['pf-2',1],['pf-1',0]]);
+});
+
+// 0.8.56: "removing a task field" cannot come from an app edit: the app's own task normalisation always keeps every key, so a card never loses one.
+// The planner still refuses such a change (kept on the device) as a safety net.
+test('0.8.56 task field removal: the app never drops a task key, and the planner still refuses a change that does',()=>{
+ const model=require('../../src/domain/model.cjs');
+ const base=model.defaultTask({id:'a',title:'x'}),filled=model.defaultTask({id:'a',title:'x',description:'d',start:'2026-01-01',due:'2026-01-02',repo:'r',expected:'e',owner:'o',sprintId:'s'});
+ assert.deepEqual(Object.keys(filled).sort(),Object.keys(base).sort());
+ const mk=data=>publicRecord({key:'tasks~p~~a',kind:'tasks',projectId:'p',boardId:'',id:'a',order:1,revision:2,data});
+ const {repo,...cut}=filled;
+ assert.throws(()=>requestFor([change(mk(filled),mk(cut))],'o'),e=>e.local===true);
 });

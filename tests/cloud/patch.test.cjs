@@ -67,7 +67,7 @@ test('authorization, seats, protocol marker and write freeze are enforced before
 });
 test('only validated routine fields can be patched',async()=>{
  const x=database(workspace({workflow:true}));
- for(const [set,message] of [[{boardId:'other'},/not patchable/],[{dependsOn:[]},/not patchable/],[{sprintId:'x'},/not patchable/],[{updatedAt:'2020'},/set by the server/],[{nope:1},/not patchable/],[{},/1–20 fields/],[{verified:true},/canonical validation/],[{listId:'unknown'},/canonical validation/],[{status:'Bogus'},/schema/],[{status:'Done'},/Workflow blocks/]])
+ for(const [set,message] of [[{boardId:'other'},/does not exist/],[{dependsOn:[]},/not patchable/],[{sprintId:'x'},/sprint for this card does not exist/],[{updatedAt:'2020'},/set by the server/],[{nope:1},/not patchable/],[{},/1–20 fields/],[{verified:true},/canonical validation/],[{listId:'unknown'},/does not exist/],[{status:'Bogus'},/schema/],[{status:'Done'},/Workflow blocks/]])
   await assert.rejects(x.patch('alice','task-3',set),message,JSON.stringify(set));
  await assert.rejects(x.patch('alice','task-3',{title:'x'},{baseRevision:0}),/base revision/);await assert.rejects(x.patch('alice','task-3',{title:'x'},{opId:'bad id/'}),/./);
  assert.deepEqual(x.writes,[]);const ok=await x.patch('alice','task-3',{status:'In progress',owner:'Maya',stage:'Testing',position:2});assert.equal(ok.ok,true);assert.equal(x.writes.length,1);
@@ -75,7 +75,7 @@ test('only validated routine fields can be patched',async()=>{
 test('patch accepts and rejects exactly like the legacy commit validators across 320 workflow edits',async()=>{
  let compared=0;
  for(const workflow of [false,true])for(const dependency of ['Backlog','Done'])for(const from of ['Backlog','In progress','Validation','Done']){
-  const cases=[{status:'Backlog'},{status:'In progress'},{status:'Validation'},{status:'Done'},{status:'Bogus'},{status:null},{owner:'Someone'},{owner:''},{stage:'Testing'},{stage:'Nope'},{position:3},{position:-1},{status:'Done',owner:'Someone'},{listId:''},{listId:'unknown-list'},{verified:true},{merged:true},{boardId:'other'},{dependsOn:[]},{sprintId:'x'}];
+  const cases=[{status:'Backlog'},{status:'In progress'},{status:'Validation'},{status:'Done'},{status:'Bogus'},{status:null},{owner:'Someone'},{owner:''},{stage:'Testing'},{stage:'Nope'},{position:3},{position:-1},{status:'Done',owner:'Someone'},{listId:''},{listId:'unknown-list'},{verified:true},{merged:true},{boardId:'other'},{dependsOn:[]},{phaseId:'x'}];
   for(const set of cases){
    const w=workspace({workflow,dependency,from}),legacy=database(w,{protocol:null}),lean=database(w),old=legacy.task('task-0'),next={...old,data:{...old.data,...set}};
    const a=await accepts(lean.patch('alice','task-0',set)),b=await accepts(legacy.commit('alice','task-0',set));

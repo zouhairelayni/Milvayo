@@ -5,7 +5,7 @@ const {createJournal,journalKey}=require('./journal.cjs');
 const {leaseKey}=require('./lease.cjs');
 const {createPollingPolicy}=require('./polling.cjs');
 const {createChangeFeed}=require('./changeFeed.cjs');
-const {createSender,alignOrders}=require('./v4Writes.cjs');
+const {createSender,alignOrders,collapseProjectDeletes}=require('./v4Writes.cjs');
 const stale=require('./canvasStale.cjs');
 function createCloudSession({storage,getWorkspace,getLocalId,applyRemote,onChange=()=>{}}){
  let client=null,journal=null,scope=null,timer=null,busy=false,stopped=false,original=null,lastPresenceAuthorization=0,lastCaptureError=null,activeTick=null,lastDrain=0,nextPoll=0,sendSoonAt=0,quickTimer=null,missed=0,sentSinceFull=false,syncInterval=45000,visible=true,signalLive=false,stopSignal=null,v4=null;
@@ -110,7 +110,7 @@ function createCloudSession({storage,getWorkspace,getLocalId,applyRemote,onChang
     // This operation is explicitly requested; the previous local workspace is recoverable.
     const next=S.unpack(initial.records,local);next.backups=[require('../domain/model.cjs').workspaceSnapshot(local,'Before opening cloud workspace'),...local.backups].slice(0,12);await applyRemote(next,scope.localId);
    }
-   journal=createJournal({storage,scope,alignOrders:v4?alignOrders:undefined,prepareChanges:v4?changes=>changes:require('./taskMutation.cjs').compactChanges,send:measuredSend(v4?createSender({request:scopedRequest}):scopedRequest),receive:v4?v4Receive:(cursor,accessVersion)=>scopedRequest({action:'pull',cursor,accessVersion:accessVersion||''}),newId:()=>require('expo-crypto').randomUUID(),onChange:emit});
+   journal=createJournal({storage,scope,alignOrders:v4?alignOrders:undefined,collapse:v4?collapseProjectDeletes:undefined,prepareChanges:v4?changes=>changes:require('./taskMutation.cjs').compactChanges,send:measuredSend(v4?createSender({request:scopedRequest}):scopedRequest),receive:v4?v4Receive:(cursor,accessVersion)=>scopedRequest({action:'pull',cursor,accessVersion:accessVersion||''}),newId:()=>require('expo-crypto').randomUUID(),onChange:emit});
    if(resume)await journal.open([],getWorkspace(),0,'');else await journal.open(initial.records,S.unpack(initial.records,getWorkspace()),initial.cursor,initial.accessVersion,initial.feed);
    if(existingJournal&&!options.publish)await applyRemote(S.unpack(journal.export().local,getWorkspace()),scope.localId);
    await journal.capture(getWorkspace());

@@ -25,17 +25,26 @@ function record(kind,projectId,id,data,order=0,boardId=''){
  if(require('../store/importFiles.cjs').tooBig(stable(data),400000))throw Error('Cloud record exceeds 400 KB; split content before syncing');
  return {key:documentKey(keyOf(kind,projectId,id,boardId)),kind,projectId,boardId,id,data:clone(data),order};
 }
+// 0.8.48: the project settings that are shared through the cloud (the server accepts exactly these in a patch; the device sends exactly these). Everything else in the `projects` record stays on the device for now: the task configuration (workflow, taskTypes, customFields), id, format and importedAt.
+const PROJECT_SETTINGS=['name','code','description','color','version','goal','projectStatus','budget','tools','governance','scheduling','labelColors','powerUps','kanbanViews','archived'];
+const PROJECT_TASK_CONFIG=['workflow','taskTypes','customFields'];
+// 0.8.48: the `projects` record is a project WITHOUT the things that have their own records (lists, Canvas boards, governance lists and documents, dependency links). pack() and the cloud server both use this one rule.
+function metaOf(p){
+ const meta={...p};delete meta.canvases;for(const field of FIELDS)delete meta[field];
+ const g={...p.governance},budget={...g.budget};delete g.risks;delete g.wbs;delete g.docs;delete budget.lines;g.budget=budget;meta.governance=g;
+ const scheduling={...meta.scheduling};delete scheduling.links;meta.scheduling=scheduling;
+ return meta;
+}
 function pack(input){
  const w=model.normalizeWorkspace(input),out=[];
  for(const family of ['portfolios','programs'])w[family].forEach((v,i)=>out.push(record(family,'',v.id,v,i)));
  w.projects.forEach((p,pi)=>{
-  const meta={...p};delete meta.canvases;
-  for(const field of FIELDS){const values=p[field]||[];delete meta[field];values.forEach((v,i)=>out.push(record(field,p.id,v.id,v,i)));}
-  const g={...p.governance},budget={...g.budget};for(const f of ['risks','wbs']){g[f].forEach((v,i)=>out.push(record('governance.'+f,p.id,v.id,v,i)));delete g[f];}
-  budget.lines.forEach((v,i)=>out.push(record('governance.budget.lines',p.id,v.id,v,i)));delete budget.lines;g.budget=budget;
-  for(const [id,v] of Object.entries(g.docs))out.push(record('governance.docs',p.id,id,v));delete g.docs;meta.governance=g;
-  const scheduling={...meta.scheduling};(scheduling.links||[]).forEach((v,i)=>out.push(record('dependencies',p.id,v.predecessorId+'>'+v.successorId,v,i)));delete scheduling.links;meta.scheduling=scheduling;
-  out.push(record('projects',p.id,p.id,meta,pi));
+  for(const field of FIELDS)(p[field]||[]).forEach((v,i)=>out.push(record(field,p.id,v.id,v,i)));
+  for(const f of ['risks','wbs'])p.governance[f].forEach((v,i)=>out.push(record('governance.'+f,p.id,v.id,v,i)));
+  p.governance.budget.lines.forEach((v,i)=>out.push(record('governance.budget.lines',p.id,v.id,v,i)));
+  for(const [id,v] of Object.entries(p.governance.docs))out.push(record('governance.docs',p.id,id,v));
+  (p.scheduling.links||[]).forEach((v,i)=>out.push(record('dependencies',p.id,v.predecessorId+'>'+v.successorId,v,i)));
+  out.push(record('projects',p.id,p.id,metaOf(p),pi));
   p.canvases.forEach((b,bi)=>{const meta={...b};for(const f of ['objects','connectors','threads']){delete meta[f];b[f].forEach((v,i)=>out.push(record('canvas.'+f,p.id,v.id,v,i,b.id)));}out.push(record('canvases',p.id,b.id,meta,bi));});
  });
  if(new Set(out.map(r=>r.key)).size!==out.length)throw Error('Duplicate cloud record ID');
@@ -92,4 +101,4 @@ function mergeChange(current,change){
  if(base.order!==next.order&&base.order!==current.order&&next.order!==current.order)throw Object.assign(Error('Concurrent reorder'),{code:'conflict'});
  return {...next,data,order:base.order===next.order?current.order:next.order};
 }
-module.exports={SCHEMA,FIELDS,clone,stable,equal,segment,keyOf,documentKey,assertJson,record,pack,unpack,importRecords,validateRecords,diff,mergeChange};
+module.exports={SCHEMA,FIELDS,PROJECT_SETTINGS,PROJECT_TASK_CONFIG,metaOf,clone,stable,equal,segment,keyOf,documentKey,assertJson,record,pack,unpack,importRecords,validateRecords,diff,mergeChange};

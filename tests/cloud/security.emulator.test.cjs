@@ -23,7 +23,7 @@ test('Gate 2 security fixes hold against the real Functions, Firestore and Auth 
   assert.equal((await member(bob.uid)).role,'member');await rejects(call(bob,{action:'grant',uid:bob.uid,grant:{workspaceRole:'manager',projects:{}}}),/administrator/);
  });
  await t.test('F1: an operation ID cannot acknowledge a different edit or another user',async()=>{
-  await call(alice,{action:'workspaceControl',protocol:4});const x=await task(),op=crypto.randomUUID(),base={action:'patch',projectId:x.projectId,taskId:x.id,opId:op,baseRevision:x.revision};
+  const x=await task();await call(alice,{action:'workspaceControl',protocol:4});const op=crypto.randomUUID(),base={action:'patch',projectId:x.projectId,taskId:x.id,opId:op,baseRevision:x.revision};
   assert.equal((await call(alice,{...base,set:{title:'Original edit'}})).ok,true);
   assert.equal((await call(alice,{...base,set:{title:'Original edit'}})).duplicate,true);
   await rejects(call(alice,{...base,set:{title:'A different edit'}}),/reused with different content/);

@@ -51,6 +51,8 @@ function createService(db,rtdb,getTelemetry=()=>({})){
  async function pull(uid,b){
   const cursor=Number(b.cursor||0);if(!Number.isSafeInteger(cursor)||cursor<0)fail('Invalid cursor','invalid-argument');
   return db.runTransaction(async tx=>{const a=await access(tx,uid,b.orgId,b.workspaceId);if(a.member?.active!==true||!a.grant||a.meta?.state!=='active')fail('Workspace access is unavailable');
+   // 0.8.59: a protocol-4 workspace is read through pullV4 only. An old app that still calls this v3 pull would get records without sequence numbers (they carry revisions) and treat the workspace as empty or reset, so it is told to update instead.
+   if(a.meta.protocol===4)fail('Update the app to continue syncing this workspace','failed-precondition');
    // Explicit denies override workspace grants. Query before returning any content.
    const accessVersion=digest({grant:a.grant,membershipRole:a.member.role,generation:a.meta.createdAt,sourceHash:a.meta.sourceHash}),reset=b.accessVersion!==accessVersion||cursor>a.meta.sequence;
    const cacheKey=[b.orgId,b.workspaceId,uid,accessVersion,a.meta.sequence,reset?0:cursor].join('|'),cached=readCache.get(cacheKey);

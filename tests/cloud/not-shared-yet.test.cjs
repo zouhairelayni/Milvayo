@@ -56,14 +56,15 @@ test('not deleted: still in the cloud, a create, no evidence, or the project is 
 
 // --- the real session: Bob deletes a task while Alice has an unsent edit on it ---
 const B=require('../../src/cloud/syncBanner.cjs');
-// Planner-tested only. A project rename is a change the v4 cloud cannot take yet (v4Writes.cjs: "this kind of record"); the example was a Canvas board rename until 0.8.41 made that one shareable.
-const rename=(ws,title)=>{ws.projects[0].name=title;};
+// A change the v4 cloud cannot take yet: the project's automation rules (v4Writes.cjs: "changing the project property automations"; they stay on each device by design). The example was a Canvas board rename until 0.8.41, a project rename until 0.8.48 and the task configuration until 0.8.52.
+const rename=(ws,title)=>{ws.projects[0].automations=[{id:'ar1',name:title,enabled:true,triggerStatus:'Done',action:'priority',value:'High'}];};
+const shown=ws=>ws.projects[0].automations[0]&&ws.projects[0].automations[0].name;
 const cloudTitle=(h,id)=>h.x.task(id).data.title;
 test('D1: a change the cloud cannot take yet stays on this device, is labelled "not shared yet", is not a conflict and sends nothing',async()=>{
  const h=harness(),alice=h.person('alice');await alice.connect();await h.settle();alice.log.length=0;
  await alice.edit(ws=>rename(ws,'Renamed board'));await alice.session.syncNow();
  const st=alice.session.getState();assert.equal(st.local,1);assert.equal(st.conflicts,0);assert.equal(st.waiting,0);assert.equal(st.pending,1);
- assert.equal(alice.workspace.projects[0].name,'Renamed board','still shown on this device');
+ assert.equal(shown(alice.workspace),'Renamed board','still shown on this device');
  assert.equal(B.describe(st).line,'0 waiting · 0 need review · 1 not shared yet');assert.equal(B.describe(st).banner,null,'nothing to decide, no review banner');assert.match(B.describe(st).notice,/1 change stays on this device only/);
  assert.deepEqual((await alice.session.loadConflicts()).conflicts,[],'it is not in the conflict list');
  assert.ok(!alice.actions().some(a=>a.startsWith('commit')||a.startsWith('patch')),'no request was made for it');
@@ -76,20 +77,20 @@ test('D1: it never blocks: a task rename made in the same edit still reaches the
  assert.equal(alice.session.getState().local,1);assert.equal(alice.session.getState().waiting,0);
  await alice.edit(ws=>{firstTask(ws).title='Later edit';});await h.advance(2000);await h.pump();
  assert.equal(cloudTitle(h,id),'Later edit');assert.equal(bob.workspace.projects[0].tasks.find(t=>t.id===id).title,'Later edit');
- assert.notEqual(bob.workspace.projects[0].name,'Renamed board','the other device does not get the unshared rename');
+ assert.notEqual(shown(bob.workspace),'Renamed board','the other device does not get the unshared rename');
 });
 test('D1: a second edit of the same record waits behind it and is also "not shared yet", so the counter does not wait forever',async()=>{
  const h=harness(),alice=h.person('alice');await alice.connect();await h.settle();
  await alice.edit(ws=>rename(ws,'First'));await alice.session.syncNow();await alice.edit(ws=>rename(ws,'Second'));await alice.session.syncNow();await h.advance(5000);
  const st=alice.session.getState();assert.equal(st.waiting,0,'no edit is stuck as "waiting"');assert.equal(st.conflicts,0);assert.equal(st.local,2);
- assert.equal(alice.workspace.projects[0].name,'Second');
+ assert.equal(shown(alice.workspace),'Second');
 });
 test('D1: it survives a restart and gets one new try on the next connection; when it can be sent then, it goes out',async()=>{
  const h=harness(),alice=h.person('alice');await alice.connect();await h.settle();
  await alice.edit(ws=>rename(ws,'Kept'));await alice.session.syncNow();assert.equal(alice.session.getState().local,1);
  const exported=alice.session.getDiagnostics().queue;assert.equal(exported.local,1);
  await alice.session.disconnect();await alice.connect();await h.settle();
- assert.equal(alice.session.getState().local,1,'tried again, still not possible, kept again');assert.equal(alice.workspace.projects[0].name,'Kept','nothing lost');
+ assert.equal(alice.session.getState().local,1,'tried again, still not possible, kept again');assert.equal(shown(alice.workspace),'Kept','nothing lost');
 });
 test('Sync status shows the not-shared-yet count',async()=>{
  const h=harness(),alice=h.person('alice');await alice.connect();await h.settle();

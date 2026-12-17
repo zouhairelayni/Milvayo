@@ -39,6 +39,8 @@ function createChangeFeed({request}){
    for(const [id,r] of results){cursors[id]=r.cursor;records.push(...r.records.map(withSequence));}
    // Workspace-level records (portfolios, programs) have no feed; they come with the directory and are sent on only when their revision moved.
    if(dir)for(const r of dir.shared){if(sharedRevisions[r.key]!==r.revision){sharedRevisions[r.key]=r.revision;records.push(withSequence(r));}}
+   // 0.8.50: the directory lists only LIVE workspace-level records. One that was known and is no longer listed was deleted (a portfolio or program), so a deleted marker is delivered; without it the other device would keep it for ever.
+   if(dir){const listed=new Set(dir.shared.map(r=>r.key));for(const [key,revision] of Object.entries(sharedRevisions))if(!listed.has(key)){const [kind,projectId,boardId,id]=key.split('~').map(decodeURIComponent);delete sharedRevisions[key];records.push(withSequence({key,kind,projectId,boardId,id,data:{},order:0,revision:revision+1,deleted:true}));}}
    return {protocol:4,reset:full&&!!prev,records,dropped,requests,grant:dir?.grant,membershipRole:dir?.membershipRole,accessVersion,feed:{accessVersion,cursors,projects:ids,shared:sharedRevisions},pulled:targets};
   }
   throw Object.assign(Error('The change feed was reset twice in a row; try again'),{code:'aborted'});

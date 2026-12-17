@@ -48,25 +48,80 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
    // Retry safety without receipts: the last accepted operation is remembered on the record itself.
    const hash=fingerprint(uid,b);
    if(old.lastOpId===b.opId){if(old.lastOpHash!==hash)fail('Operation ID was reused with different content','already-exists');return {ok:true,duplicate:true,revision:old.revision,record:old,measured:measured()};}
-   const applied=spec.move?old.order===b.order:Object.entries(b.set).every(([k,v])=>S.equal(old.data[k],v));
+   const applied=spec.move?old.order===b.order:Object.entries(b.set).every(([k,v])=>v===null&&(spec.clearable||[]).includes(k)?!Object.hasOwn(old.data,k):S.equal(old.data[k],v));
    if(old.revision!==b.baseRevision)return applied?{ok:true,alreadyApplied:true,revision:old.revision,record:old,measured:measured()}:{...reject('conflict',old),measured:measured()};
    const now=stamp(),moved=spec.move?{order:b.order}:{},data={...old.data,...b.set,...(spec.stampData?{updatedAt:new Date(now).toISOString()}:{})},next={...old,data};
+   for(const k of spec.clearable||[])if(b.set&&b.set[k]===null)delete data[k];
    await spec.validate({tx,a,b,old,next,reads});
+   const side=spec.sideRecords?await spec.sideRecords({tx,a,b,old,next,reads,now}):[];
    const record={...old,data,...moved,revision:old.revision+1,updatedAt:now,updatedBy:uid,lastOpId:b.opId,lastOpHash:hash};
    tx.update(ref,{data,...moved,revision:record.revision,updatedAt:now,updatedBy:uid,lastOpId:b.opId,lastOpHash:hash});
-   const m=measured();if(m)m.documentWrites=1;
-   return {ok:true,revision:record.revision,record,measured:m?{...m,authMode:authMode()}:undefined};
+   const sides=side.map(({record:r,update})=>{const n={...r,...update,revision:r.revision+1,updatedAt:now,updatedBy:uid};tx.update(a.ws.collection('records').doc(r.key),{...update,revision:n.revision,updatedAt:now,updatedBy:uid});return n;});
+   const m=measured();if(m)m.documentWrites=1+sides.length;
+   return {ok:true,revision:record.revision,record,...(sides.length?{changed:[record,...sides]}:{}),measured:m?{...m,authMode:authMode()}:undefined};
   });
  }
+ // 0.8.51: a card may sit on any live board and in any column that board has (a board without stored columns has the four built-in ones, named like the app names them: <board>-lane-<n>). The built-in main board with no column needs no read.
+ const placeCheck=async({tx,col,projectId,data,reads})=>{
+  const bid=data.boardId||model.boards.DEFAULT_BOARD_ID;if(bid===model.boards.DEFAULT_BOARD_ID&&!data.listId)return;
+  const snap=await tx.get(col.doc(S.keyOf('boards',projectId,bid)));reads.record=(reads.record||0)+1;const rec=snap.exists?snap.data():null;
+  if(!rec||rec.deleted)fail('The board for this card does not exist','failed-precondition');
+  if(data.listId){const lists=Array.isArray(rec.data.lists)&&rec.data.lists.length?rec.data.lists.map(l=>l.id):model.STATUSES.map((_,i)=>`${bid}-lane-${i}`);if(!lists.includes(data.listId))fail('The column for this card does not exist on that board','failed-precondition');}
+ };
+ // 0.8.53: a card may be put in a PLANNED sprint of its project, or taken out of one. An active sprint keeps a progress history that every such change would have to extend, and a completed sprint is frozen, so those stay
+ // on the device ("not shared yet"): the server refuses a move into, or out of, a sprint that is not planned.
+ const sprintCheck=async({tx,col,projectId,from,to,reads})=>{
+  if(from===to)return;
+  for(const [id,into] of [[to,true],[from,false]]){
+   if(!id)continue;const snap=await tx.get(col.doc(S.keyOf('sprints',projectId,id)));reads.record=(reads.record||0)+1;const rec=snap.exists?snap.data():null;
+   if(!rec||rec.deleted){if(into)fail('The sprint for this card does not exist','failed-precondition');continue;}
+   if(rec.data.state==='completed'||rec.finishing)fail(rec.finishing?'This sprint is being finished':'A finished sprint is closed','failed-precondition');
+  }
+ };
+ // 0.8.54: the burndown history of the ACTIVE sprint is written here, never by a device (one writer, so two people changing cards at once cannot clash or invent numbers). One entry {at,remaining,total} is added when the card
+ // counts change, exactly like agile.snapshot does in the app. `change` = {id, status} for a card that is (now) in the sprint, or {id} for one that left it.
+ // shortcut: counts at most 500 cards (101 would be enough for the delete check, here the whole sprint is read); a bigger active sprint refuses the card change ("use the full editor"). Other server paths that change a card of the active sprint (cascades, restore) add no entry; the next card edit does.
+ const SPRINT_SCAN=500,MAX_HISTORY=500;
+ const sprintHistory=async({tx,col,projectId,sprintId,change,reads,now})=>{
+  if(!sprintId)return null;
+  const snap=await tx.get(col.doc(S.keyOf('sprints',projectId,sprintId)));reads.record=(reads.record||0)+1;const rec=snap.exists?snap.data():null;
+  if(!rec||rec.deleted||rec.data.state!=='active'||rec.finishing)return null;
+  const q=await tx.get(col.where('projectId','==',projectId).where('data.sprintId','==',sprintId).limit(SPRINT_SCAN+1));reads.queries=(reads.queries||0)+Math.max(1,q.docs.length);
+  if(q.docs.length>SPRINT_SCAN)fail('This sprint has too many cards to track its progress; use the full editor','failed-precondition');
+  const cards=q.docs.map(x=>x.data()).filter(r=>r.kind==='tasks'&&!r.deleted&&r.id!==change.id).map(r=>r.data.status);if(change.status!==undefined)cards.push(change.status);
+  const total=cards.length,remaining=cards.filter(x=>x!=='Done').length,last=(rec.data.history||[]).at(-1);
+  if(last&&last.remaining===remaining&&last.total===total)return null;
+  return {record:rec,update:{data:{...rec.data,history:[...(rec.data.history||[]),{at:new Date(now).toISOString(),remaining,total}].slice(-MAX_HISTORY)}}};
+ };
+ // The sprints a card change touches: the one it leaves and the one it joins (or the same one, when only its status changed).
+ const sprintsTouched=async({tx,col,projectId,id,status,from,to,reads,now})=>{
+  const out=[];for(const sid of new Set([from,to].filter(Boolean))){const u=await sprintHistory({tx,col,projectId,sprintId:sid,change:sid===to?{id,status}:{id},reads,now});if(u)out.push(u);}return out;
+ };
+ // 0.8.58: the phase and the release a card names must be live records of its project (an empty value is fine). Deleting a phase or a release is refused while a card still names it (see taskRef below).
+ const refCheck=async({tx,col,projectId,data,old,reads})=>{
+  for(const [field,kind,label] of [['phaseId','phases','phase'],['releaseId','releases','release']]){
+   const id=data[field]||'';if(!id||(old&&(old.data[field]||'')===id))continue;
+   const snap=await tx.get(col.doc(S.keyOf(kind,projectId,id)));reads.record=(reads.record||0)+1;const rec=snap.exists?snap.data():null;
+   if(!rec||rec.deleted)fail(`The ${label} for this card does not exist`,'failed-precondition');
+  }
+ };
  const taskSpec={allowed:ALLOWED,stampData:true,key:b=>S.keyOf('tasks',b.projectId,S.segment(b.taskId)),owns:(old,b)=>old.kind==='tasks'&&old.projectId===b.projectId&&old.id===b.taskId,
   async validate({tx,a,b,old,next,reads}){
    const data=next.data;let project;
    if(V.needsConfiguration(old,next)){const p=await tx.get(a.ws.collection('records').doc(S.keyOf('projects',b.projectId,b.projectId)));reads.configuration=1;project=p.data();}
    V.validatePatch(old,next,project);
+   await refCheck({tx,col:a.ws.collection('records'),projectId:b.projectId,data,old,reads});
+   if(old.data.sprintId!==data.sprintId)await sprintCheck({tx,col:a.ws.collection('records'),projectId:b.projectId,from:old.data.sprintId||'',to:data.sprintId||'',reads});
+   if(old.data.boardId!==data.boardId||old.data.listId!==data.listId)await placeCheck({tx,col:a.ws.collection('records'),projectId:b.projectId,data,reads});
    if(old.data.status!==data.status&&data.status==='Done'&&data.dependsOn.length){
     const deps=await Promise.all(data.dependsOn.map(id=>tx.get(a.ws.collection('records').doc(S.keyOf('tasks',b.projectId,id)))));reads.dependencies=deps.length;
     const status=new Map(deps.filter(d=>d.exists&&!d.data().deleted).map(d=>[d.data().id,d.data().data.status]));V.validateDone(old,next,id=>status.get(id));
    }
+  },
+  // 0.8.54: a changed status or sprint of a card adds an entry to the history of the active sprint it is (or was) in.
+  async sideRecords({tx,a,b,old,next,reads,now}){
+   const o=old.data,n=next.data;if(o.status===n.status&&(o.sprintId||'')===(n.sprintId||''))return [];
+   return sprintsTouched({tx,col:a.ws.collection('records'),projectId:b.projectId,id:old.id,status:n.status,from:o.sprintId||'',to:n.sprintId||'',reads,now});
   }};
  // The frame an object joins: live, same board, really a frame, itself ungrouped.
  const frameOf=async(tx,a,obj,frameId,reads,fail)=>{
@@ -82,10 +137,12 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
   async validate({tx,a,old,next,reads}){const changed=[...new Set([...Object.keys(old.data),...Object.keys(next.data)])].filter(k=>!S.equal(old.data[k],next.data[k]));if(old.data.locked===true&&changed.some(k=>k!=='locked'))fail('Unlock the object before editing','failed-precondition');
    let clean;try{clean=canvas.normalizeObject(next.data,old.boardId,old.projectId);}catch{throw Error('Canvas change violates the canonical object schema');}
    if(!S.equal(clean,next.data))throw Error('Canvas change violates the canonical object schema');
-   // 0.8.43: joining a group. The frame must be a live frame of the same board that is not itself inside a group (nesting is unavailable, as in the app), the object must be free and not a frame, and a locked frame cannot take members.
+   // 0.8.43: joining a group. The frame must be a live frame of the same board that is not itself inside a group (a frame inside a group cannot hold members, as in the app), the object must be free and not a frame, and a locked frame cannot take members.
    if(changed.includes('groupId')&&next.data.groupId){
     if(old.data.groupId)fail('Ungroup first; moving between groups needs the full editor','failed-precondition');
-    if(next.data.type==='frame')fail('Grouping a frame needs the full editor','failed-precondition');
+    // 0.8.57: an EMPTY frame may join another frame (the app's own rule: a frame that already holds members cannot be grouped, and a frame that is inside a group cannot hold members, so nesting is at most two levels).
+    // shortcut: looks for one live member; indexed on (projectId, data.groupId).
+    if(next.data.type==='frame'){const kids=await tx.get(a.ws.collection('records').where('projectId','==',old.projectId).where('data.groupId','==',old.id).limit(5));reads.queries=(reads.queries||0)+Math.max(1,kids.docs.length);if(kids.docs.some(x=>{const r=x.data();return r.kind==='canvas.objects'&&!r.deleted&&r.boardId===old.boardId;}))fail('Ungroup existing groups first; nested grouping is unavailable','failed-precondition');}
     await frameOf(tx,a,old,next.data.groupId,reads,fail);
    }}};
  // A connector edit (label, line style, arrow, colour). Validated through a two-object board so the canonical connector rules apply.
@@ -146,6 +203,7 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
    const {changed,releases}=await invalidate(c,edited,old.data.releaseId?[old.data.releaseId]:[],now,new Set([id]));
    const edges=await readEdges(c,tx,col,reads,b.projectId,[...old.data.dependsOn.map(p=>[p,id]),...dependents.map(d=>[id,d.id])]);
    const others=[];
+   if(old.data.sprintId)others.push(...await sprintsTouched({tx,col,projectId:b.projectId,id,status:undefined,from:old.data.sprintId,to:'',reads,now}));
    for(const r of edited.values())others.push({record:originals.get(r.id),update:{data:r.data}});
    for(const r of changed.values())others.push({record:r,update:{data:r.data}});
    for(const r of releases)others.push({record:r,update:{data:r.data}});
@@ -172,7 +230,7 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
    const now=stamp(),col=a.ws.collection('records'),source=b.data||old.data;
    const data={...S.clone(source),parentId:'',dependsOn:[],verified:false,merged:false,boardId:'board-default',listId:'',sprintId:'',phaseId:'',releaseId:'',updatedAt:iso(now)};
    if(!S.equal(model.defaultTask(data),data))fail('Cloud change violates the canonical task schema','invalid-argument');
-   const project=(await tx.get(col.doc(S.keyOf('projects',b.projectId,b.projectId)))).data();reads.configuration=1;if(!project||project.deleted)fail('Task configuration is unavailable','failed-precondition');
+   const project=(await tx.get(col.doc(S.keyOf('projects',b.projectId,b.projectId)))).data();reads.configuration=1;if(!project||project.deleted)fail(project?'This project was deleted':'Task configuration is unavailable','failed-precondition');
    model.taskSchema.validateTask(project.data,data);
    const records=commitAll(tx,ctx,uid,now,{record:old,update:{deleted:false,deletedAt:null,data,lastOpId:b.opId,lastOpHash:hash}},[]);
    return {ok:true,revision:records[0].revision,record:records[0],changed:records,restored:true,measured:measured(records.length)};
@@ -226,15 +284,16 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
    return {ok:true,revision:1,record:records[0],changed:records,measured:measured(records.length)};
   });
  }
- const fallbackIfSet=(data,fields,fail)=>{for(const f of fields)if(data[f]!==''&&data[f]!==undefined&&!(f==='boardId'&&data[f]==='board-default')&&!(Array.isArray(data[f])&&!data[f].length))fail(`A new task with ${f} set needs the full editor`,'failed-precondition');};
  const taskCreate={kind:'tasks',permission:'create',identify:b=>({id:S.segment(b.taskId),order:Number.isSafeInteger(b.order)&&b.order>=0&&b.order<=100000?b.order:100000}),
   async prepare({tx,a,b,c,col,reads,now,fail,id}){
    if(!b.data||typeof b.data!=='object'||Array.isArray(b.data)||b.data.id!==id)fail('The task must carry its own ID','invalid-argument');
    const data={...b.data,updatedAt:iso(now)};
    if(!S.equal(model.defaultTask(data),data))fail('Cloud change violates the canonical task schema','invalid-argument');
    if(data.verified||data.merged)fail('A new task cannot be verified or merged','invalid-argument');
-   fallbackIfSet(data,['boardId','listId','sprintId','phaseId','releaseId'],fail);
-   const project=(await tx.get(col.doc(S.keyOf('projects',b.projectId,b.projectId)))).data();reads.configuration=1;if(!project||project.deleted)fail('Task configuration is unavailable','failed-precondition');
+   await refCheck({tx,col,projectId:b.projectId,data,reads});
+   await sprintCheck({tx,col,projectId:b.projectId,from:'',to:data.sprintId||'',reads});
+   await placeCheck({tx,col,projectId:b.projectId,data,reads});
+   const project=(await tx.get(col.doc(S.keyOf('projects',b.projectId,b.projectId)))).data();reads.configuration=1;if(!project||project.deleted)fail(project?'This project was deleted':'Task configuration is unavailable','failed-precondition');
    model.taskSchema.validateTask(project.data,data);
    if(data.parentId){let key=data.parentId,depth=0;while(key){if(++depth>40)fail('Task hierarchy exceeds 40 levels','invalid-argument');const p=await c.get('tasks',key);if(!p)fail('Missing parent: '+key,'invalid-argument');key=p.data.parentId;}}
    const preds=[...new Set(data.dependsOn)],statuses=new Map();
@@ -243,6 +302,7 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
    V.validateDone({data:{status:'Backlog'}},{data},id=>statuses.get(id));
    const edges=await readEdges(c,tx,col,reads,b.projectId,preds.map(p=>[p,id])),others=[];
    for(const e of edges){const op=addEdge(e,b.projectId);if(op)others.push(op);}
+   if(data.sprintId)others.push(...await sprintsTouched({tx,col,projectId:b.projectId,id,status:data.status,from:'',to:data.sprintId,reads,now}));
    return {data,others};
   }};
  const commentCreate={kind:'comments',permission:'comment',identify:b=>({id:S.segment(b.commentId)}),
@@ -270,7 +330,7 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
    const d=b.data;if(!d||typeof d!=='object'||Array.isArray(d)||d.id!==id||d.boardId!==b.boardId)fail('The Canvas object must carry its own ID and board','invalid-argument');
    await boardOf(tx,col,b,reads,fail);
    // 0.8.43: a linked object (live link or snapshot of a source in this project) and an object created inside a frame are allowed; both pass the canonical object schema below.
-   if(d.groupId){if(d.type==='frame')fail('A nested frame needs the full editor','failed-precondition');await frameOf(tx,{ws:a.ws},{id:d.id,projectId:b.projectId,boardId:b.boardId},d.groupId,reads,fail);}
+   if(d.groupId){await frameOf(tx,{ws:a.ws},{id:d.id,projectId:b.projectId,boardId:b.boardId},d.groupId,reads,fail);}
    let clean;try{clean=canvas.normalizeObject(d,b.boardId,b.projectId);}catch{fail('Canvas change violates the canonical object schema','invalid-argument');}
    if(!S.equal(clean,d))fail('Canvas change violates the canonical object schema','invalid-argument');
    return {data:d};
@@ -302,7 +362,8 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
  const createCanvasBoard=(uid,b)=>createRecord(uid,b,canvasBoardCreate);
  // 0.8.44: Canvas comment threads (owner approved 2026-11-23). A thread is anchored to a live object of the same board (or free-floating). Anyone who may comment can start a thread and reply or resolve it;
  // replies can only be ADDED (never edited or removed), and the author shown is the app's canonical one.
- const THREAD_ALLOWED=new Set(['messages','resolvedAt']);
+ // 0.8.56: a thread may also be moved (x, y); the app only does that through undo/redo, as it has no move command for a thread.
+ const THREAD_ALLOWED=new Set(['messages','resolvedAt','x','y']);
  const threadShape=(thread,b,anchor)=>{
   const now=new Date(0).toISOString(),stub=thread.objectId?[anchor||canvas.createObject({id:thread.objectId,boardId:b.boardId,type:'note',text:'x',now})]:[];
   const board=canvas.createBoard({id:b.boardId,projectId:b.projectId,title:'x',now});
@@ -337,13 +398,46 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
   'governance.risks':{cap:500,fields:['title','category','type','prob','impact','strategy','response','owner','status'],norm:d=>gov.normalizeGovernance({risks:[d]}).risks[0],hasId:true},
   'governance.budget.lines':{cap:500,fields:['category','planned','committed','actual'],norm:d=>gov.normalizeGovernance({budget:{lines:[d]}}).budget.lines[0],hasId:true},
   'governance.wbs':{cap:500,fields:['parent','name','owner','hours','note'],norm:wbsNorm,hasId:true,structure:true},
-  'governance.docs':{cap:30,fields:['status','values'],norm:(d,id)=>gov.normalizeGovernance({docs:{[id]:d}}).docs[id],hasId:false,approval:true}
+  'governance.docs':{cap:30,fields:['status','values'],norm:(d,id)=>gov.normalizeGovernance({docs:{[id]:d}}).docs[id],hasId:false,approval:true},
+  // 0.8.46: the simple project lists. Each item is cleaned by the app's own cleaner (model.LIST_ITEMS, operations, planning, agile), so the cloud never holds what the app would reshape.
+  phases:{cap:200,fields:['name','stage','description','goal','exit'],norm:model.LIST_ITEMS.phases,hasId:true,taskRef:'phaseId',label:'phase'},
+  releases:{cap:500,fields:['name','status','repo','version','mainSha','notes'],norm:model.LIST_ITEMS.releases,hasId:true,taskRef:'releaseId',label:'release'},
+  schemas:{cap:200,fields:['name','description','content'],norm:model.LIST_ITEMS.schemas,hasId:true},
+  apiContracts:{cap:400,fields:['name','description'],norm:model.LIST_ITEMS.apiContracts,hasId:true},
+  playbooks:{cap:200,fields:['name','description'],norm:model.LIST_ITEMS.playbooks,hasId:true},
+  changelog:{cap:1000,fields:['at','message'],norm:model.LIST_ITEMS.changelog,hasId:true},
+  savedViews:{cap:50,fields:['name','filters','sort','descending'],norm:d=>model.planning.normalizeView(d),hasId:true},
+  resources:{cap:80,fields:['name','weeklyHours','hourlyRate'],norm:model.operations.resourceItem,hasId:true},
+  // 0.8.47: Kanban boards. The board's name must be unique in the project (any letter case), the main board is built in (cannot be created, renamed or deleted), a board holds 1-40 columns,
+  // and a board or column that tasks still point at cannot be deleted. Which board or column a TASK sits in is not shared yet (tasks keep that on the device).
+  boards:{cap:16,fields:['name','archived','lists'],clearable:['archived','lists'],norm:d=>model.boards.normalizedBoards({boards:[d]}).find(x=>x.id===d.id),hasId:true,boardRules:true},
+  // A dependency link between two tasks. Links are created and removed when a task's "depends on" changes (already shared), so only its type and lag can be edited here.
+  dependencies:{cap:0,fields:['type','lagDays'],norm:(d,id)=>{const KINDS=model.projectScheduling.KINDS;if(!d||typeof d.predecessorId!=='string'||typeof d.successorId!=='string'||id!==d.predecessorId+'>'+d.successorId||d.predecessorId===d.successorId||!KINDS.includes(d.type)||!Number.isInteger(d.lagDays)||Math.abs(d.lagDays)>365)return null;return {predecessorId:d.predecessorId,successorId:d.successorId,type:d.type,lagDays:d.lagDays};},hasId:false,anyKey:true,noCreate:true,noDelete:true},
+  // A reminder belongs to one task (fixed at creation, checked to exist); its date, note and done flag can change.
+  reminders:{cap:1000,fields:['date','note','done'],norm:d=>model.operations.date(d&&d.date)?model.operations.reminderItem(d):null,hasId:true,needsTask:true},
+  // A sprint may be created and edited (name, goal, dates) and deleted only while it is still planned. Starting or finishing a sprint also rewrites its tasks, so that stays on the device ("not shared yet").
+  sprints:{cap:200,fields:['name','goal','start','end'],norm:d=>model.agile.normalizeSprint(d),hasId:true,
+   initial:(d,fail)=>{if(d.state!=='planned'||d.startedAt||d.completedAt||(d.taskIds||[]).length||(d.history||[]).length)fail('A new sprint must be planned and empty; starting it is not shared yet','failed-precondition');},
+   unlocked:(old,fail,what)=>{if(old.state!=='planned')fail(what==='delete'?'Only planned sprints may be deleted':'A started sprint is fixed','failed-precondition');},taskRef:'sprintId',label:'sprint'},
+  // 0.8.48: project settings. The `projects` record is the project without its lists (schema.metaOf), cleaned by the app's own makeProject run with the project's live boards (Power-Ups and Kanban views may only point at boards that exist).
+  // Not shared yet: workflow, task types and custom fields (they decide which task values are valid), the ID, the format and the import time. Archiving or recovering needs manager level, and the last active project cannot be archived.
+  // 0.8.49: creating and deleting a project have their own actions (createProject, deleteProject) because they touch the project's other records too.
+  projects:{cap:30,fields:[...S.PROJECT_SETTINGS,...S.PROJECT_TASK_CONFIG],managerFields:['archived',...S.PROJECT_TASK_CONFIG],taskConfig:true,
+   norm:(d,id,ctx)=>S.metaOf(model.makeProject({...d,boards:ctx.boards,tasks:[]})),hasId:true,selfId:true,boardAware:true,nameCode:true,lastActive:true,noCreate:'Create a project with createProject, not as a record',noDelete:'Delete a project with deleteProject, not as a record'}
  });
+ const CREATED_BY_TASKS='This record is created by changing the tasks it links, not directly',REMOVED_BY_TASKS='This record is removed by changing the tasks it links, not directly';
+ const why=(v,fallback)=>typeof v==='string'?v:fallback;
  const kindOf=b=>{const k=PROJECT_KINDS[b.recordKind];if(!k||!Object.hasOwn(PROJECT_KINDS,b.recordKind))fail('Unknown record kind','invalid-argument');return k;};
- const recordIdOf=(b,k)=>{const id=S.segment(b.recordId);if(!k.hasId&&!DOC_KEY.test(id))fail('Invalid document key','invalid-argument');return id;};
- const canonical=(k,d,id)=>{let clean;try{clean=k.norm(d,id);}catch{clean=null;}if(!clean||!S.equal(clean,d)||(k.hasId&&d.id!==id))return false;return true;};
+ const recordIdOf=(b,k)=>{const id=S.segment(b.recordId);if(k.selfId&&id!==b.projectId)fail('A project record is keyed by its own project','invalid-argument');if(!k.hasId&&!k.anyKey&&!DOC_KEY.test(id))fail('Invalid document key','invalid-argument');return id;};
+ const canonical=(k,d,id,ctx={})=>{let clean;try{clean=k.norm(d,id,ctx);}catch{clean=null;}if(!clean||!S.equal(clean,d)||(k.hasId&&d.id!==id))return false;return true;};
+ // The live boards of a project (their stored data). shortcut: reads at most 101 board records, deleted markers included; matters only after a project has deleted over 100 boards.
+ const liveBoards=async({tx,a,projectId,reads})=>{const snap=await tx.get(a.ws.collection('records').where('projectId','==',projectId).where('kind','==','boards').limit(LIMITS.queryRows+1));reads.queries=(reads.queries||0)+Math.max(1,snap.docs.length);return snap.docs.map(x=>x.data()).filter(r=>!r.deleted).map(r=>r.data);};
  // A document may only be approved (or changed once approved) by someone with approve rights, as in the plan agreed with the owner (2026-11-25).
  const approvalGate=(a,projectId,oldData,nextData,fail)=>{if((oldData&&oldData.status==='Approved'||nextData.status==='Approved')&&!IAM.can(a.member,a.grant,projectId,'approve'))fail('Approving a document, or changing an approved one, needs manager level','failed-precondition');};
+ // 0.8.47 board helpers. Every lookup is indexed on (projectId, kind) or (projectId, data.boardId / data.listId).
+ const boardNames=async({tx,a,projectId,reads,exceptId})=>{const snap=await tx.get(a.ws.collection('records').where('projectId','==',projectId).where('kind','==','boards').limit(40));reads.queries+=Math.max(1,snap.docs.length);return new Set(snap.docs.map(x=>x.data()).filter(r=>!r.deleted&&r.id!==exceptId).map(r=>String(r.data.name||'').toLowerCase()));};
+ const tasksOnBoard=async({tx,a,projectId,boardId,reads})=>{const snap=await tx.get(a.ws.collection('records').where('projectId','==',projectId).where('data.boardId','==',boardId).limit(LIMITS.queryRows+1));reads.queries+=Math.max(1,snap.docs.length);return snap.docs.some(x=>{const r=x.data();return r.kind==='tasks'&&!r.deleted;});};
+ const columnsInUse=async({tx,a,projectId,boardId,listIds,reads})=>{for(let i=0;i<listIds.length;i+=30){const snap=await tx.get(a.ws.collection('records').where('projectId','==',projectId).where('data.listId','in',listIds.slice(i,i+30)).limit(LIMITS.queryRows+1));reads.queries+=Math.max(1,snap.docs.length);if(snap.docs.some(x=>{const r=x.data();return r.kind==='tasks'&&!r.deleted&&(r.data.boardId||model.boards.DEFAULT_BOARD_ID)===boardId;}))return true;}return false;};
  // The parent of a work element must exist and may not be the element itself or one of its descendants; the chain is limited to 30 levels so a subtree can never push the outline past 40.
  const wbsParentCheck=async({tx,a,projectId,id,parent,reads})=>{
   if(parent===null)return;if(id===WBS_ROOT)fail('The project root cannot have a parent','failed-precondition');
@@ -356,24 +450,62 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
    if(cur===WBS_ROOT)return;cur=r.data.parent;
   }
  };
+ // An older build left Kanban view / Power-Up entries behind for boards it deleted. An untouched stale entry is dropped here (so settings stay editable); an entry that THIS change adds for a missing board is kept, so it is refused.
+ const dropStaleBoardEntries=(next,old,boards)=>{const ids=new Set([model.boards.DEFAULT_BOARD_ID,...boards.map(x=>x.id)]);for(const f of ['kanbanViews','powerUps']){const cur=next.data[f];if(cur&&typeof cur==='object'&&!Array.isArray(cur))next.data[f]=Object.fromEntries(Object.entries(cur).filter(([i,v])=>ids.has(i)||!S.equal(v,(old.data[f]||{})[i])));}};
+ // The project must keep at least one active project, or no device could open the workspace. shortcut: reads the first 101 project records by ID; matters only after 70+ projects were deleted (0.8.49). Index: (kind, projectId).
+ const anotherActiveProject=async({tx,a,exceptId,reads})=>{const snap=await tx.get(a.ws.collection('records').where('kind','==','projects').orderBy('projectId').limit(LIMITS.queryRows+1));reads.queries=(reads.queries||0)+Math.max(1,snap.docs.length);return snap.docs.some(x=>{const r=x.data();return !r.deleted&&r.id!==exceptId&&r.data.archived!==true;});};
  const projectRecordCreate=b=>{const k=kindOf(b);return {kind:b.recordKind,permission:'create',identify:b=>({id:recordIdOf(b,k),order:Number.isSafeInteger(b.order)&&b.order>=0&&b.order<=100000?b.order:100000}),
-  async prepare({tx,a,b,col,reads,fail,id,rows}){
+  async prepare({tx,a,b,c,col,reads,fail,id,rows}){
+   if(k.noCreate)fail(why(k.noCreate,CREATED_BY_TASKS),'failed-precondition');
    const d=b.data;if(!d||typeof d!=='object'||Array.isArray(d))fail('The record must carry its data','invalid-argument');
    if(!canonical(k,d,id))fail('Change violates the canonical governance schema','invalid-argument');
    if(id===WBS_ROOT)fail('The project root already exists','already-exists');
+   if(k.initial)k.initial(d,fail);
+   if(k.boardRules){if(id===model.boards.DEFAULT_BOARD_ID)fail('The main board is built in','already-exists');if((await boardNames({tx,a,projectId:b.projectId,reads})).has(d.name.toLowerCase()))fail('Board name already exists','already-exists');}
+   if(k.needsTask&&!(await c.get('tasks',d.taskId)))fail('The task for this reminder is unavailable','failed-precondition');
    if(rows>=k.cap){const live=await tx.get(col.where('projectId','==',b.projectId).where('kind','==',b.recordKind).limit(k.cap*4));reads.queries+=Math.max(1,live.docs.length);if(live.docs.filter(x=>!x.data().deleted).length>=k.cap)fail('This project holds the most of this kind that a field patch allows; use the full editor','failed-precondition');}
    if(k.approval)approvalGate(a,b.projectId,null,d,fail);
    if(k.structure)await wbsParentCheck({tx,a,projectId:b.projectId,id,parent:d.parent,reads});
    return {data:d};
   }};};
- const projectRecordSpec=b=>{const k=kindOf(b),allowed=new Set(k.fields);return {allowed,permission:'edit',stampData:false,key:b=>S.keyOf(b.recordKind,b.projectId,recordIdOf(b,k)),owns:(old,b)=>old.kind===b.recordKind&&old.projectId===b.projectId&&old.id===b.recordId,
+ // 0.8.52: the task configuration (workflow, task types, custom fields) decides which task values are valid. A change that can only add or loosen something needs no task read; anything else (a type or field removed, a field's type changed,
+ // a field made required, a select option removed) is checked against EVERY live task of the project, exactly like the app's own check (taskSchema.validateProject), and refused if any task would no longer fit.
+ // shortcut: the scan reads at most 2,000 tasks; a bigger project must use the full editor.
+ const TASK_SCAN=2000;
+ const configRisky=(o,n)=>{const nt=new Set(n.taskTypes.map(t=>t.id)),nf=new Map(n.customFields.map(f=>[f.id,f]));
+  if(o.taskTypes.some(t=>!nt.has(t.id)))return true;
+  return o.customFields.some(f=>{const g=nf.get(f.id);return !g||g.type!==f.type||(!f.required&&g.required)||f.options.some(x=>!g.options.includes(x));});};
+ const taskConfigCheck=async({tx,a,projectId,old,next,reads})=>{
+  const TS=model.taskSchema;let oldS,newS;try{oldS=TS.normalizeSchema(old.data);newS=TS.normalizeSchema(next.data);}catch(e){fail(String(e&&e.message||'Invalid task configuration'),'invalid-argument');}
+  if(!configRisky(oldS,newS))return;
+  const snap=await tx.get(a.ws.collection('records').where('projectId','==',projectId).where('kind','==','tasks').limit(TASK_SCAN+1));reads.queries=(reads.queries||0)+Math.max(1,snap.docs.length);
+  if(snap.docs.length>TASK_SCAN)fail('This project has too many tasks to check a task configuration change; use the full editor','failed-precondition');
+  let bad=0,first='';for(const d of snap.docs){const r=d.data();if(r.deleted)continue;try{TS.validateTask(next.data,r.data,newS);}catch(e){if(!bad++)first=String(e&&e.message||'');}}
+  if(bad)fail(`${bad} task${bad===1?'':'s'} would no longer fit this task configuration (${first}). Change those tasks first.`,'failed-precondition');
+ };
+ const projectRecordSpec=b=>{const k=kindOf(b),allowed=new Set(k.fields);return {allowed,clearable:k.clearable,permission:k.managerFields&&b.set&&typeof b.set==='object'&&Object.keys(b.set).some(f=>k.managerFields.includes(f))?'manage':'edit',stampData:false,key:b=>S.keyOf(b.recordKind,b.projectId,recordIdOf(b,k)),owns:(old,b)=>old.kind===b.recordKind&&old.projectId===b.projectId&&old.id===b.recordId,
   async validate({tx,a,b,old,next,reads}){
    if(k.structure&&old.id===WBS_ROOT&&next.data.parent!==null)fail('The project root cannot have a parent','failed-precondition');
-   if(!canonical(k,next.data,old.id))fail('Change violates the canonical governance schema','invalid-argument');
+   // 0.8.49: a project that is being deleted no longer accepts settings (a half-emptied project must not be recovered by accident).
+   if(old.deleteStartedAt)fail('This project is being deleted','failed-precondition');
+   if(k.nameCode&&(!next.data.name||!next.data.code))fail('Project name and code are required','invalid-argument');
+   // 0.8.48: the app trims name and code before it saves them (store.updateProject); the cleaner does not, so the server checks the same rule on what this change sets.
+   if(k.nameCode)for(const f of ['name','code'])if(Object.hasOwn(b.set,f)&&(typeof b.set[f]!=='string'||b.set[f].trim()!==b.set[f]))fail(b.set[f]&&typeof b.set[f]==='string'&&b.set[f].trim()?'Project name and code cannot start or end with spaces':'Project name and code are required','invalid-argument');
+   const ctx={};
+   if(k.boardAware){ctx.boards=await liveBoards({tx,a,projectId:b.projectId,reads});dropStaleBoardEntries(next,old,ctx.boards);}
+   if(!canonical(k,next.data,old.id,ctx))fail('Change violates the canonical governance schema','invalid-argument');
+   if(k.taskConfig&&S.PROJECT_TASK_CONFIG.some(f=>Object.hasOwn(b.set,f)))await taskConfigCheck({tx,a,projectId:b.projectId,old,next,reads});
+   if(k.lastActive&&next.data.archived===true&&old.data.archived!==true&&!(await anotherActiveProject({tx,a,exceptId:old.id,reads})))fail('Cannot archive the last active project. Create another project first.','failed-precondition');
+   if(k.unlocked)k.unlocked(old.data,fail,'edit');
+   if(k.boardRules){
+    if(old.data.name!==next.data.name&&(await boardNames({tx,a,projectId:b.projectId,reads,exceptId:old.id})).has(next.data.name.toLowerCase()))fail('Board name already exists','already-exists');
+    const keep=new Set((next.data.lists||[]).map(l=>l.id)),gone=(old.data.lists||[]).map(l=>l.id).filter(i=>!keep.has(i));
+    if(gone.length&&await columnsInUse({tx,a,projectId:b.projectId,boardId:old.id,listIds:gone,reads}))fail('Move the cards out of a column before removing it','failed-precondition');
+   }
    if(k.approval)approvalGate(a,b.projectId,old.data,next.data,fail);
    if(k.structure&&!S.equal(old.data.parent,next.data.parent))await wbsParentCheck({tx,a,projectId:b.projectId,id:old.id,parent:next.data.parent,reads});
   }};};
- const createProjectRecord=(uid,b)=>createRecord(uid,b,projectRecordCreate(b)),patchProjectRecord=(uid,b)=>run(uid,b,projectRecordSpec(b));
+ const createProjectRecord=(uid,b)=>{if(kindOf(b).noCreate)fail(why(kindOf(b).noCreate,CREATED_BY_TASKS),'failed-precondition');return createRecord(uid,b,projectRecordCreate(b));},patchProjectRecord=(uid,b)=>run(uid,b,projectRecordSpec(b));
  async function deleteProjectRecord(uid,b){
   const k=kindOf(b);S.segment(b.projectId);S.segment(b.opId);const id=recordIdOf(b,k);
   if(!Number.isSafeInteger(b.baseRevision)||b.baseRevision<1)fail('Invalid base revision','invalid-argument');
@@ -387,12 +519,205 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
    const hash=fingerprint(uid,b);
    if(old.lastOpId===b.opId){if(old.lastOpHash!==hash)fail('Operation ID was reused with different content','already-exists');return {ok:true,duplicate:true,changed:[],measured:measured()};}
    if(old.revision!==b.baseRevision)return {ok:false,code:'conflict',current:old,measured:measured()};
+   if(k.noDelete)fail(why(k.noDelete,REMOVED_BY_TASKS),'failed-precondition');
+   const others=[];
+   if(k.unlocked)k.unlocked(old.data,fail,'delete');
+   // 0.8.53/0.8.58: the app's own delete of a sprint, phase or release takes the tasks out of it in the same edit; here they are moved first (their own calls), so the server only has to be sure none is left. Indexed on (projectId, data.<field>). shortcut: looks at the first 101 records that name it.
+   if(k.taskRef){const named=await tx.get(a.ws.collection('records').where('projectId','==',b.projectId).where('data.'+k.taskRef,'==',id).limit(LIMITS.queryRows+1));reads.queries+=Math.max(1,named.docs.length);if(named.docs.some(x=>{const r=x.data();return r.kind==='tasks'&&!r.deleted;}))fail(`Move the tasks out of this ${k.label} before deleting it`,'failed-precondition');}
+   if(k.boardRules){if(id===model.boards.DEFAULT_BOARD_ID)fail('The main board cannot be deleted','failed-precondition');if(await tasksOnBoard({tx,a,projectId:b.projectId,boardId:id,reads}))fail('Move the cards off this board before deleting it','failed-precondition');
+    // 0.8.48: the Kanban view settings and Power-Ups kept for this board go with it in the same transaction, so the project record never points at a missing board.
+    const pr=(await tx.get(col.doc(S.keyOf('projects',b.projectId,b.projectId)))).data();reads.configuration=1;
+    if(pr&&!pr.deleted){const drop=o=>Object.fromEntries(Object.entries(o||{}).filter(([i])=>i!==id)),views=drop(pr.data.kanbanViews),ups=drop(pr.data.powerUps);
+     if(Object.keys(views).length!==Object.keys(pr.data.kanbanViews||{}).length||Object.keys(ups).length!==Object.keys(pr.data.powerUps||{}).length)others.push({record:pr,update:{data:{...pr.data,kanbanViews:views,powerUps:ups}}});}
+    // The app's own board delete also switches off the automation commands that name the board and clears the board (model: boards.deleteBoard). A command that still names a missing board makes the project fail to load (automation.validate), so the server does the same here. Indexed on (projectId, data.boardId). shortcut: looks at the first 101 records that name this board.
+    const named=await tx.get(col.where('projectId','==',b.projectId).where('data.boardId','==',id).limit(LIMITS.queryRows+1));reads.queries=(reads.queries||0)+Math.max(1,named.docs.length);
+    for(const x of named.docs){const r=x.data();if(r.kind==='automationCommands'&&!r.deleted)others.push({record:r,update:{data:{...r.data,enabled:false,boardId:''}}});}
+   }
    if(k.structure){
     if(id===WBS_ROOT)fail('The project root cannot be deleted','failed-precondition');
-    const kids=await tx.get(col.where('projectId','==',b.projectId).where('kind','==','governance.wbs').where('data.parent','==',id).limit(50));reads.queries+=Math.max(1,kids.docs.length);
-    if(kids.docs.some(x=>!x.data().deleted))fail('Remove the nested work elements first','failed-precondition');
+    // Indexed on (projectId, data.parent) like the other data.* lookups (data itself is exempt from automatic indexing).
+    const kids=await tx.get(col.where('projectId','==',b.projectId).where('data.parent','==',id).limit(LIMITS.queryRows+1));reads.queries+=Math.max(1,kids.docs.length);
+    if(kids.docs.some(x=>{const r=x.data();return r.kind==='governance.wbs'&&!r.deleted;}))fail('Remove the nested work elements first','failed-precondition');
    }
-   const now=stamp(),records=commitAll(tx,ctx,uid,now,{record:old,update:{deleted:true,deletedAt:now,lastOpId:b.opId,lastOpHash:hash}},[]);
+   const now=stamp(),records=commitAll(tx,ctx,uid,now,{record:old,update:{deleted:true,deletedAt:now,lastOpId:b.opId,lastOpHash:hash}},others);
+   return {ok:true,deleted:[id],changed:records,measured:measured(records.length)};
+  });
+ }
+ // 0.8.50: portfolios and programs are workspace-level records (no project). A workspace-level manager role decides, because project grants do not apply to them. All live ones are read with one indexed query (projectId == '').
+ // shortcut: reads at most 101 workspace-level records; the app allows 50 portfolios and 50 programs.
+ const workspaceLevel=async({tx,a,reads})=>{const snap=await tx.get(a.ws.collection('records').where('projectId','==','').limit(LIMITS.queryRows+1));reads.queries=(reads.queries||0)+Math.max(1,snap.docs.length);return snap.docs.map(x=>x.data()).filter(r=>!r.deleted&&(r.kind==='portfolios'||r.kind==='programs'));};
+ // 0.8.49: create a project (workspace managers only: a project that does not exist yet has no grant of its own, so the workspace role decides). One call creates the project record AND the two records every project has
+ // (the main board and the work breakdown root), because the cloud must hold exactly what the app packs; the app's other records of the new project follow as their own creates. The workspace holds at most 30 projects.
+ // shortcut: counts the first 101 project records by ID (deleted ones included); matters only after 70+ projects were deleted. Index: (kind, projectId).
+ const PROJECT_CAP=30,DEFAULT_RECORDS=Object.freeze([['boards',model.boards.DEFAULT_BOARD_ID],['governance.wbs',WBS_ROOT]]);
+ const liveProjectCount=async({tx,a,reads})=>{const snap=await tx.get(a.ws.collection('records').where('kind','==','projects').orderBy('projectId').limit(LIMITS.queryRows+1));reads.queries=(reads.queries||0)+Math.max(1,snap.docs.length);return snap.docs.filter(x=>!x.data().deleted).length;};
+ async function createProject(uid,b){
+  S.segment(b.projectId);S.segment(b.opId);const id=b.projectId,d=b.data;
+  if(!d||typeof d!=='object'||Array.isArray(d)||d.id!==id)fail('The project must carry its own ID','invalid-argument');
+  const order=Number.isSafeInteger(b.order)&&b.order>=0&&b.order<=100000?b.order:100000,defaults=b.defaults;
+  if(!Array.isArray(defaults)||defaults.length!==DEFAULT_RECORDS.length||DEFAULT_RECORDS.some(([kind,cid])=>defaults.filter(x=>x&&x.kind===kind&&x.id===cid).length!==1))fail('A new project needs its main board and its work breakdown root','invalid-argument');
+  const key=S.keyOf('projects',id,id),timings={bench:b.bench===true};let attempts=0;
+  return timedTx(timings,async tx=>{
+   attempts++;const ctx=await preflight(tx,uid,b,'manage',key,timings),{a,reads,snap}=ctx,col=a.ws.collection('records');
+   const measured=(writes=0)=>ctx.admin?{documentReads:ctx.total(),documentWrites:writes,documentDeletes:0,readBreakdown:{...reads},validationClass:'create-project',transactionAttempts:attempts}:undefined;
+   const hash=fingerprint(uid,{...b,data:{project:d,defaults}});
+   if(snap.exists){const old=snap.data();
+    if(old.lastOpId===b.opId&&old.lastOpHash===hash){const kids=await Promise.all(DEFAULT_RECORDS.map(([kind,cid])=>tx.get(col.doc(S.keyOf(kind,id,cid)))));reads.record+=kids.length;return {ok:true,duplicate:true,revision:old.revision,record:old,changed:[old,...kids.filter(x=>x.exists).map(x=>x.data())],measured:measured()};}
+    fail('Project already exists','already-exists');}
+   if(await liveProjectCount({tx,a,reads})>=PROJECT_CAP)fail('This workspace already holds 30 projects, the most it allows','failed-precondition');
+   const k=PROJECT_KINDS.projects;
+   if(typeof d.name!=='string'||!d.name||d.name.trim()!==d.name||typeof d.code!=='string'||!d.code||d.code.trim()!==d.code)fail('Project name and code are required, without spaces at the start or end','invalid-argument');
+   // The project record is cleaned like any later edit, with no boards but the built-in one: Power-Ups and Kanban views for other boards are added by a later edit, once those boards exist.
+   if(!canonical(k,d,id,{boards:[]}))fail('Change violates the canonical project schema','invalid-argument');
+   const kids=defaults.map(x=>{const kind=PROJECT_KINDS[x.kind];if(!kind||!x.data||typeof x.data!=='object'||Array.isArray(x.data)||!canonical(kind,x.data,x.id)||(x.kind==='governance.wbs'&&x.data.parent!==null)||!Number.isFinite(x.order)||x.order<0||x.order>100000)fail('Change violates the canonical project schema','invalid-argument');return x;});
+   const now=stamp(),others=kids.map(x=>({record:shell(x.kind,id,x.id,x.order,''),update:{deleted:false,data:x.data}}));
+   const records=commitAll(tx,ctx,uid,now,{record:shell('projects',id,id,order),update:{deleted:false,data:d,lastOpId:b.opId,lastOpHash:hash}},others);
+   return {ok:true,revision:1,record:records[0],changed:records,measured:measured(records.length)};
+  });
+ }
+ // 0.8.49: delete a project that was archived first (managers only; owner approved 2026-12-07). A project can own thousands of records but one cloud change touches at most 100, so the delete runs in repeatable steps:
+ // each call turns up to 90 of the project's live records into deleted markers WITHOUT changing their update time (so nobody else sees the project empty out), and returns where it stopped (`cursor`, `done:false`).
+ // The call that finds nothing left also deletes the project record, last. Only then do the other people's devices lose the project (it leaves their directory). Until then the project is marked "being deleted"
+ // (an envelope field, never sent to devices): its settings cannot be edited or recovered half-way. A call may be repeated: records already deleted are skipped. Restoring a deleted project is not built.
+ const DELETE_PAGE=250,DELETE_STEP=90;
+ async function deleteProject(uid,b){
+  S.segment(b.projectId);S.segment(b.opId);
+  if(!Number.isSafeInteger(b.baseRevision)||b.baseRevision<1)fail('Invalid base revision','invalid-argument');
+  if(b.cursor!==undefined&&b.cursor!==null){try{S.documentKey(b.cursor);}catch{fail('Invalid cursor','invalid-argument');}}
+  const key=S.keyOf('projects',b.projectId,b.projectId),timings={bench:b.bench===true};let attempts=0;
+  return timedTx(timings,async tx=>{
+   attempts++;const ctx=await preflight(tx,uid,b,'delete',key,timings),{a,reads}=ctx,col=a.ws.collection('records');
+   const measured=(writes=0)=>ctx.admin?{documentReads:ctx.total(),documentWrites:writes,documentDeletes:0,readBreakdown:{...reads},validationClass:'project-delete',transactionAttempts:attempts}:undefined;
+   if(!ctx.snap.exists)fail('Project is unavailable','failed-precondition');
+   const old=ctx.snap.data();if(old.kind!=='projects'||old.projectId!==b.projectId||old.id!==b.projectId)fail('Project is unavailable','failed-precondition');
+   if(old.deleted)return {ok:true,alreadyApplied:true,deleted:[old.id],changed:[old],done:true,measured:measured()};
+   if(old.revision!==b.baseRevision)return {ok:false,code:'conflict',current:old,measured:measured()};
+   if(old.data.archived!==true)fail('Archive the project before deleting it','failed-precondition');
+   let query=col.where('projectId','==',b.projectId).orderBy('__name__');if(b.cursor)query=query.startAfter(b.cursor);
+   const page=await tx.get(query.limit(DELETE_PAGE)),docs=page.docs.map(x=>x.data());reads.queries=(reads.queries||0)+Math.max(1,docs.length);
+   const live=docs.filter(r=>!r.deleted&&r.key!==old.key),step=live.slice(0,DELETE_STEP),finished=live.length<=DELETE_STEP&&docs.length<DELETE_PAGE,now=stamp();
+   // 0.8.50: the app removes a deleted project from every portfolio and program (projectRelations.removeProjectLinks). The cloud does the same in the last step, so no device is left with a list that names a missing project.
+   // Read before the first write of this transaction. At most 50 portfolios and 1 program name one project directly, so this stays under the 100-record limit of a change.
+   const links=finished?(await workspaceLevel({tx,a,reads})).filter(r=>(r.data.projectIds||[]).includes(b.projectId)):[];
+   // The step's records keep their update time on purpose: the feed delivers changes by update time, so these deleted markers reach no other device before the project itself is gone.
+   for(const r of step)tx.update(col.doc(r.key),{deleted:true,deletedAt:now,revision:r.revision+1});
+   if(!finished){
+    if(!old.deleteStartedAt)tx.update(ctx.ref,{deleteStartedAt:now});
+    const cursor=live.length>DELETE_STEP?step.at(-1).key:docs.at(-1).key;
+    return {ok:true,done:false,quiet:true,cursor,deleted:step.length,changed:[],measured:measured(step.length+1)};
+   }
+   const hash=fingerprint(uid,b),records=commitAll(tx,ctx,uid,now,{record:old,update:{deleted:true,deletedAt:now,lastOpId:b.opId,lastOpHash:hash}},links.map(r=>({record:r,update:{data:{...r.data,projectIds:r.data.projectIds.filter(x=>x!==b.projectId)}}})));
+   return {ok:true,done:true,deleted:[b.projectId],changed:records,measured:measured(step.length+1)};
+  });
+ }
+ // 0.8.54: start and finish a sprint (workspace managers only, owner approved 2026-12-09). The server writes everything the app's own startSprint / finishSprint would: the start time, the first history entry, the frozen card list,
+ // the last history entry, and the cleared sprint of every card. Starting reads the cards that name the sprint; finishing clears them in steps of 90 (the answer says done:false until the last step; the sprint is `finishing`, takes no card changes, and shows as finished only after the last step).
+ // shortcut: a sprint of more than 500 cards cannot be started or finished from here ("use the full editor"); the end time and the counts are taken when the step runs, not from the device clock.
+ const SPRINT_STEP=90;
+ const agile=require('../../domain/agile.cjs');
+ async function sprintLifecycle(uid,b0,what){
+  const b={...b0,recordKind:'sprints'};S.segment(b.projectId);S.segment(b.recordId);S.segment(b.opId);
+  if(!Number.isSafeInteger(b.baseRevision)||b.baseRevision<1)fail('Invalid base revision','invalid-argument');
+  const key=S.keyOf('sprints',b.projectId,b.recordId),timings={bench:b.bench===true};let attempts=0;
+  return timedTx(timings,async tx=>{
+   attempts++;const ctx=await preflight(tx,uid,b,'manage',key,timings),{a,reads,snap}=ctx,col=a.ws.collection('records');
+   const measured=(writes=0)=>ctx.admin?{documentReads:ctx.total(),documentWrites:writes,documentDeletes:0,readBreakdown:{...reads},validationClass:'sprint-'+what,transactionAttempts:attempts}:undefined;
+   if(!snap.exists)fail('Sprint is unavailable','failed-precondition');
+   const old=snap.data();if(old.kind!=='sprints'||old.projectId!==b.projectId||old.id!==b.recordId)fail('Sprint is unavailable','failed-precondition');
+   if(old.deleted)return {ok:false,code:'deleted',current:old,measured:measured()};
+   const hash=fingerprint(uid,b);
+   if(old.lastOpId===b.opId){if(old.lastOpHash!==hash)fail('Operation ID was reused with different content','already-exists');return {ok:true,duplicate:true,done:true,revision:old.revision,record:old,changed:[old],measured:measured()};}
+   if(old.revision!==b.baseRevision)return {ok:false,code:'conflict',current:old,measured:measured()};
+   const now=stamp(),at=iso(now);
+   const cards=async()=>{const q=await tx.get(col.where('projectId','==',b.projectId).where('data.sprintId','==',old.id).limit(SPRINT_SCAN+1));reads.queries=(reads.queries||0)+Math.max(1,q.docs.length);if(q.docs.length>SPRINT_SCAN)fail('This sprint has too many cards for the cloud; use the full editor','failed-precondition');return q.docs.map(x=>x.data()).filter(r=>r.kind==='tasks'&&!r.deleted);};
+   if(what==='start'){
+    if(old.data.state!=='planned')fail('Only planned sprints can start','failed-precondition');
+    const others=await tx.get(col.where('projectId','==',b.projectId).where('kind','==','sprints'));reads.queries=(reads.queries||0)+Math.max(1,others.docs.length);
+    if(others.docs.some(x=>{const r=x.data();return !r.deleted&&r.id!==old.id&&r.data.state==='active';}))fail('Finish the active sprint first','failed-precondition');
+    const list=await cards(),total=list.length,remaining=list.filter(r=>r.data.status!=='Done').length;
+    const data={...old.data,state:'active',startedAt:at,history:[{at,remaining,total}]};
+    let clean;try{clean=agile.normalizeSprint(data);}catch(e){fail(e.message,'failed-precondition');}
+    if(!S.equal(clean,data))fail('Cloud change violates the canonical sprint schema','invalid-argument');
+    const records=commitAll(tx,ctx,uid,now,{record:old,update:{data,lastOpId:b.opId,lastOpHash:hash}},[]);
+    return {ok:true,done:true,revision:records[0].revision,record:records[0],changed:records,measured:measured(1)};
+   }
+   if(old.data.state!=='active')fail('Only an active sprint can be completed','failed-precondition');
+   // The first step takes the card list and the counts (they must not change while cards are being cleared); later steps read them back from the sprint record.
+   let fin=old.finishing;const list=await cards();
+   if(!fin){const remaining=list.filter(r=>r.data.status!=='Done').length;fin={at,scope:list.map(r=>r.id),total:list.length,remaining};}
+   const step=list.slice(0,SPRINT_STEP),last=list.length<=SPRINT_STEP;
+   const cleared=step.map(r=>({record:r,update:{data:{...r.data,sprintId:'',updatedAt:at}}}));
+   if(!last){
+    // Not finished: the cards leave the sprint and the sprint remembers what it was. Its revision stays, so the next step (same revision) is accepted.
+    for(const {record:r,update} of cleared)tx.update(col.doc(r.key),{...update,revision:r.revision+1,updatedAt:now,updatedBy:uid});
+    tx.update(ctx.ref,{finishing:fin});
+    return {ok:true,done:false,revision:old.revision,changed:[],measured:measured(cleared.length+1)};
+   }
+   const prev=old.data.history||[],end=prev.at(-1),entry={at:fin.at,remaining:fin.remaining,total:fin.total};
+   const history=end&&end.remaining===entry.remaining&&end.total===entry.total?prev:[...prev,entry].slice(-MAX_HISTORY);
+   const data={...old.data,state:'completed',completedAt:fin.at,taskIds:fin.scope,history};
+   let clean;try{clean=agile.normalizeSprint(data);}catch(e){fail(e.message,'failed-precondition');}
+   if(!S.equal(clean,data))fail('Cloud change violates the canonical sprint schema','invalid-argument');
+   const records=commitAll(tx,ctx,uid,now,{record:old,update:{data,finishing:null,lastOpId:b.opId,lastOpHash:hash}},cleared);
+   return {ok:true,done:true,revision:records[0].revision,record:records[0],changed:records,measured:measured(records.length)};
+  });
+ }
+ const startSprint=(uid,b)=>sprintLifecycle(uid,b,'start'),finishSprint=(uid,b)=>sprintLifecycle(uid,b,'finish');
+ // 0.8.50: save (create or replace) and delete a portfolio or a program (workspace managers only; owner approved 2026-11-25). The whole record is sent with the revision it was based on (0 = new).
+ // Every value must be exactly what the app's own save rules produce (operations.savePortfolio, programs.save), so the cloud never holds what the app would reshape: the projects and portfolios a record names must exist,
+ // a portfolio or project may belong to one program only. Deleting a portfolio also removes it from the programs that name it, like the app does (projectRelations.removePortfolioLinks).
+ const WS_KINDS=Object.freeze(['portfolios','programs']);
+ const wsBase=b=>{if(!WS_KINDS.includes(b.recordKind))fail('Only portfolios and programs are workspace-level records','invalid-argument');S.segment(b.recordId);S.segment(b.opId);return {...b,projectId:''};};
+ async function saveWorkspaceRecord(uid,b0){
+  const b=wsBase(b0),id=b.recordId,d=b.data;
+  if(!Number.isSafeInteger(b.baseRevision)||b.baseRevision<0)fail('Invalid base revision','invalid-argument');
+  if(!d||typeof d!=='object'||Array.isArray(d)||d.id!==id)fail('The record must carry its own ID','invalid-argument');
+  const order=Number.isSafeInteger(b.order)&&b.order>=0&&b.order<=100000?b.order:100000,key=S.keyOf(b.recordKind,'',id),timings={bench:b.bench===true};let attempts=0;
+  return timedTx(timings,async tx=>{
+   attempts++;const ctx=await preflight(tx,uid,b,'manage',key,timings),{a,reads,snap}=ctx,col=a.ws.collection('records');
+   const measured=(writes=0)=>ctx.admin?{documentReads:ctx.total(),documentWrites:writes,documentDeletes:0,readBreakdown:{...reads},validationClass:'workspace-record',transactionAttempts:attempts}:undefined;
+   const old=snap.exists?snap.data():null,hash=fingerprint(uid,b);
+   if(old&&(old.kind!==b.recordKind||old.projectId!==''||old.id!==id))fail('Record is unavailable','failed-precondition');
+   if(old&&old.lastOpId===b.opId){if(old.lastOpHash!==hash)fail('Operation ID was reused with different content','already-exists');return {ok:true,duplicate:true,revision:old.revision,record:old,changed:[old],measured:measured()};}
+   if(old&&!old.deleted){if(b.baseRevision===0)fail('This '+b.recordKind.slice(0,-1)+' already exists','already-exists');if(old.revision!==b.baseRevision)return {ok:false,code:'conflict',current:old,measured:measured()};}
+   else if(b.baseRevision!==0){if(old)return {ok:false,code:'deleted',current:old,measured:measured()};fail('Record is unavailable','failed-precondition');}
+   const rows=await workspaceLevel({tx,a,reads}),portfolios=rows.filter(r=>r.kind==='portfolios').map(r=>r.data),programs=rows.filter(r=>r.kind==='programs').map(r=>r.data);
+   const named=[...new Set([...(Array.isArray(d.projectIds)?d.projectIds:[]).filter(x=>typeof x==='string')])].slice(0,31);
+   const found=await Promise.all(named.map(pid=>tx.get(col.doc(S.keyOf('projects',pid,pid)))));reads.record+=found.length;
+   const projects=found.filter(x=>x.exists&&!x.data().deleted).map(x=>({id:x.data().id}));
+   if(named.length!==projects.length)fail('A project in this '+b.recordKind.slice(0,-1)+' does not exist','failed-precondition');
+   const ws={projects,portfolios,programs};let saved;
+   try{
+    if(b.recordKind==='portfolios'){
+     if(typeof d.name!=='string'||!d.name.trim())fail('Portfolio name required','invalid-argument');
+     saved=require('../../domain/operations.cjs').savePortfolio(ws,d).portfolios.find(x=>x.id===id);
+    }else{
+     if(typeof d.name!=='string'||!d.name.trim())fail('Program name required','invalid-argument');
+     const known=new Set(portfolios.map(x=>x.id));if((Array.isArray(d.portfolioIds)?d.portfolioIds:[]).some(x=>!known.has(x)))fail('A portfolio in this program does not exist','failed-precondition');
+     saved=require('../../domain/programs.cjs').save(ws,d).programs.find(x=>x.id===id);
+    }
+   }catch(e){if(e&&e.code)throw e;fail(String(e&&e.message||'Invalid record'),'failed-precondition');}
+   if(!saved||!S.equal(saved,d))fail('Change violates the canonical workspace schema','invalid-argument');
+   const now=stamp(),record=old||shell(b.recordKind,'',id,order,''),records=commitAll(tx,ctx,uid,now,{record,update:{deleted:false,deletedAt:null,order,data:d,lastOpId:b.opId,lastOpHash:hash}},[]);
+   return {ok:true,revision:records[0].revision,record:records[0],changed:records,measured:measured(records.length)};
+  });
+ }
+ async function deleteWorkspaceRecord(uid,b0){
+  const b=wsBase(b0),id=b.recordId;
+  if(!Number.isSafeInteger(b.baseRevision)||b.baseRevision<1)fail('Invalid base revision','invalid-argument');
+  const key=S.keyOf(b.recordKind,'',id),timings={bench:b.bench===true};let attempts=0;
+  return timedTx(timings,async tx=>{
+   attempts++;const ctx=await preflight(tx,uid,b,'manage',key,timings),{a,reads,snap}=ctx;
+   const measured=(writes=0)=>ctx.admin?{documentReads:ctx.total(),documentWrites:writes,documentDeletes:0,readBreakdown:{...reads},validationClass:'workspace-record-delete',transactionAttempts:attempts}:undefined;
+   if(!snap.exists)fail('Record is unavailable','failed-precondition');
+   const old=snap.data();if(old.kind!==b.recordKind||old.projectId!==''||old.id!==id)fail('Record is unavailable','failed-precondition');
+   if(old.deleted)return {ok:true,alreadyApplied:true,changed:[],measured:measured()};
+   const hash=fingerprint(uid,b);
+   if(old.lastOpId===b.opId){if(old.lastOpHash!==hash)fail('Operation ID was reused with different content','already-exists');return {ok:true,duplicate:true,changed:[],measured:measured()};}
+   if(old.revision!==b.baseRevision)return {ok:false,code:'conflict',current:old,measured:measured()};
+   const others=[];
+   if(b.recordKind==='portfolios')for(const r of (await workspaceLevel({tx,a,reads})))if(r.kind==='programs'&&(r.data.portfolioIds||[]).includes(id))others.push({record:r,update:{data:{...r.data,portfolioIds:r.data.portfolioIds.filter(x=>x!==id)}}});
+   const now=stamp(),records=commitAll(tx,ctx,uid,now,{record:old,update:{deleted:true,deletedAt:now,lastOpId:b.opId,lastOpHash:hash}},others);
    return {ok:true,deleted:[id],changed:records,measured:measured(records.length)};
   });
  }
@@ -446,6 +771,46 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
    return {ok:true,deleted:[b.connectorId],changed:records,measured:measured(records.length)};
   });
  }
+ // 0.8.56: delete one Canvas comment thread on its own (the app does this only through undo/redo; deleting its anchor object or its board is the server's cascade). Manager level, like a connector.
+ async function deleteCanvasThread(uid,b){
+  S.segment(b.projectId);S.segment(b.boardId);S.segment(b.threadId);S.segment(b.opId);
+  if(!Number.isSafeInteger(b.baseRevision)||b.baseRevision<1)fail('Invalid base revision','invalid-argument');
+  const timings={bench:b.bench===true};let attempts=0;
+  return timedTx(timings,async tx=>{
+   attempts++;const ctx=await preflight(tx,uid,b,'delete',S.keyOf('canvas.threads',b.projectId,b.threadId,b.boardId),timings),{reads}=ctx;
+   const measured=(writes=0)=>ctx.admin?{documentReads:ctx.total(),documentWrites:writes,documentDeletes:0,readBreakdown:{...reads},validationClass:'canvas-thread-delete',transactionAttempts:attempts}:undefined;
+   if(!ctx.snap.exists)fail('Canvas comment is unavailable','failed-precondition');
+   const old=ctx.snap.data();if(old.kind!=='canvas.threads'||old.projectId!==b.projectId||old.boardId!==b.boardId||old.id!==b.threadId)fail('Canvas comment is unavailable','failed-precondition');
+   if(old.deleted)return {ok:true,alreadyApplied:true,changed:[],measured:measured()};
+   const hash=fingerprint(uid,b);
+   if(old.lastOpId===b.opId){if(old.lastOpHash!==hash)fail('Operation ID was reused with different content','already-exists');return {ok:true,duplicate:true,changed:[],measured:measured()};}
+   if(old.revision!==b.baseRevision)return {ok:false,code:'conflict',current:old,measured:measured()};
+   const now=stamp(),records=commitAll(tx,ctx,uid,now,{record:old,update:{deleted:true,deletedAt:now,lastOpId:b.opId,lastOpHash:hash}},[]);
+   return {ok:true,deleted:[b.threadId],changed:records,measured:measured(records.length)};
+  });
+ }
+ // 0.8.55: delete one comment or one time entry of a card (the app has no way to edit either, so only delete is needed). The person who wrote it may delete it, and so may a manager: the record's last writer is its author, because it is never edited.
+ // The level needed to reach this call: a comment needs `comment`, a time entry `create` (what writing it needed); anyone else needs `delete`.
+ const NOTE_KINDS={comments:'comment',timeEntries:'create'};
+ async function deleteTaskNote(uid,b){
+  S.segment(b.projectId);S.segment(b.recordId);S.segment(b.opId);
+  if(!Object.prototype.hasOwnProperty.call(NOTE_KINDS,b.recordKind))fail('Only comments and time entries can be deleted here','invalid-argument');
+  if(!Number.isSafeInteger(b.baseRevision)||b.baseRevision<1)fail('Invalid base revision','invalid-argument');
+  const key=S.keyOf(b.recordKind,b.projectId,b.recordId),timings={bench:b.bench===true};let attempts=0;
+  return timedTx(timings,async tx=>{
+   attempts++;const ctx=await preflight(tx,uid,b,NOTE_KINDS[b.recordKind],key,timings),{a,reads}=ctx;
+   const measured=(writes=0)=>ctx.admin?{documentReads:ctx.total(),documentWrites:writes,documentDeletes:0,readBreakdown:{...reads},validationClass:'task-note-delete',transactionAttempts:attempts}:undefined;
+   if(!ctx.snap.exists)fail('The record is unavailable','failed-precondition');
+   const old=ctx.snap.data();if(old.kind!==b.recordKind||old.projectId!==b.projectId||old.id!==b.recordId)fail('The record is unavailable','failed-precondition');
+   if(old.deleted)return {ok:true,alreadyApplied:true,changed:[],measured:measured()};
+   if(old.updatedBy!==uid&&!IAM.can(a.member,a.grant,b.projectId,'delete'))fail('Only its author or a manager can delete this','permission-denied');
+   const hash=fingerprint(uid,b);
+   if(old.lastOpId===b.opId){if(old.lastOpHash!==hash)fail('Operation ID was reused with different content','already-exists');return {ok:true,duplicate:true,changed:[],measured:measured()};}
+   if(old.revision!==b.baseRevision)return {ok:false,code:'conflict',current:old,measured:measured()};
+   const now=stamp(),records=commitAll(tx,ctx,uid,now,{record:old,update:{deleted:true,deletedAt:now,lastOpId:b.opId,lastOpHash:hash}},[]);
+   return {ok:true,deleted:[b.recordId],changed:records,measured:measured(records.length)};
+  });
+ }
  // 0.8.42: delete a Canvas board that was archived first (as the app requires). The board and every live object, connector and comment thread of it become deleted markers in one transaction.
  // A board with more than 99 live items is refused (the 100-record limit of a field patch): delete items first and the rest follows. Nothing is half-deleted.
  async function deleteCanvasBoard(uid,b){
@@ -491,6 +856,6 @@ function patchHandlers({db,access,fail,stamp=Date.now}){
    return {ok:true,...change};
   });
  }
- return {patch,moveTask,patchCanvas,patchCanvasBoard,deleteCanvasObjects,deleteTask,restoreTask,patchDependencies,createTask,addComment,logTime,createCanvasObject,createCanvasConnector,createCanvasBoard,deleteCanvasBoard,createCanvasThread,patchCanvasThread,createProjectRecord,patchProjectRecord,deleteProjectRecord,patchCanvasConnector,deleteCanvasConnector,workspaceControl,latencyProbe};
+ return {patch,moveTask,patchCanvas,patchCanvasBoard,deleteCanvasObjects,deleteTask,restoreTask,patchDependencies,createTask,addComment,logTime,createCanvasObject,createCanvasConnector,createCanvasBoard,deleteCanvasBoard,createCanvasThread,patchCanvasThread,createProjectRecord,patchProjectRecord,deleteProjectRecord,createProject,deleteProject,deleteTaskNote,deleteCanvasThread,startSprint,finishSprint,saveWorkspaceRecord,deleteWorkspaceRecord,patchCanvasConnector,deleteCanvasConnector,workspaceControl,latencyProbe};
 }
 module.exports={patchHandlers,ALLOWED,CANVAS_ALLOWED,CONNECTOR_ALLOWED};

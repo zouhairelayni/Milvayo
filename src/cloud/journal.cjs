@@ -5,7 +5,7 @@ const {PROJECT_ID}=require('./config.cjs');
 const {createJournalStorage}=require('./journalStorage.cjs');
 const order=require('./queueOrder.cjs');
 const journalKey=scope=>`milvayo-cloud-v1:${[PROJECT_ID,scope.host,scope.uid,scope.orgId,scope.workspaceId,scope.localId].map(encodeURIComponent).join(':')}`;
-function createJournal({storage,scope,send,receive,onChange=()=>{},now=Date.now,random=Math.random,newId,prepareChanges=changes=>changes,alignOrders=next=>next}){
+function createJournal({storage,scope,send,receive,onChange=()=>{},now=Date.now,random=Math.random,newId,prepareChanges=changes=>changes,alignOrders=next=>next,collapse=changes=>changes}){
  const key=journalKey(scope),disk=createJournalStorage(storage,key,newId);let state,serial=Promise.resolve(),running=false,closed=false;
  const exclusive=fn=>{const p=serial.then(fn);serial=p.catch(()=>{});return p;};
  const freeze=value=>{if(value&&typeof value==='object'&&!Object.isFrozen(value)){for(const child of Object.values(value))freeze(child);Object.freeze(value);}return value;};
@@ -18,7 +18,7 @@ function createJournal({storage,scope,send,receive,onChange=()=>{},now=Date.now,
   if(value&&state.queue.some(q=>q.status==='local'))state={...state,queue:state.queue.map(q=>q.status==='local'?{...q,status:'pending',attempts:0,nextAttempt:0,error:''}:q)};
   if(!value)await save(state);return status();});}
  function addCapture(workspace){
-  const next=alignOrders(S.pack(workspace),state.local),changes=S.diff(state.local,next);if(!changes.length)return state;
+  const next=alignOrders(S.pack(workspace),state.local),changes=collapse(S.diff(state.local,next));if(!changes.length)return state;
   // One domain transaction remains one atomic mutation. Oversized imports stay local.
   if(changes.length>100||require('../store/importFiles.cjs').tooBig(S.stable(changes),700000))throw Error('Change is too large for one atomic cloud mutation; export and reconnect as a new cloud workspace');
   const operation={id:newId(),actor:scope.uid,orgId:scope.orgId,workspaceId:scope.workspaceId,createdAt:now(),attempts:0,nextAttempt:0,status:'pending',changes};
@@ -36,13 +36,15 @@ function createJournal({storage,scope,send,receive,onChange=()=>{},now=Date.now,
   if(changed)await save({...state,queue});return status();
  });}
 // 0.8.36: show queued changes over the shared records. A queued edit that no longer fits (someone else changed the same field) is skipped for display only: it stays in the queue with all its data, waiting for the owner to resolve it, and must not stop other people's changes from arriving.
+ // 0.8.49: a deleted project takes the rest of its records with it (the server deletes them in steps and only the project record travels back), so none of them may be shown or validated without their project.
+ function forget(map){const dead=new Set();for(const r of map.values())if(r.kind==='projects'&&r.deleted)dead.add(r.projectId);if(dead.size)for(const [k,r] of map)if(r.kind!=='projects'&&dead.has(r.projectId))map.delete(k);return map;}
  function overlay(records,queue,{skipRevoked}){
   const visible=new Map((records instanceof Map?[...records.values()]:records).map(r=>[r.key,r]));
   for(const q of queue){if(skipRevoked&&q.error==='Project access was revoked')continue;
    const staged=new Map();let fits=true;
    for(const c of q.changes){let merged;try{merged=S.mergeChange(staged.has(c.key)?staged.get(c.key):visible.get(c.key),c);}catch(e){if(e&&e.code==='conflict'){fits=false;break;}throw e;}if(merged)staged.set(c.key,merged);}
    if(fits)for(const [k,v] of staged)visible.set(k,v);}
-  return visible;}
+  return forget(visible);}
  async function resolveConflict(id,changes,options={}){return exclusive(async()=>{
   const index=state.queue.findIndex(q=>q.id===id),original=state.queue[index];if(!original||original.status!=='conflict'||original.request)throw Error('Choose an unresolved record conflict');
   if(!Array.isArray(changes)||!changes.length||changes.length>100)throw Error('Conflict resolution must contain 1–100 changes');S.assertJson(changes);for(const c of changes){const r=c.after||c.before;if(!r||c.key!==r.key||!Number.isSafeInteger(c.baseRevision)||c.baseRevision<0)throw Error('Invalid conflict resolution');}
@@ -66,6 +68,7 @@ function createJournal({storage,scope,send,receive,onChange=()=>{},now=Date.now,
    // v4: a project that left the directory takes its records with it.
    for(const id of remote.dropped||[])for(const [k,r] of map)if(r.projectId===id)map.delete(k);
    for(const r of remote.records){const old=map.get(r.key);if(!old||r.sequence>=old.sequence)map.set(r.key,r);}
+   forget(map);
    if(![...map.values()].some(r=>r.kind==='projects'&&!r.deleted))throw Object.assign(Error('No authorized projects remain'),{code:'permission-denied'});
    const queue=state.queue.map(q=>remote.reset&&(q.request?!require('./iam.cjs').can({active:true},remote.grant,q.request.projectId,'read'):q.changes.some(c=>!require('./iam.cjs').can({active:true},remote.grant,(c.after||c.before).projectId,'read')))?{...q,status:'conflict',error:'Project access was revoked'}:q);
    // Do not replace local in-flight changes. Conflicts block the queue with all payloads intact.
@@ -86,6 +89,7 @@ function createJournal({storage,scope,send,receive,onChange=()=>{},now=Date.now,
     if(!q.request&&!q.sent)await exclusive(async()=>save({...state,queue:state.queue.map(x=>x.id===q.id?{...x,sent:changes}:x)}));
     const ack=await send(q.request?{...q.request,mutationId:q.id}:{action:'commit',mutationId:q.id,changes});
     await exclusive(async()=>{if(closed)return;const map=new Map(state.records.map(r=>[r.key,r]));for(const r of ack.records||[]){const old=map.get(r.key);if(!old||r.sequence>=old.sequence)map.set(r.key,r);}
+     forget(map);
      // Only a complete committed next sequence proves no unseen changes lie before this acknowledgment.
      const contiguous=!q.request&&ack.committedSequence===ack.sequence&&Number.isSafeInteger(ack.sequence)&&ack.sequence===state.cursor+1&&Array.isArray(ack.records)&&ack.records.some(r=>r.sequence===ack.sequence);
      await save({...state,records:[...map.values()],cursor:contiguous?ack.sequence:state.cursor,queue:state.queue.filter(x=>x.id!==q.id),error:''});});

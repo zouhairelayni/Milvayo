@@ -4,6 +4,7 @@ import {View} from 'react-native';
 import {Button,Input,T,SectionTitle,downloadText} from '../../ui/ui';
 import {DangerConfirm,Fold,Pick} from '../../components/inline/CompactTools';
 import {useStoreActions} from '../../store/store';
+import app from '../../../app.json';
 import CloudRecovery from './CloudRecovery';
 import CloudConflicts from './CloudConflicts';
 import CloudOrganization from './CloudOrganization';
@@ -23,7 +24,7 @@ function CloudPanelContent({api,session,state}){
  return <View style={{gap:16}}>
   <T>Local Firebase emulator</T>
   <T muted size={13}>Connect a local copy for collaboration testing. Existing backups stay on this device. Billing is simulated.</T>
-  <T muted size={12}>demo-milvayo-083 · build 0.8.5</T>
+  <T muted size={12}>demo-milvayo-083 · build {app.expo.version}</T>
   {state.connected?<>
    <T>{state.scope.orgId} / {state.scope.workspaceId}</T>
    <T>{describe(state).line}</T>
