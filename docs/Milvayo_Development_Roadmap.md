@@ -148,6 +148,8 @@ This is a cross-stage prerequisite, not a renumbering of the twelve product stag
 **Termux gate:** the historical 233 failures did not reproduce with installed dependencies. The two current app failures were fixed and both emulator phases and MOCTEST emulator mode ran. Cost budgets remain provisional. Production acceptance still depends on the security and device gates.
 
 ### Stage 5 — Controlled Spark cloud rollout
+
+The owner-authorized initial Spark Firestore rules and indexes are installed in the dedicated live project. Client collaboration and device attestation remain independently gated. [Initial deployment evidence](qa/spark-foundation/INITIAL-FIRESTORE-DEPLOYMENT.md)
 **Priority:** P0 | **Dependency:** Stages 1–4 and explicit deployment approval
 
 1. Owner approves new Milvayo-only Spark project ID, region and static Hosting/Auth/Firestore configuration; don't link billing. Use separate local demo and approved test/live configs, no RIVNA IDs. Verify no paid services/managed backup/TTL dependencies.

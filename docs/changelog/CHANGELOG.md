@@ -1,3 +1,7 @@
+## Unreleased — initial Spark Firestore deployment
+
+- Released the verified Spark rules and indexes to the dedicated Milvayo project. Confirmed the active rules hash, index readiness, disabled billing and unchanged App Check enforcement. Application collaboration stays on the demo emulator.
+
 ## Unreleased — Spark task comments and moderation
 
 - Added independently paged task comments with a commenter role, verified authorship, author and moderator permissions, and replay-safe removal. Comment operations use the scoped offline journal and leave task and project metadata untouched.
