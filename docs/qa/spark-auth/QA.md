@@ -25,3 +25,22 @@ Baseline: saved Milvayo_Spark_Foundation_Candidate.zip (0.8.10 manifests; cumula
 | Cloud project cache/outbox, membership & invitation wiring | NOT IMPLEMENTED; existing Spark pilot transport remains emulator-only |
 
 Auth and rules emulator test command and manual setup: docs/instructions/spark-auth.md. Confirm that accounts A/B cannot obtain one another's cloud data when the shared project transport is eventually integrated; no claim that this candidate tests that yet. Verify live Firebase Auth quotas and authorized domains before rollout. Retain the original candidate ZIP for rollback. Keep source-only changes isolated until Termux/device acceptance.
+
+## Stage B automated verification and device acceptance
+
+The installed SDK 58 patch set passed the online Expo dependency check. Auth emulator coverage now uses the Firebase SDK's React Native persistence implementation with a test storage fixture. It verifies restoration after SDK reinitialization, durable logout, stale account scope rejection and a different scope after account switching. The emulator's Google credential path produced a Google provider token for a synthetic identity. [Firebase Auth emulator testing](https://firebase.google.com/docs/emulator-suite/connect_auth)
+
+| Device acceptance | Status |
+| --- | --- |
+| Android and iOS physical app restart, offline local workspace, session restore, logout and restart, then switch accounts | Not run |
+| Web/PWA browser reload, persistence across tabs, popup success and cancellation, and repeat sign-out/sign-in | Not run |
+| Actual email verification and password reset delivery and hosted handler on the phone | Not run |
+| Real Google account consent, Firebase authorized domains and popup behavior | Not run |
+| Native Google in Expo Go | Unsupported |
+| Native Google on a signed custom client | Not implemented. Requires native SDK and platform OAuth configuration |
+
+Stage B evidence lives under `qa-evidence/`. The focused emulator run `functional/2026-12-26T09-44-04-721Z-19218-6d8b3e.zip` passed all three tests. Offline cost coverage passed 170 samples in `operation-cost/2026-12-26T09-44-30-047Z-19440-f9b58a.zip`. The cost runner with emulators passed 170 offline and 110 emulator samples in `operation-cost/2026-12-26T09-44-34-584Z-19623-8089db.zip`, with the Stage A budgets intact.
+
+The Stage B full MTEST run recorded 1,408 app passes and 511 legacy emulator passes with zero failures in those phases. Its final Spark phase reported an occupied port because an isolated candidate test overlapped the transition. The same Stage B fingerprint passed all three Spark tests in the focused MTEST archive above. The full-run partial archive is `functional/2026-12-26T09-44-30-005Z-19434-774e34.zip`.
+
+SDK alignment resolved `expo@58.1.5`, `@expo/metro-runtime@58.0.19`, `expo-crypto@58.0.9`, `expo-document-picker@58.0.5`, `expo-file-system@58.0.18`, `expo-font@58.0.12`, `expo-sharing@58.0.25`, `expo-status-bar@58.0.6`, `react-native@0.88.2` and `react-native-worklets@0.13.3`. The installed versions match the lockfile. The Stage A commit predates these manifest changes. Roll back the dependency and Metro changes together if restoring the older SDK patch set.

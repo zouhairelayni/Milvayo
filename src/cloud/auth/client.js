@@ -21,7 +21,8 @@ export function getSparkAccount(){
     const app=initializeApp(config.options,'milvayo-spark-account');
     const auth=createAuth(app);
     if(config.emulatorUrl) sdk.connectAuthEmulator(auth,config.emulatorUrl,{disableWarnings:true});
-    return client={controller:createAccountController({auth,sdk,googleAvailable,googleSignIn,projectId:config.options.projectId}),error:null};
+    const emulator=config.emulatorUrl ? {app,host:new URL(config.emulatorUrl).hostname} : null;
+    return client={controller:createAccountController({auth,sdk,googleAvailable,googleSignIn,projectId:config.options.projectId}),emulator,error:null};
   }catch{
     return client={controller:null,error:'Firebase account setup could not start. Check the Milvayo Firebase configuration and restart.'};
   }

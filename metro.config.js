@@ -24,7 +24,8 @@ const hide = [
 config.resolver.blockList = [
   ...hide,
 
-  /node_modules\/.*\/node_modules\/.*/,
+  // Expo 58.1 resolves its empty module from this nested runtime.
+  /node_modules\/(?!@expo\/metro\/node_modules\/metro-runtime(?:\/|$)).*\/node_modules\/.*/,
   /node_modules\/@react-native\/debugger-frontend\/.*/,
   /node_modules\/react-native\/ReactAndroid\/.*/,
   /node_modules\/react-native\/ReactCommon\/.*\/tests?\//,

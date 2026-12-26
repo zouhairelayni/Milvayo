@@ -1,3 +1,14 @@
+## Unreleased — Spark demo collaboration
+
+- Added email-bound invitations with expiration, explicit revocation, atomic single-use acceptance and membership replay protection. Removing a member invalidates earlier pending links for the project.
+- Added a verified-account demo workflow for membership and direct task sync, with paged listeners and a scoped durable title-edit journal. Routine task writes keep project metadata untouched.
+- Added emulator cost scenarios for invitation issue, accept, duplicate, revocation and member removal. Preserved the original cost budgets and legacy workflows pending parity.
+
+## Unreleased — Spark authentication and Expo compatibility
+
+- Aligned the ten flagged Expo SDK 58 package versions and locked the resolved versions. Confirmed the online Expo dependency check passes. Allowed Expo’s nested Metro runtime through the watcher filter and verified Web and Android bundles.
+- Added emulator verification of Firebase React Native session restoration, logout, different account scopes, and a Google provider credential. Recorded browser and device checks separately in the Auth QA report.
+
 ## Unreleased — Spark migration Termux checkpoint (2026-12-26)
 
 - Reproduced the functional and operation-cost baselines on native Termux. Added the SparkAccount child stub to the screen harness so the existing history and automation tests can run.

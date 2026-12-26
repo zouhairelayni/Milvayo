@@ -1,0 +1,105 @@
+// /src/cloud/spark/invitations.cjs
+'use strict';
+
+const { id, memberRole } = require('./model.cjs');
+const LIFE_MS = 24 * 60 * 60 * 1000;
+
+function invitationId(value) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw Error('Invalid invitation ID');
+  return value;
+}
+
+function prepareInvitation(projectId, email, role, { now = Date.now(), crypto = globalThis.crypto } = {}) {
+  const recipient = String(email).trim().toLowerCase();
+  if (recipient.length > 254 || !/^[^@\s]+@[^@\s]+$/.test(recipient)) throw Error('Invalid invitation email');
+  if (!Number.isSafeInteger(now) || now < 0) throw Error('Invalid invitation time');
+  const random = crypto.getRandomValues(new Uint8Array(32));
+  const token = Array.from(random, byte => byte.toString(16).padStart(2, '0')).join('');
+  return Object.freeze({ projectId: id(projectId), invitationId: invitationId(token), email: recipient,
+    role: memberRole(role), expiryMs: now + LIFE_MS });
+}
+
+function invitationLink(appUrl, projectId, token) {
+  const url = new URL(appUrl);
+  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) throw Error('Use the Milvayo HTTPS app URL');
+  const fragment = new URLSearchParams({ invite: invitationId(token), project: id(projectId) });
+  return url.toString().split('#', 1)[0] + '#' + fragment.toString();
+}
+
+function invitationFromLink(link, appUrl) {
+  const url = new URL(link);
+  const app = new URL(appUrl);
+  if (app.protocol !== 'https:' || url.protocol !== app.protocol || !app.hostname || url.host !== app.host || url.pathname !== app.pathname ||
+      url.username || url.password) throw Error('Invitation does not match the Milvayo app URL');
+  const params = new URLSearchParams(url.hash.slice(1));
+  return { projectId: id(params.get('project')), invitationId: invitationId(params.get('invite')) };
+}
+
+function createInvitations({ db, sdk, uid, root }) {
+  const invite = (projectId, token) =>
+    sdk.doc(db, 'sparkProjects', id(projectId), 'invitations', invitationId(token));
+
+  function sendInvitation({ projectId, invitationId: token, email, role, expiryMs }) {
+    return sdk.runTransaction(db, async tx => {
+      const ref = invite(projectId, token);
+      const existing = await tx.get(ref);
+      if (existing.exists()) {
+        const old = existing.data();
+        if (old.email === email && old.role === role && old.expiresAt.toMillis() === expiryMs) {
+          return { outcome: 'duplicate' };
+        }
+        throw Error('Invitation ID already used');
+      }
+      const project = (await tx.get(root(projectId))).data();
+      if (project?.ownerUid !== uid) throw Error('Owner permission required');
+      tx.set(ref, { email, role, expiresAt: sdk.Timestamp.fromMillis(expiryMs),
+        epoch: project.inviteEpoch ?? 0, state: 'pending', acceptedBy: '' });
+      return { outcome: 'write' };
+    });
+  }
+
+  async function acceptInvitation(projectId, token) {
+    const ref = invite(projectId, token);
+    try {
+      return await sdk.runTransaction(db, async tx => {
+        const snapshot = await tx.get(ref);
+        const invitation = snapshot.data();
+        if (invitation?.state === 'accepted' && invitation.acceptedBy === uid) return { outcome: 'duplicate' };
+        if (invitation?.state !== 'pending') throw Error('Invitation unavailable');
+        tx.update(root(projectId), {
+          ['roles.' + uid]: memberRole(invitation.role),
+          memberUids: sdk.arrayUnion(uid),
+          revision: sdk.increment(1),
+        });
+        tx.set(sdk.doc(db, 'sparkProjects', id(projectId), 'inviteClaims', uid),
+          { inviteId: token, claimedAt: sdk.serverTimestamp() });
+        tx.update(ref, { state: 'accepted', acceptedBy: uid });
+        return { outcome: 'write' };
+      });
+    } catch (error) {
+      if (error.code !== 'permission-denied' && error.code !== 'aborted') throw error;
+      // A concurrent winner can reach the rules before the SDK classifies a transaction retry.
+      // Only server evidence for this exact invitation and account can acknowledge the loss.
+      const current = await sdk.getDocFromServer(ref).catch(() => null);
+      if (current?.data()?.state === 'accepted' && current.data().acceptedBy === uid) {
+        return { outcome: 'duplicate' };
+      }
+      throw error;
+    }
+  }
+
+  function revokeInvitation(projectId, token) {
+    return sdk.runTransaction(db, async tx => {
+      const ref = invite(projectId, token);
+      const invitation = (await tx.get(ref)).data();
+      if (invitation?.state === 'revoked') return { outcome: 'duplicate' };
+      if (invitation?.state !== 'pending') throw Error('Invitation unavailable');
+      tx.update(ref, { state: 'revoked' });
+      return { outcome: 'write' };
+    });
+  }
+
+  return { sendInvitation, acceptInvitation, revokeInvitation };
+}
+
+module.exports = { prepareInvitation, invitationLink, invitationFromLink, createInvitations };

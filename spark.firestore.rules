@@ -1,4 +1,6 @@
 // /spark.firestore.rules
+// Bounded project ACLs, task records and private invitation/claim documents.
+// Claims bind one pending invitation to one verified recipient in the same commit.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -24,10 +26,69 @@ service cloud.firestore {
         p.memberUids.toSet() == p.roles.keys().toSet().union([p.ownerUid].toSet());
     }
     function projectShape(p, pid) {
-      return p.keys().hasOnly(['protocol', 'id', 'ownerUid', 'name', 'state', 'revision', 'memberUids', 'roles']) &&
+      return p.keys().hasOnly(['protocol', 'id', 'ownerUid', 'name', 'state', 'revision', 'memberUids', 'roles', 'inviteEpoch']) &&
         p.keys().hasAll(['protocol', 'id', 'ownerUid', 'name', 'state', 'revision', 'memberUids', 'roles']) &&
+        inviteEpoch(p) is int && inviteEpoch(p) >= 0 && inviteEpoch(p) <= 9007199254740991 &&
         p.protocol == 1 && validId(pid) && p.id == pid && validId(p.ownerUid) &&
         validTitle(p.name) && p.revision is int && p.revision >= 1 && p.revision <= 9007199254740991 && p.state == 'active' && memberShape(p);
+    }
+    function inviteEpoch(p) { return p.get('inviteEpoch', 0); }
+    function invitePath(pid, iid) {
+      return /databases/$(database)/documents/sparkProjects/$(pid)/invitations/$(iid);
+    }
+    function claimPath(pid, uid) {
+      return /databases/$(database)/documents/sparkProjects/$(pid)/inviteClaims/$(uid);
+    }
+    function projectPath(pid) {
+      return /databases/$(database)/documents/sparkProjects/$(pid);
+    }
+    function inviteId(iid) { return iid.matches('^[a-f0-9]{64}$'); }
+    function validInvitation(i) {
+      return i.keys().hasOnly(['email', 'role', 'state', 'epoch', 'expiresAt', 'acceptedBy']) &&
+        i.keys().hasAll(['email', 'role', 'state', 'epoch', 'expiresAt', 'acceptedBy']) &&
+        i.email is string && i.email.size() <= 254 && i.email.matches('^[^@ ]+@[^@ ]+$') &&
+        i.email == i.email.lower() && i.role in ['viewer', 'contributor', 'manager'] &&
+        i.state in ['pending', 'accepted', 'revoked'] && i.epoch is int && i.epoch >= 0 &&
+        i.expiresAt is timestamp &&
+        (i.state == 'accepted' ? validId(i.acceptedBy) : i.acceptedBy == '');
+    }
+    function recipient(i) {
+      return signedIn() && request.auth.token.email is string && request.auth.token.email.lower() == i.email;
+    }
+    function onlyAddsRecipient(n, o, role) {
+      let uid = request.auth.uid;
+      return !(uid in o.memberUids) && n.roles.get(uid, 'none') == role &&
+        n.roles.diff(o.roles).affectedKeys().hasOnly([uid]) &&
+        n.memberUids.toSet() == o.memberUids.toSet().union([uid].toSet());
+    }
+    function consumesInvitation(pid, iid) {
+      let before = get(invitePath(pid, iid)).data;
+      let after = getAfter(invitePath(pid, iid)).data;
+      return before.state == 'pending' && before.expiresAt > request.time &&
+        recipient(before) && after.state == 'accepted' && after.acceptedBy == request.auth.uid;
+    }
+    function acceptsMembership(pid, n, o) {
+      let claim = getAfter(claimPath(pid, request.auth.uid)).data;
+      return claim.claimedAt == request.time && consumesInvitation(pid, claim.inviteId) &&
+        onlyAddsRecipient(n, o, get(invitePath(pid, claim.inviteId)).data.role) &&
+        n.diff(o).affectedKeys().hasOnly(['roles', 'memberUids', 'revision']);
+    }
+    function ownerUpdate(n, o) {
+      let removed = o.memberUids.toSet().difference(n.memberUids.toSet()).size() > 0;
+      return owner(o) && inviteEpoch(n) == inviteEpoch(o) + (removed ? 1 : 0) &&
+        n.diff(o).affectedKeys().hasOnly(['name', 'roles', 'memberUids', 'revision', 'inviteEpoch']);
+    }
+    function acceptsInvitation(pid, i, n) {
+      let before = project(pid);
+      let after = getAfter(projectPath(pid)).data;
+      return recipient(i) && i.expiresAt > request.time && i.epoch == inviteEpoch(before) &&
+        n.state == 'accepted' && n.acceptedBy == request.auth.uid && onlyAddsRecipient(after, before, i.role);
+    }
+    function validClaim(pid, uid, claim) {
+      return signedIn() && request.auth.uid == uid &&
+        claim.keys().hasOnly(['inviteId', 'claimedAt']) && claim.keys().hasAll(['inviteId', 'claimedAt']) &&
+        claim.inviteId is string && inviteId(claim.inviteId) &&
+        claim.claimedAt == request.time && consumesInvitation(pid, claim.inviteId);
     }
     function mutationShape(m) {
       return m is map && m.keys().hasOnly(['id', 'actor', 'patch']) &&
@@ -57,12 +118,31 @@ service cloud.firestore {
       allow get: if isMember(resource.data);
       allow list: if request.query.limit <= 100 && isMember(resource.data);
       allow create: if signedIn() && projectShape(request.resource.data, pid) &&
-        request.resource.data.ownerUid == request.auth.uid && request.resource.data.roles.size() == 0 && request.resource.data.revision == 1;
-      // Owner-approved grants only; no automatic invite redemption or role escalation.
-      allow update: if owner(resource.data) && projectShape(request.resource.data, pid) &&
+        request.resource.data.ownerUid == request.auth.uid && request.resource.data.roles.size() == 0 &&
+        request.resource.data.revision == 1 && inviteEpoch(request.resource.data) == 0;
+      allow update: if signedIn() && projectShape(request.resource.data, pid) &&
         request.resource.data.revision == resource.data.revision + 1 &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'roles', 'memberUids', 'revision']);
+        (ownerUpdate(request.resource.data, resource.data) ||
+         acceptsMembership(pid, request.resource.data, resource.data));
       allow delete: if false;
+      match /invitations/{iid} {
+        allow get: if (resource != null && recipient(resource.data)) || owner(project(pid));
+        allow list: if request.query.limit <= 100 && owner(project(pid));
+        allow create: if inviteId(iid) && validInvitation(request.resource.data) &&
+          owner(project(pid)) && request.resource.data.state == 'pending' &&
+          request.resource.data.epoch == inviteEpoch(project(pid)) &&
+          request.resource.data.expiresAt > request.time &&
+          request.resource.data.expiresAt <= request.time + duration.value(7, 'd');
+        allow update: if validInvitation(request.resource.data) && resource.data.state == 'pending' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state', 'acceptedBy']) &&
+          ((request.resource.data.state == 'revoked' && owner(project(pid))) ||
+           acceptsInvitation(pid, resource.data, request.resource.data));
+        allow delete: if false;
+      }
+      match /inviteClaims/{uid} {
+        allow create, update: if validClaim(pid, uid, request.resource.data);
+        allow read, delete: if false;
+      }
       match /tasks/{tid} {
         allow get: if activeMember(project(pid));
         allow list: if request.query.limit <= 100 && activeMember(project(pid));

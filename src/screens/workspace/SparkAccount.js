@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {View} from 'react-native';
 import {Button,Input,T} from '../../ui/ui';
 import {getSparkAccount} from '../../cloud/auth/client';
+import SparkCollaboration from './SparkCollaboration';
 const messages={
  'auth/invalid-email':'Enter a valid email address',
  'auth/weak-password':'Use a stronger password (at least 8 characters)',
@@ -24,6 +25,7 @@ function Field({label,children}){return <View style={{gap:4}}><T muted size={12}
 export default function SparkAccount({onContinueLocal}){
  const [client,setClient]=useState(null),[state,setState]=useState({status:'restoring',busy:false});
  const [mode,setMode]=useState('signin'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[name,setName]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState('');
+ const [demoOpen,setDemoOpen]=useState(false);
  const pending=useRef(false);
  useEffect(()=>{
   const next=getSparkAccount();setClient(next);
@@ -57,7 +59,11 @@ export default function SparkAccount({onContinueLocal}){
     <Button label="I’ve verified my email" disabled={busy} onPress={()=>run(async()=>await controller.refreshVerification()?'Email verified.':'Email is not verified yet. Open the link in your inbox first.')}/>
     <Button label="Resend verification email" variant="secondary" disabled={busy} onPress={()=>run(async()=>{await controller.resendVerification();return 'Verification email requested.';})}/>
    </>:null}
-   <Button label="Sign out and continue locally" variant="secondary" disabled={busy} onPress={()=>run(async()=>{await controller.signOut();setName('');setEmail('');choose('signin');})}/>
+   {account.verified&&client.emulator?<>
+    <Button label={demoOpen?'Close Spark demo':'Open Spark demo'} variant="secondary" disabled={busy} onPress={()=>setDemoOpen(!demoOpen)}/>
+    {demoOpen?<SparkCollaboration key={account.uid} uid={account.uid}/>:null}
+   </>:null}
+   <Button label="Sign out and continue locally" variant="secondary" disabled={busy} onPress={()=>run(async()=>{await controller.signOut();setDemoOpen(false);setName('');setEmail('');choose('signin');})}/>
   </>:<>
    <T muted size={13}>{mode==='signup'?'Create an account':mode==='reset'?'Reset your password':'Sign in to your account'}</T>
    {mode==='signup'?<Field label="Display name"><Input value={name} onChangeText={setName} editable={!busy} accessibilityLabel="Account display name" placeholder="Your name"/></Field>:null}

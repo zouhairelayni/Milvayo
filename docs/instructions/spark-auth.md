@@ -48,3 +48,14 @@ Official SDK references:
 - https://firebase.google.com/docs/reference/js/auth
 - https://firebase.google.com/docs/auth/web/google-signin
 - https://docs.expo.dev/workflow/customizing/
+
+## Verify the demo collaboration slice
+
+Use the local Spark emulator command above and two verified emulator accounts. Set `EXPO_PUBLIC_MILVAYO_INVITE_URL` to the same HTTPS origin and path on both clients to enable invitation links. For emulator testing this can be a synthetic HTTPS URL. Copy and paste the received link into Settings → Milvayo account → Open Spark demo. Acceptance is explicit and does not require visiting the URL.
+
+1. Create a demo project and task as the owner. Send an invitation to the second account's verified email. Verify that a different account cannot accept it.
+2. Accept as the intended recipient and open the project. Use **Contributor** to test editing and **Viewer** to verify restricted access. To change or remove a member, use their displayed account ID in the owner controls.
+3. On one client, rename a task while the emulator is unreachable. Confirm the edit stays queued, reconnect and retry. Check the second client's live task page. Try two independent field changes through the emulator tests and compare the final task.
+4. Remove the member. Verify access expires and older pending invitations cannot restore it. Issue a fresh link if the member should rejoin. Confirm local project editing and backup still work.
+
+Device results belong in [Stage B Auth QA](../qa/spark-auth/QA.md) and the [collaboration checkpoint](../qa/spark-foundation/COLLABORATION-CHECKPOINT.md). Demo collaboration uses a narrow schema for tasks. Existing device-owned projects remain outside this workflow.

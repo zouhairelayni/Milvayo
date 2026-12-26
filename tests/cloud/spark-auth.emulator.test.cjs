@@ -57,3 +57,64 @@ test('Auth emulator: signup, resend, verified token, reset and account switching
  assert.notEqual(c.getState().account.uid,before.uid);
  assert.throws(()=>c.captureVerifiedScope(),/Verify/);
 });
+
+test('Auth emulator: Google identity persists through SDK reinitialization and logout clears it', {
+  skip: process.env.MILVAYO_SPARK_EMULATORS !== '1' ? 'Requires Spark Auth emulator' : false,
+  timeout: 60000,
+}, async t => {
+  const path = require('node:path');
+  const { initializeApp, deleteApp } = require('firebase/app');
+  const metadata = require.resolve('@firebase/auth/package.json');
+  const nativeExport = require(metadata).exports['.']['react-native'].default;
+  const sdk = require(path.resolve(path.dirname(metadata), nativeExport));
+  const projectId = 'demo-milvayo-spark';
+  const name = 'persist-' + randomUUID();
+  const saved = new Map();
+  const storage = {
+    getItem: async key => saved.get(key) ?? null,
+    setItem: async (key, value) => { saved.set(key, value); },
+    removeItem: async key => { saved.delete(key); },
+  };
+  let app;
+  let controller;
+  async function close() {
+    controller?.close();
+    if (app) await deleteApp(app);
+    app = null;
+  }
+  t.after(close);
+
+  async function start() {
+    app = initializeApp({ apiKey: 'milvayo-spark-emulator', projectId }, name);
+    const auth = sdk.initializeAuth(app, { persistence: sdk.getReactNativePersistence(storage) });
+    sdk.connectAuthEmulator(auth, 'http://127.0.0.1:9198', { disableWarnings: true });
+    controller = createAccountController({
+      auth, sdk, projectId, googleAvailable: true,
+      googleSignIn: current => sdk.signInWithCredential(current, sdk.GoogleAuthProvider.credential(
+        JSON.stringify({ sub: randomUUID(), email: randomUUID() + '@example.test', email_verified: true }),
+      )),
+    });
+    await auth.authStateReady();
+    return auth;
+  }
+  let auth = await start();
+  await controller.google();
+  const original = controller.captureVerifiedScope();
+  assert.equal((await sdk.getIdTokenResult(auth.currentUser)).signInProvider, 'google.com');
+  assert.ok(saved.size > 0);
+  await close();
+
+  auth = await start();
+  assert.equal(auth.currentUser.uid, original.uid);
+  assert.equal(controller.captureVerifiedScope().key, original.key);
+  assert.throws(() => original.assertCurrent(), /expired/);
+  await controller.signOut();
+  assert.equal(saved.size, 0);
+  await close();
+
+  auth = await start();
+  assert.equal(auth.currentUser, null);
+  await controller.google();
+  assert.notEqual(controller.captureVerifiedScope().key, original.key);
+  await controller.signOut();
+});

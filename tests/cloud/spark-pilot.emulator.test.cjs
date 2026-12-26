@@ -43,7 +43,7 @@ test('Spark pilot Security Rules deny cross-project reads, privilege escalation 
   await assertFails(task(b).update({ ...edit, revision: 3, priority: 'High' }));
   await assertFails(task(b).update({ ...edit, revision: 3, lastMutation: { ...edit.lastMutation, actor: 'a', id: 'spoof' } }));
   await assertFails(task(b).delete());
-  await assertSucceeds(root(a).update({ roles: {}, memberUids: ['a'], revision: 3 }));
+  await assertSucceeds(root(a).update({ roles: {}, memberUids: ['a'], revision: 3, inviteEpoch: 1 }));
   await assertFails(task(b).get());
   await assertFails(task(b).update({ title: 'Revoked', revision: 3, lastMutation: { actor: 'b', id: 'operation-2', patch: { title: 'Revoked' } }, updatedAt: stamp() }));
   assert.equal((await task(a).get()).data().title, 'Renamed');

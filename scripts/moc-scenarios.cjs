@@ -10,9 +10,10 @@ const blank=()=>Object.fromEntries(fields.map(k=>[k,0]));
 function meter(sdk){
  let counters=blank();
  // Fail closed if the pilot starts using an unmetered SDK operation.
- const proxy=Object.fromEntries(['doc','collection','documentId','orderBy','limit','query','serverTimestamp'].map(k=>[k,sdk[k]]));
+ const proxy=Object.fromEntries(['doc','collection','documentId','orderBy','limit','query','serverTimestamp','Timestamp','arrayUnion','increment','startAfter'].map(k=>[k,sdk[k]]));
  const upload=v=>{counters.uploadPayloadBytes+=bytes(v);};
  const read=s=>{counters.reads++;if(s.exists())counters.downloadPayloadBytes+=bytes(s.data());return s;};
+ proxy.getDocFromServer=async ref=>read(await sdk.getDocFromServer(ref));
  proxy.setDoc=async(ref,data)=>{counters.writeAttempts++;upload(data);await sdk.setDoc(ref,data);counters.writes++;};
  proxy.runTransaction=async(db,fn)=>{
   let attempts=0,lastWrites=0,lastDeletes=0;
@@ -130,4 +131,38 @@ async function authScenarios(samples){
  }
  return rows;
 }
-module.exports={fields,blank,bytes,meter,offlineSdk,scenarios,authScenarios};
+async function invitationScenarios(env, sdk, samples) {
+ const { prepareInvitation } = require('../src/cloud/spark/invitations.cjs');
+ const projectId = 'demo-milvayo-spark';
+ const email = 'moc-recipient@example.test';
+ const owner = 'moc-owner';
+ const uid = 'moc-recipient';
+ const actor = (user, token) => {
+  const db = env.authenticatedContext(user, token).firestore();
+  const measured = meter(sdk);
+  return { measured, pilot: createSparkPilot({ db, sdk: measured.sdk, uid: user, projectId }) };
+ };
+ const issuer = actor(owner, { email_verified: true });
+ const recipient = actor(uid, { email, email_verified: true });
+ const rows = [];
+ async function measure(actor, name, execute) {
+  actor.measured.reset();
+  const start = performance.now();
+  await execute();
+  rows.push({ name, mode: 'emulator', latencyMs: performance.now() - start, ...actor.measured.snapshot() });
+ }
+ for (let i = 0; i < samples; i++) {
+  const p = 'moc-invite-' + i;
+  await issuer.pilot.createProject(p, 'Invitations');
+  const request = prepareInvitation(p, email, 'viewer');
+  const cancel = prepareInvitation(p, email, 'viewer');
+  await measure(issuer, 'invite-send', () => issuer.pilot.sendInvitation(request));
+  await measure(recipient, 'invite-accept', () => recipient.pilot.acceptInvitation(p, request.invitationId));
+  await measure(recipient, 'invite-accept-duplicate', () => recipient.pilot.acceptInvitation(p, request.invitationId));
+  await issuer.pilot.sendInvitation(cancel);
+  await measure(issuer, 'invite-revoke', () => issuer.pilot.revokeInvitation(p, cancel.invitationId));
+  await measure(issuer, 'member-revoke', () => issuer.pilot.grant(p, uid, null));
+ }
+ return rows;
+}
+module.exports={fields,blank,bytes,meter,offlineSdk,scenarios,authScenarios,invitationScenarios};

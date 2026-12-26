@@ -93,6 +93,10 @@ Stages are planning units, not version numbers. Measure cost first and pass expl
 - The legacy emulator collaboration engine is still in use and separate. Remove it, its test-only sign-in, obsolete providers/configs and functions only after equivalent supported Spark workflows pass acceptance; do not retain replaced dead code.
 - Stage 3 overall remains open. Focused Auth tests 8/8; full suite 915 pass / 233 fail / 17 skipped (same 233 as reported foundation baseline). No production cloud operations or deployment; no paid services.
 
+**Stage B Termux checkpoint.** The online Expo dependency check passes with the installed SDK 58 updates. The Auth emulator verifies Google provider credentials, SDK reinitialization using React Native persistence, durable logout and separate account scopes. Real Google popup, email delivery and physical-device acceptance remain open. [Stage B QA](qa/spark-auth/QA.md)
+
+**Stage C emulator slice.** Verified demo accounts can issue and accept single-use email-bound invitations, manage membership and synchronize a bounded page of task records. Account-scoped title edits queue locally and replay through per-task transactions. The pilot leaves existing local projects and the legacy emulator workflow available. Full data projection, device acceptance and legacy parity remain open. [Collaboration checkpoint](qa/spark-foundation/COLLABORATION-CHECKPOINT.md)
+
 **Priority:** P0 | **Dependencies:** Stages 1–2
 
 1. Emulator-only prototype separate from existing v4: explicit Spark config/approved Firebase project allowlist, real-auth-compatible client interface, persistent native/web sessions, no Function/Storage/RTDB production dependency.

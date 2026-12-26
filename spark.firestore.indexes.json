@@ -5,6 +5,10 @@
     { "collectionGroup": "tasks", "fieldPath": "updatedAt", "indexes": [] },
     { "collectionGroup": "tasks", "fieldPath": "title", "indexes": [] },
     { "collectionGroup": "tasks", "fieldPath": "priority", "indexes": [] },
-    { "collectionGroup": "sparkProjects", "fieldPath": "roles", "indexes": [] }
+    { "collectionGroup": "sparkProjects", "fieldPath": "roles", "indexes": [] },
+    { "collectionGroup": "invitations", "fieldPath": "email", "indexes": [] },
+    { "collectionGroup": "invitations", "fieldPath": "expiresAt", "indexes": [] },
+    { "collectionGroup": "invitations", "fieldPath": "acceptedBy", "indexes": [] },
+    { "collectionGroup": "inviteClaims", "fieldPath": "claimedAt", "indexes": [] }
   ]
 }

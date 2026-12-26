@@ -1,6 +1,7 @@
 // /src/cloud/spark/transport.cjs
 'use strict';
 const M = require('./model.cjs');
+const { createInvitations } = require('./invitations.cjs');
 // Explicit SDK injection makes the transaction logic testable offline. This pilot
 // is NOT wired into the production UI. The caller supplies a verified emulator db.
 function createSparkPilot({ db, sdk, uid, projectId }) {
@@ -23,7 +24,9 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
       const next = M.changeMember(old.data(), uid, target, role);
       const current = old.data();
       if (JSON.stringify(next.roles) === JSON.stringify(current.roles) && JSON.stringify(next.memberUids) === JSON.stringify(current.memberUids)) return { outcome: 'noop' };
-      tx.update(ref, { ...next, revision: current.revision + 1 });
+      const removed = next.memberUids.length < current.memberUids.length;
+      const epoch = removed ? { inviteEpoch: (current.inviteEpoch ?? 0) + 1 } : {};
+      tx.update(ref, { ...next, ...epoch, revision: current.revision + 1 });
       return { outcome: 'write' };
     });
   }
@@ -54,13 +57,18 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
   }
   // Scope and unsubscribe this listener with the active view. No polling/heads,
   // no duplicate get+listen, no project-root write on an ordinary task edit.
-  function listenTasks(p, onRows, onError, { pageLimit = 100 } = {}) {
+  function listenTasks(p, onRows, onError, { pageLimit = 100, after = null } = {}) {
     if (!Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 100) throw Error('Invalid pilot page limit');
-    const q = sdk.query(sdk.collection(db, 'sparkProjects', M.id(p), 'tasks'), sdk.orderBy(sdk.documentId()), sdk.limit(pageLimit));
+    const collection = sdk.collection(db, 'sparkProjects', M.id(p), 'tasks');
+    const order = sdk.orderBy(sdk.documentId());
+    const cursor = after === null ? [] : [sdk.startAfter(M.id(after))];
+    const q = sdk.query(collection, order, ...cursor, sdk.limit(pageLimit));
     return sdk.onSnapshot(q, { includeMetadataChanges: true }, snapshot => {
-      onRows({ rows: snapshot.docs.map(d => d.data()), fromCache: snapshot.metadata.fromCache, hasPendingWrites: snapshot.metadata.hasPendingWrites, boundedPage: true });
+      const rows = snapshot.docs.map(d => d.data());
+      onRows({ rows, fromCache: snapshot.metadata.fromCache, hasPendingWrites: snapshot.metadata.hasPendingWrites,
+        boundedPage: true, nextCursor: rows.length === pageLimit ? rows.at(-1).id : null });
     }, onError);
   }
-  return { createProject, grant, createTask, patch, listenTasks };
+  return { createProject, grant, createTask, patch, listenTasks, ...createInvitations({ db, sdk, uid, root }) };
 }
 module.exports = { createSparkPilot };

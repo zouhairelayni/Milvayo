@@ -1,0 +1,41 @@
+// /src/cloud/spark/client.js
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
+import * as sdk from 'firebase/firestore';
+import {getSparkAccount} from '../auth/client';
+const {createSparkPilot}=require('./transport.cjs');
+const {openTaskSync}=require('./taskSync.cjs');
+const {prepareInvitation,invitationFromLink,invitationLink}=require('./invitations.cjs');
+
+let db;
+export function openSparkCollaboration() {
+  const {controller, emulator}=getSparkAccount();
+  if(!emulator || !controller) throw Error('Spark collaboration requires the Milvayo demo emulator');
+  const scope=controller.captureVerifiedScope();
+  if(!db) {
+    db=sdk.getFirestore(emulator.app);
+    sdk.connectFirestoreEmulator(db, emulator.host, 8189);
+  }
+  const pilot=createSparkPilot({db,sdk,uid:scope.uid,projectId:scope.projectId});
+  const bind=operation=>async(...args)=>{
+    scope.assertCurrent();
+    const result=await operation(...args);
+    scope.assertCurrent();
+    return result;
+  };
+  return {
+    createProject:bind(pilot.createProject),
+    createTask:bind(pilot.createTask),
+    grant:bind(pilot.grant),
+    sendInvitation:bind(pilot.sendInvitation),
+    acceptInvitation:bind(pilot.acceptInvitation),
+    revokeInvitation:bind(pilot.revokeInvitation),
+    prepareInvitation:(pid,email,role)=>{
+      scope.assertCurrent();
+      return prepareInvitation(pid,email,role,{crypto:Crypto});
+    },
+    openTaskSync:bind(pid=>openTaskSync({controller,db,sdk,storage:AsyncStorage,projectId:pid})),
+    invitationFromLink,
+    invitationLink,
+  };
+}

@@ -88,4 +88,4 @@ function planPatch(current, intent, { uncertain = false } = {}) {
   return { outcome: 'write', data: { ...wanted, revision: current.revision + 1,
     lastMutation: { actor: intent.actor, id: intent.mutationId, patch: wanted } } };
 }
-module.exports = { PROTOCOL, MAX_MEMBERS, makeProject, changeMember, makeTask, makeIntent, planPatch, id };
+module.exports = { PROTOCOL, MAX_MEMBERS, makeProject, changeMember, makeTask, makeIntent, planPatch, id, memberRole };

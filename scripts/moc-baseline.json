@@ -275,6 +275,11 @@
       "transactionAttempts": 1,
       "retries": 0,
       "writeAttempts": 1
-    }
+    },
+    "emulator:invite-send": { "reads": 2, "writes": 1, "deletes": 0, "retries": 0 },
+    "emulator:invite-accept": { "reads": 1, "writes": 3, "deletes": 0, "retries": 0 },
+    "emulator:invite-accept-duplicate": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
+    "emulator:invite-revoke": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 },
+    "emulator:member-revoke": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 }
   }
 }
