@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
 import * as sdk from 'firebase/firestore';
 import {getSparkAccount} from '../auth/client';
+import {acquireLocalWriter} from '../localWriter';
 const {createSparkPilot}=require('./transport.cjs');
 const {openTaskSync}=require('./taskSync.cjs');
 const {prepareInvitation,invitationFromLink,invitationLink}=require('./invitations.cjs');
@@ -25,7 +26,7 @@ export function openSparkCollaboration() {
   };
   return {
     createProject:bind(pilot.createProject),
-    createTask:bind(pilot.createTask),
+    listProjects:bind(pilot.listProjects),
     grant:bind(pilot.grant),
     sendInvitation:bind(pilot.sendInvitation),
     acceptInvitation:bind(pilot.acceptInvitation),
@@ -34,7 +35,7 @@ export function openSparkCollaboration() {
       scope.assertCurrent();
       return prepareInvitation(pid,email,role,{crypto:Crypto});
     },
-    openTaskSync:bind(pid=>openTaskSync({controller,db,sdk,storage:AsyncStorage,projectId:pid})),
+    openTaskSync:bind(pid=>openTaskSync({controller,db,sdk,storage:AsyncStorage,projectId:pid,acquireWriter:acquireLocalWriter})),
     invitationFromLink,
     invitationLink,
   };

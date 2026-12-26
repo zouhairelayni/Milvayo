@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { createSparkPilot } = require('../../src/cloud/spark/transport.cjs');
 const { prepareInvitation, invitationLink, invitationFromLink } = require('../../src/cloud/spark/invitations.cjs');
-const { makeIntent } = require('../../src/cloud/spark/model.cjs');
+const { makeIntent, makeCreateIntent } = require('../../src/cloud/spark/model.cjs');
 const { openTaskSync } = require('../../src/cloud/spark/taskSync.cjs');
 const { meter } = require('../../scripts/moc-scenarios.cjs');
 
@@ -41,6 +41,7 @@ test('Spark invitations bind access to a verified recipient with atomic, single-
     return prepared;
   };
   await owner.pilot.createProject(pid, 'Invitation example');
+  await owner.pilot.createProject(pid + '-private', 'Private project');
   await owner.pilot.createTask(pid, 'one', 'Initial title', 'Medium', 'create-1');
   const prepared = await send('guest@example.test');
   const token = prepared.invitationId;
@@ -63,6 +64,13 @@ test('Spark invitations bind access to a verified recipient with atomic, single-
   assert.equal(candidate.measured.snapshot().writes, 0);
   assert.equal((await sdk.getDoc(project(candidate))).data().roles.guest, 'contributor');
   assert.equal((await sdk.getDoc(task(candidate))).data().title, 'Initial title');
+  candidate.measured.reset();
+  const directory = await candidate.pilot.listProjects({ pageLimit: 1 });
+  assert.deepEqual(directory, { rows: [{ id: pid, name: 'Invitation example', role: 'contributor' }], nextCursor: pid });
+  assert.equal(candidate.measured.snapshot().reads, 1);
+  assert.deepEqual(await candidate.pilot.listProjects({ after: pid }), { rows: [], nextCursor: null });
+  await assertFails(sdk.getDocs(sdk.query(sdk.collection(candidate.db, 'sparkProjects'), sdk.limit(20))));
+  await assertFails(unverified.pilot.listProjects());
   const original = (await sdk.getDoc(task(candidate))).data();
   const journal = new Map();
   const storage = {
@@ -80,7 +88,13 @@ test('Spark invitations bind access to a verified recipient with atomic, single-
     },
     subscribe(fn) { observers.add(fn); return () => observers.delete(fn); },
   };
-  const args = { controller, db: candidate.db, sdk, storage, projectId: pid };
+  const held = new Set();
+  const acquireWriter = async key => {
+    assert.ok(!held.has(key));
+    held.add(key);
+    return async () => { assert.ok(held.delete(key)); };
+  };
+  const args = { controller, db: candidate.db, sdk, storage, projectId: pid, acquireWriter };
   const session = await openTaskSync(args);
   t.after(() => session.close());
   await session.enqueue(makeIntent(original, 'guest', 'rename-1', { title: 'Offline draft' }));
@@ -108,7 +122,39 @@ test('Spark invitations bind access to a verified recipient with atomic, single-
   assert.equal(page.nextCursor, 'one');
   const empty = await new Promise((resolve, reject) => resumed.listenPage(resolve, reject, { after: page.nextCursor }));
   assert.deepEqual(empty.rows, []);
+  const current = (await sdk.getDoc(task(candidate))).data();
+  await resumed.enqueue(makeIntent(current, 'guest', 'conflict-1', { title: 'Local title' }));
+  await owner.pilot.patch(makeIntent(current, 'owner', 'peer-title-1', { title: 'Shared title' }));
+  assert.equal((await resumed.flushOne()).outcome, 'review');
   await resumed.close();
+  assert.equal(held.size, 0);
+
+  const reviewSession = await openTaskSync(args);
+  t.after(() => reviewSession.close());
+  await assert.rejects(reviewSession.rebaseReview('conflict-1', 'confirmed-1'), /Review the current/);
+  const preview = await reviewSession.previewReview();
+  assert.equal(preview.desired.title, 'Local title');
+  assert.equal(preview.shared.title, 'Shared title');
+  const beforeConcurrent = (await sdk.getDoc(task(owner))).data();
+  await owner.pilot.patch(makeIntent(beforeConcurrent, 'owner', 'peer-title-2', { title: 'Newer shared title' }));
+  assert.equal((await reviewSession.rebaseReview('conflict-1', 'confirmed-1')).outcome, 'queued');
+  assert.equal((await reviewSession.flushOne()).outcome, 'review');
+  assert.equal((await reviewSession.previewReview()).shared.title, 'Newer shared title');
+  assert.equal((await reviewSession.rebaseReview('confirmed-1', 'confirmed-2')).outcome, 'queued');
+  assert.equal((await reviewSession.flushOne()).outcome, 'write');
+  assert.equal((await sdk.getDoc(task(owner))).data().title, 'Local title');
+  const offlineCreate = makeCreateIntent(pid, 'offline', 'guest', 'Recovered creation', 'Medium', 'create-offline');
+  await reviewSession.enqueue(offlineCreate);
+  assert.equal(await candidate.pilot.getTask(pid, 'offline'), null);
+  await reviewSession.close();
+  const afterRestart = await openTaskSync(args);
+  t.after(() => afterRestart.close());
+  assert.equal((await afterRestart.flushOne()).outcome, 'write');
+  assert.equal((await owner.pilot.getTask(pid, 'offline')).title, 'Recovered creation');
+  await afterRestart.enqueue(offlineCreate);
+  assert.equal((await afterRestart.flushOne()).outcome, 'duplicate');
+  await afterRestart.close();
+  assert.equal(held.size, 0);
   assert.equal((await sdk.getDoc(project(owner))).data().revision, 2);
   await assertFails(candidate.pilot.grant(pid, 'owner', null));
 
@@ -116,6 +162,7 @@ test('Spark invitations bind access to a verified recipient with atomic, single-
   await assertFails(candidate.pilot.acceptInvitation(pid, pending.invitationId));
   await owner.pilot.grant(pid, 'guest', null);
   await assertFails(sdk.getDoc(task(candidate)));
+  assert.deepEqual(await candidate.pilot.listProjects(), { rows: [], nextCursor: null });
   await assertFails(candidate.pilot.acceptInvitation(pid, pending.invitationId));
   const revoked = await send('guest@example.test');
   assert.deepEqual(await owner.pilot.revokeInvitation(pid, revoked.invitationId), { outcome: 'write' });

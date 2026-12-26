@@ -116,3 +116,61 @@ test('failed local persistence cannot trigger a remote write', async () => {
   assert.deepEqual(outbox.snapshot(), []);
   assert.equal(sends, 0);
 });
+
+
+test('failed conflict resolution preserves the durable original and later queued edits', async () => {
+  const { openOutbox } = require('../../src/cloud/spark/outbox.cjs');
+  let persisted;
+  let diskFull = false;
+  const storage = {
+    getItem: async () => persisted ?? null,
+    async setItem(_key, value) {
+      if (diskFull) throw Error('Disk full');
+      persisted = value;
+    },
+  };
+  const transport = { patch: async () => { throw Object.assign(Error('Concurrent field edit'), { code: 'conflict' }); } };
+  const args = { storage, uid: 'a', projectId: 'p', transport };
+  const original = M.makeIntent(base(), 'a', 'original', { title: 'Local title' });
+  const later = M.makeIntent(base(), 'a', 'later', { priority: 'High' });
+  const outbox = await openOutbox(args);
+  await outbox.enqueue(original);
+  await outbox.enqueue(later);
+  assert.equal((await outbox.flushOne()).outcome, 'review');
+  const before = persisted;
+  await assert.rejects(outbox.resolveReview('wrong'), /no longer current/);
+  await assert.rejects(outbox.resolveReview('original', original), /does not match/);
+  diskFull = true;
+  await assert.rejects(outbox.resolveReview('original'), /Disk full/);
+  assert.equal(persisted, before);
+  diskFull = false;
+  const reopened = await openOutbox(args);
+  assert.equal(reopened.snapshot()[0].state, 'review');
+  await reopened.resolveReview('original');
+  assert.deepEqual(reopened.snapshot(), [{ intent: later, state: 'pending' }]);
+});
+
+test('queued task creation replays the same identity and payload after a lost acknowledgment', async () => {
+  const { openOutbox } = require('../../src/cloud/spark/outbox.cjs');
+  let disk;
+  const storage = {
+    getItem: async () => disk ?? null,
+    setItem: async (_key, value) => { disk = value; },
+  };
+  const intent = M.makeCreateIntent('p', 'offline-task', 'a', 'Queued task', 'Medium', 'local-operation');
+  const observed = [];
+  const transport = { async create(payload) {
+    assert.equal(JSON.parse(disk)[0].state, 'attempted');
+    observed.push(payload);
+    if (observed.length === 1) throw Error('Acknowledgment lost');
+    return { outcome: 'duplicate' };
+  } };
+  const args = { storage, uid: 'a', projectId: 'p', transport };
+  const first = await openOutbox(args);
+  await first.enqueue(intent);
+  await assert.rejects(first.flushOne(), /Acknowledgment lost/);
+  const recovered = await openOutbox(args);
+  assert.deepEqual(await recovered.flushOne(), { outcome: 'duplicate' });
+  assert.deepEqual(observed, [intent, intent]);
+  assert.deepEqual(recovered.snapshot(), []);
+});

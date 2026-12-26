@@ -97,6 +97,8 @@ Stages are planning units, not version numbers. Measure cost first and pass expl
 
 **Stage C emulator slice.** Verified demo accounts can issue and accept single-use email-bound invitations, manage membership and synchronize a bounded page of task records. Account-scoped title edits queue locally and replay through per-task transactions. The pilot leaves existing local projects and the legacy emulator workflow available. Full data projection, device acceptance and legacy parity remain open. [Collaboration checkpoint](qa/spark-foundation/COLLABORATION-CHECKPOINT.md)
 
+**Stage C recovery checkpoint.** The demo adds scoped project discovery, queued task creation, explicit stale-edit recovery and a same-origin Web writer lease. The 73-action inventory stays open for complete legacy scope. [Recovery QA](qa/spark-foundation/RECOVERY-CHECKPOINT.md)
+
 **Priority:** P0 | **Dependencies:** Stages 1–2
 
 1. Emulator-only prototype separate from existing v4: explicit Spark config/approved Firebase project allowlist, real-auth-compatible client interface, persistent native/web sessions, no Function/Storage/RTDB production dependency.

@@ -23,13 +23,19 @@ async function openOutbox({ storage, uid, projectId, transport }) {
     queue = next;
   }
   const clone = x => JSON.parse(JSON.stringify(x));
+  function normalizeIntent(intent) {
+    if (intent.kind === 'create') return M.makeCreateIntent(intent.projectId, intent.taskId, intent.actor,
+      intent.desired?.title, intent.desired?.priority, intent.mutationId);
+    if (intent.kind !== undefined) throw Error('Unsupported outbox operation');
+    return clone(intent);
+  }
   return {
     enqueue(intent) {
       return serial(async () => {
         if (!intent || intent.actor !== uid || intent.projectId !== projectId) throw Error('Intent scope mismatch');
         M.id(intent.mutationId); M.id(intent.taskId);
         if (queue.some(row => row.intent.mutationId === intent.mutationId)) throw Error('Mutation already queued');
-        await save([...queue, { intent: clone(intent), state: 'pending' }]);
+        await save([...queue, { intent: normalizeIntent(intent), state: 'pending' }]);
       });
     },
     flushOne() {
@@ -41,7 +47,10 @@ async function openOutbox({ storage, uid, projectId, transport }) {
         if (!uncertain) await save([{ ...row, state: 'attempted' }, ...queue.slice(1)]);
         let result;
         try {
-          result = await transport.patch(clone(row.intent), { uncertain });
+          const intent = normalizeIntent(row.intent);
+          result = intent.kind === 'create'
+            ? await transport.create(intent)
+            : await transport.patch(intent, { uncertain });
         } catch (error) {
           if (['conflict', 'needs-review', 'permission-denied', 'invalid-argument'].includes(error.code)) {
             await save([{ ...row, state: 'review', error: String(error.code) }, ...queue.slice(1)]);
@@ -54,6 +63,25 @@ async function openOutbox({ storage, uid, projectId, transport }) {
         if (!['write', 'duplicate'].includes(result?.outcome)) throw Error('Unexpected acknowledgment');
         await save(queue.slice(1));
         return result;
+      });
+    },
+    resolveReview(mutationId, replacement = null) {
+      return serial(async () => {
+        const row = queue[0];
+        if (row?.state !== 'review' || row.intent.mutationId !== mutationId) {
+          throw Error('The queued review is no longer current');
+        }
+        const rest = queue.slice(1);
+        if (replacement) {
+          if (row.intent.kind === 'create' || replacement.kind !== undefined) throw Error('Task creation cannot be rebased');
+          const nextId = M.id(replacement.mutationId);
+          if (replacement.actor !== uid || replacement.projectId !== projectId ||
+              replacement.taskId !== row.intent.taskId || queue.some(item => item.intent.mutationId === nextId)) {
+            throw Error('Replacement intent does not match the queued review');
+          }
+          rest.unshift({ intent: clone(replacement), state: 'pending' });
+        }
+        await save(rest);
       });
     },
     snapshot() { return clone(queue); }

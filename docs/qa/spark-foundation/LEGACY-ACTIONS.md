@@ -11,3 +11,11 @@ The current dispatcher contains 73 distinct actions. This inventory comes from t
 | Remove with legacy parity | `organizationCreate`, `pull`, `commit`, `presenceAuthorize`, `subscription`, `mockWebhook`, `platform`, `seatAllocation`, `seatRelease`, `seatCap`, `billingHistory`, `platformRole`, `platformOperations`, `platformConfigure`, `latencyProbe` | Retire server-side provisioning, generic legacy sync envelopes, RTDB authorization mirror, simulated billing and seats, and emulator platform administration. Diagnostics move to local instrumentation. Preserve independently validated project and workspace workflows through the migration. |
 
 A task mutation targets its task document and any explicitly required bounded relations. Routine edits leave the project root untouched. Reads for rule authorization and listener reconnects still need separate accounting. The pilot currently keeps a bounded root ACL. Per-member documents are the candidate for the invitation and revocation workflow. Compare discovery, rule lookups, revocation and contention before adopting that schema. Legacy emulator regression coverage stays in place until equivalent customer workflows pass the new gates.
+
+
+## Verified demo coverage added after the baseline
+
+- `directoryV4`: bounded project membership discovery has emulator evidence. Legacy organization-wide directories and summaries still need their scoped equivalents.
+- `createTask`: title and priority creation now has a durable per-account queue, stable IDs and replay evidence. Rich task fields and shared dependency validation remain open.
+- `patch` and `pullV4`: title/priority edits, explicit conflict review and bounded active task pages have emulator evidence. Current projections exclude Canvas, governance and full project imports.
+- No legacy handler qualifies for deletion solely on the basis of this slice. Keep the complete caller and parity inventory until each replacement supports the same authorized workflow.

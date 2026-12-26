@@ -1,12 +1,12 @@
 // /src/cloud/spark/taskSync.cjs
 'use strict';
 
-const { id } = require('./model.cjs');
+const { id, makeIntent } = require('./model.cjs');
 const { openOutbox } = require('./outbox.cjs');
 const { createSparkPilot } = require('./transport.cjs');
 const active = new Set();
 
-async function openTaskSync({ controller, db, sdk, storage, projectId }) {
+async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWriter }) {
   const scope = controller.captureVerifiedScope();
   const pid = id(projectId);
   const lease = scope.key + ':' + pid;
@@ -16,21 +16,26 @@ async function openTaskSync({ controller, db, sdk, storage, projectId }) {
   let stopListener;
   let stopAccount;
   let drained;
+  let releaseWriter;
+  let preview;
+  let pageToken;
   const operations = new Set();
   function check() {
     if (closed) throw Error('Project sync is closed');
     scope.assertCurrent();
   }
   function stopPage() {
+    pageToken = null;
     stopListener?.();
     stopListener = null;
   }
   function close() {
     if (drained) return drained;
     closed = true;
+    preview = null;
     stopPage();
     stopAccount?.();
-    drained = Promise.allSettled(operations).finally(() => active.delete(lease));
+    drained = Promise.allSettled(operations).then(() => releaseWriter?.()).finally(() => active.delete(lease));
     return drained;
   }
   function run(operation) {
@@ -46,6 +51,8 @@ async function openTaskSync({ controller, db, sdk, storage, projectId }) {
   }
 
   try {
+    releaseWriter = await acquireWriter?.('spark-journal:' + lease);
+    check();
     const transport = createSparkPilot({ db, sdk, uid: scope.uid, projectId: scope.projectId });
     const queue = await openOutbox({
       uid: scope.uid,
@@ -55,6 +62,12 @@ async function openTaskSync({ controller, db, sdk, storage, projectId }) {
         setItem: (key, value) => storage.setItem(scope.key + ':' + key, value),
       },
       transport: {
+        async create(intent) {
+          check();
+          const response = await transport.createTask(pid, intent.taskId, intent.desired.title, intent.desired.priority, intent.mutationId);
+          check();
+          return response;
+        },
         async patch(intent, options) {
           check();
           const response = await transport.patch(intent, options);
@@ -71,15 +84,44 @@ async function openTaskSync({ controller, db, sdk, storage, projectId }) {
       enqueue: intent => run(() => queue.enqueue(intent)),
       flushOne: () => run(() => queue.flushOne()),
       journal() { check(); return queue.snapshot(); },
+      previewReview: () => run(async () => {
+        preview = null;
+        const row = queue.snapshot()[0];
+        if (row?.state !== 'review') throw Error('No queued edit needs review');
+        const current = await transport.getTask(pid, row.intent.taskId);
+        check();
+        if (queue.snapshot()[0]?.intent.mutationId !== row.intent.mutationId) throw Error('The queued review changed');
+        preview = { mutationId: row.intent.mutationId, current };
+        return { mutationId: preview.mutationId, kind: row.intent.kind, desired: row.intent.desired, error: row.error,
+          shared: current ? { title: current.title, priority: current.priority } : null };
+      }),
+      discardReview: mutationId => run(() => queue.resolveReview(mutationId)),
+      rebaseReview: (mutationId, nextId) => run(async () => {
+        const row = queue.snapshot()[0];
+        if (row?.state !== 'review' || row.intent.mutationId !== mutationId ||
+            preview?.mutationId !== mutationId || !preview.current) {
+          throw Error('Review the current shared task before retrying');
+        }
+        if (row.intent.kind === 'create' || row.error === 'permission-denied' || row.error === 'invalid-argument') {
+          throw Error('This edit cannot be reapplied from conflict review');
+        }
+        const replacement = makeIntent(preview.current, scope.uid, id(nextId), row.intent.desired);
+        await queue.resolveReview(mutationId, replacement);
+        preview = null;
+        return { outcome: replacement ? 'queued' : 'matched' };
+      }),
       listenPage(onRows, onError, options) {
         check();
         stopPage();
+        const token = Symbol();
+        pageToken = token;
         const stop = transport.listenTasks(pid, page => {
-          if (closed || page.fromCache || page.hasPendingWrites) return;
+          if (closed || pageToken !== token || page.fromCache || page.hasPendingWrites) return;
           try { scope.assertCurrent(); } catch { return; }
           onRows(page);
         }, error => {
-          if (closed) return;
+          if (closed || pageToken !== token) return;
+          try { scope.assertCurrent(); } catch { return; }
           stopPage();
           if (error.code === 'permission-denied') close();
           onError(error);

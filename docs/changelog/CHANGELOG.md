@@ -1,3 +1,8 @@
+## Unreleased — Spark offline creation and conflict recovery
+
+- Added bounded membership discovery and durable offline task creation in the Spark emulator workflow.
+- Added explicit review of shared and queued task fields, durable reapply or discard, and a scoped Web Locks writer lease. Retained the existing cost budgets and legacy emulator routes.
+
 ## Unreleased — Spark demo collaboration
 
 - Added email-bound invitations with expiration, explicit revocation, atomic single-use acceptance and membership replay protection. Removing a member invalidates earlier pending links for the project.

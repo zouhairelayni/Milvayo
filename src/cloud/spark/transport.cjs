@@ -40,7 +40,7 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
       if (old.exists()) {
         const v = old.data();
         if (v.revision === 1 && v.lastMutation?.actor === uid && v.lastMutation?.id === mutationId && v.title === title && v.priority === priority) return { outcome: 'duplicate' };
-        throw Error('Task already exists; review current data');
+        throw Object.assign(Error('Task already exists; review current data'), { code: 'conflict' });
       }
       tx.set(ref, { ...record, updatedAt: sdk.serverTimestamp() });
       return { outcome: 'write' };
@@ -55,20 +55,36 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
       return { outcome: result.outcome };
     });
   }
+  function pageConstraints(pageLimit, after) {
+    if (!Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 100) throw Error('Invalid pilot page limit');
+    const cursor = after === null ? [] : [sdk.startAfter(M.id(after))];
+    return [sdk.orderBy(sdk.documentId()), ...cursor, sdk.limit(pageLimit)];
+  }
+  async function listProjects({ pageLimit = 20, after = null } = {}) {
+    const collection = sdk.collection(db, 'sparkProjects');
+    const query = sdk.query(collection, sdk.where('memberUids', 'array-contains', uid), ...pageConstraints(pageLimit, after));
+    const snapshot = await sdk.getDocsFromServer(query);
+    const rows = snapshot.docs.map(doc => {
+      const p = doc.data();
+      return { id: doc.id, name: p.name, role: p.ownerUid === uid ? 'owner' : p.roles[uid] };
+    });
+    return { rows, nextCursor: rows.length === pageLimit ? rows.at(-1).id : null };
+  }
+  async function getTask(project, taskId) {
+    const snapshot = await sdk.getDocFromServer(task(project, taskId));
+    return snapshot.exists() ? snapshot.data() : null;
+  }
   // Scope and unsubscribe this listener with the active view. No polling/heads,
   // no duplicate get+listen, no project-root write on an ordinary task edit.
   function listenTasks(p, onRows, onError, { pageLimit = 100, after = null } = {}) {
-    if (!Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 100) throw Error('Invalid pilot page limit');
     const collection = sdk.collection(db, 'sparkProjects', M.id(p), 'tasks');
-    const order = sdk.orderBy(sdk.documentId());
-    const cursor = after === null ? [] : [sdk.startAfter(M.id(after))];
-    const q = sdk.query(collection, order, ...cursor, sdk.limit(pageLimit));
+    const q = sdk.query(collection, ...pageConstraints(pageLimit, after));
     return sdk.onSnapshot(q, { includeMetadataChanges: true }, snapshot => {
       const rows = snapshot.docs.map(d => d.data());
       onRows({ rows, fromCache: snapshot.metadata.fromCache, hasPendingWrites: snapshot.metadata.hasPendingWrites,
         boundedPage: true, nextCursor: rows.length === pageLimit ? rows.at(-1).id : null });
     }, onError);
   }
-  return { createProject, grant, createTask, patch, listenTasks, ...createInvitations({ db, sdk, uid, root }) };
+  return { createProject, grant, createTask, patch, getTask, listProjects, listenTasks, ...createInvitations({ db, sdk, uid, root }) };
 }
 module.exports = { createSparkPilot };

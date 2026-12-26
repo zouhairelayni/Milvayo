@@ -10,10 +10,15 @@ const blank=()=>Object.fromEntries(fields.map(k=>[k,0]));
 function meter(sdk){
  let counters=blank();
  // Fail closed if the pilot starts using an unmetered SDK operation.
- const proxy=Object.fromEntries(['doc','collection','documentId','orderBy','limit','query','serverTimestamp','Timestamp','arrayUnion','increment','startAfter'].map(k=>[k,sdk[k]]));
+ const proxy=Object.fromEntries(['doc','collection','documentId','orderBy','limit','query','serverTimestamp','Timestamp','arrayUnion','increment','startAfter','where'].map(k=>[k,sdk[k]]));
  const upload=v=>{counters.uploadPayloadBytes+=bytes(v);};
  const read=s=>{counters.reads++;if(s.exists())counters.downloadPayloadBytes+=bytes(s.data());return s;};
  proxy.getDocFromServer=async ref=>read(await sdk.getDocFromServer(ref));
+ proxy.getDocsFromServer=async query=>{
+  const result=await sdk.getDocsFromServer(query);
+  for(const doc of result.docs)read(doc);
+  return result;
+ };
  proxy.setDoc=async(ref,data)=>{counters.writeAttempts++;upload(data);await sdk.setDoc(ref,data);counters.writes++;};
  proxy.runTransaction=async(db,fn)=>{
   let attempts=0,lastWrites=0,lastDeletes=0;
@@ -154,10 +159,13 @@ async function invitationScenarios(env, sdk, samples) {
  for (let i = 0; i < samples; i++) {
   const p = 'moc-invite-' + i;
   await issuer.pilot.createProject(p, 'Invitations');
+  await issuer.pilot.createTask(p, 'task', 'Review target', 'Medium', 'create-1');
   const request = prepareInvitation(p, email, 'viewer');
   const cancel = prepareInvitation(p, email, 'viewer');
   await measure(issuer, 'invite-send', () => issuer.pilot.sendInvitation(request));
   await measure(recipient, 'invite-accept', () => recipient.pilot.acceptInvitation(p, request.invitationId));
+  await measure(recipient, 'project-directory-page', () => recipient.pilot.listProjects({pageLimit:1}));
+  await measure(recipient, 'task-review-read', () => recipient.pilot.getTask(p, 'task'));
   await measure(recipient, 'invite-accept-duplicate', () => recipient.pilot.acceptInvitation(p, request.invitationId));
   await issuer.pilot.sendInvitation(cancel);
   await measure(issuer, 'invite-revoke', () => issuer.pilot.revokeInvitation(p, cancel.invitationId));

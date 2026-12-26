@@ -53,6 +53,11 @@ function makeTask(projectId, taskId, actor, name, prio, mutationId) {
   return { protocol: PROTOCOL, projectId: id(projectId), id: id(taskId), title: title(name), priority: priority(prio),
     revision: 1, lastMutation: { actor: id(actor), id: id(mutationId), patch: { title: name, priority: prio } } };
 }
+function makeCreateIntent(projectId, taskId, actor, name, prio, mutationId) {
+  const record = makeTask(projectId, taskId, actor, name, prio, mutationId);
+  return { kind: 'create', projectId: record.projectId, taskId: record.id, actor: record.lastMutation.actor,
+    mutationId: record.lastMutation.id, desired: record.lastMutation.patch };
+}
 // Intent is persisted before sending by the existing caller's journal. Once an
 // attempt possibly reached the backend, retry only the original immutable intent.
 function makeIntent(base, actor, mutationId, changes) {
@@ -88,4 +93,4 @@ function planPatch(current, intent, { uncertain = false } = {}) {
   return { outcome: 'write', data: { ...wanted, revision: current.revision + 1,
     lastMutation: { actor: intent.actor, id: intent.mutationId, patch: wanted } } };
 }
-module.exports = { PROTOCOL, MAX_MEMBERS, makeProject, changeMember, makeTask, makeIntent, planPatch, id, memberRole };
+module.exports = { PROTOCOL, MAX_MEMBERS, makeProject, changeMember, makeTask, makeCreateIntent, makeIntent, planPatch, id, memberRole };

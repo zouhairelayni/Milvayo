@@ -280,6 +280,8 @@
     "emulator:invite-accept": { "reads": 1, "writes": 3, "deletes": 0, "retries": 0 },
     "emulator:invite-accept-duplicate": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
     "emulator:invite-revoke": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 },
-    "emulator:member-revoke": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 }
+    "emulator:member-revoke": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 },
+    "emulator:project-directory-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
+    "emulator:task-review-read": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 }
   }
 }

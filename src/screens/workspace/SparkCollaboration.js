@@ -5,7 +5,7 @@ import * as Crypto from 'expo-crypto';
 import * as Clipboard from 'expo-clipboard';
 import {Button,Input,T} from '../../ui/ui';
 import {openSparkCollaboration} from '../../cloud/spark/client';
-const {makeIntent}=require('../../cloud/spark/model.cjs');
+const {makeCreateIntent,makeIntent}=require('../../cloud/spark/model.cjs');
 
 const roles=['viewer','contributor','manager'];
 const inviteUrl=process.env.EXPO_PUBLIC_MILVAYO_INVITE_URL;
@@ -13,6 +13,7 @@ const inviteUrl=process.env.EXPO_PUBLIC_MILVAYO_INVITE_URL;
 export default function SparkCollaboration({uid}) {
   const [project,setProject]=useState('');
   const [name,setName]=useState('');
+  const [projects,setProjects]=useState(null);
   const [page,setPage]=useState(null);
   const [current,setCurrent]=useState('');
   const [email,setEmail]=useState('');
@@ -24,6 +25,8 @@ export default function SparkCollaboration({uid}) {
   const [task,setTask]=useState(null);
   const [title,setTitle]=useState('');
   const [pending,setPending]=useState(0);
+  const [review,setReview]=useState(null);
+  const [shared,setShared]=useState(null);
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState('');
   const session=useRef(null);
@@ -41,14 +44,22 @@ export default function SparkCollaboration({uid}) {
     setNotice('');
     Promise.resolve().then(()=>operation(openSparkCollaboration())).catch(error=>{
       if(!mounted.current) return;
-      setNotice(error.code==='permission-denied'?'Access was denied. Check the account, invitation and project role.':
+      setNotice(error.code==='workspace-in-use'?'This project is open in another tab.':
+        error.code==='workspace-coordination-unavailable'?'This browser cannot coordinate project edits across tabs.':
+        error.code==='permission-denied'?'Access was denied. Check the account, invitation and project role.':
         error.code==='unavailable' || error.code==='resource-exhausted'?'Firestore is unavailable. Queued edits remain on this device.':
           'The demo action could not finish. Check the project, account and connection.');
     }).finally(()=>{
       if(mounted.current) {
         setBusy(false);
         if(session.current) {
-          try {setPending(session.current.journal().length);} catch {setPending(0);}
+          try {
+            const journal=session.current.journal();
+            setPending(journal.length);
+            const head=journal[0];
+            setReview(head?.state==='review'?head:null);
+            setShared(value=>value?.mutationId===head?.intent.mutationId?value:null);
+          } catch {setPending(0);setReview(null);setShared(null);}
         }
       }
       inFlight.current=false;
@@ -60,14 +71,16 @@ export default function SparkCollaboration({uid}) {
     active.listenPage(setPage,error=>{
       if(!mounted.current) return;
       setTask(null);setTitle('');setPage(null);
-      setNotice(error.code==='permission-denied'?'Project access ended. Your local projects are still available.':'Project records are unavailable.');
+      setNotice(error.code==='workspace-in-use'?'This project is open in another tab.':
+        error.code==='workspace-coordination-unavailable'?'This browser cannot coordinate project edits across tabs.':
+        error.code==='permission-denied'?'Project access ended. Your local projects are still available.':'Project records are unavailable.');
     },{after,pageLimit:20});
   }
 
   async function open(api,id) {
     if(session.current) await session.current.close();
     session.current=null;
-    setPage(null);setTask(null);setTitle('');setCurrent('');setInvite(null);setShareUrl('');setPending(0);
+    setPage(null);setTask(null);setTitle('');setCurrent('');setInvite(null);setShareUrl('');setPending(0);setReview(null);setShared(null);
     const next=await api.openTaskSync(id);
     if(!mounted.current) {await next.close();return;}
     session.current=next;
@@ -90,6 +103,15 @@ export default function SparkCollaboration({uid}) {
       await open(api,id);
       setName('');
     })}/>
+    <Button label="Find my demo projects" variant="secondary" disabled={busy} onPress={()=>run(async api=>{
+      setProjects(null);
+      setProjects(await api.listProjects());
+    })}/>
+    {projects?.rows.map(row=><Button key={row.id} label={row.name} variant="ghost" disabled={busy} onPress={()=>run(api=>open(api,row.id))}/>)}
+    {projects?.nextCursor?<Button label="Next project page" variant="ghost" disabled={busy} onPress={()=>run(async api=>{
+      setProjects(await api.listProjects({after:projects.nextCursor}));
+    })}/>:null}
+    {projects?.rows.length===0?<T muted size={13}>No projects on this page</T>:null}
     <Input accessibilityLabel="Demo project ID" placeholder="Demo project ID" value={project} onChangeText={setProject} editable={!busy}/>
     <Button label="Open demo project" variant="secondary" disabled={busy||!project.trim()} onPress={()=>run(api=>open(api,project.trim()))}/>
     {inviteUrl?<View style={{gap:8}}>
@@ -138,10 +160,36 @@ export default function SparkCollaboration({uid}) {
         setTask(null);setTitle('');
         const result=await active.flushOne();
         if(result.outcome==='review') setNotice('A queued edit needs review. The original edit remains on this device.');
-      })}/>:<Button label="Create task" disabled={busy||!title.trim()} onPress={()=>submit(async(api,_active,id)=>{
-        await api.createTask(id,Crypto.randomUUID(),title.trim(),'Medium',Crypto.randomUUID());setTitle('');
+      })}/>:<Button label="Create task" disabled={busy||!title.trim()} onPress={()=>submit(async(_api,active,id)=>{
+        const intent=makeCreateIntent(id,Crypto.randomUUID(),uid,title.trim(),'Medium',Crypto.randomUUID());
+        await active.enqueue(intent);
+        setTitle('');
+        const result=await active.flushOne();
+        if(result.outcome==='review') setNotice('A queued operation needs review. Your task is still saved in the queue.');
       })}/>}
-      {pending>0?<Button label={`Retry queued edits (${pending})`} variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
+      {review?<View style={{gap:8}}>
+        <T weight="600">Queued edit needs review</T>
+        {Object.entries(review.intent.desired).map(([field,value])=><T key={field}>Queued {field} · {value}</T>)}
+        {shared?.shared?Object.keys(review.intent.desired).map(field=><T key={field}>Shared {field} · {shared.shared[field]}</T>):null}
+        {shared&&!shared.shared?<T muted>The shared task is unavailable.</T>:null}
+        <Button label="Read shared version" variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
+          setShared(null);
+          setShared(await active.previewReview());
+        })}/>
+        {shared?.shared&&shared.kind!=='create'&&['conflict','needs-review'].includes(shared.error)?<Button label="Reapply queued edit" disabled={busy} onPress={()=>submit(async(_api,active)=>{
+          const result=await active.rebaseReview(shared.mutationId,Crypto.randomUUID());
+          setShared(null);
+          if(result.outcome==='queued') {
+            const sent=await active.flushOne();
+            if(sent.outcome==='review') setNotice('The task changed again. Review the new shared values.');
+          }
+        })}/>:null}
+        <Button label="Discard queued edit" variant="danger" disabled={busy} onPress={()=>submit(async(_api,active)=>{
+          await active.discardReview(review.intent.mutationId);
+          setShared(null);
+        })}/>
+      </View>:null}
+      {pending>0&&!review?<Button label={`Retry queued edits (${pending})`} variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
         const result=await active.flushOne();
         if(result.outcome==='review') setNotice('A queued edit needs review. The original edit remains on this device.');
       })}/>:null}
