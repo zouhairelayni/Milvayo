@@ -314,6 +314,9 @@
     "emulator:migration-finalize-large": { "reads": 66, "writes": 1, "deletes": 0, "transactionAttempts": 1, "retries": 0, "peakListeners": 0 },
     "emulator:migration-open-large": { "reads": 65, "writes": 0, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
     "emulator:migration-interrupted-reopen": { "reads": 3, "writes": 0, "deletes": 0, "transactionAttempts": 2, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-chunk-checkpoints-small": { "reads": 2, "writes": 6, "deletes": 0, "transactionAttempts": 2, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-chunk-checkpoints-medium": { "reads": 7, "writes": 25, "deletes": 0, "transactionAttempts": 7, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-chunk-checkpoints-large": { "reads": 22, "writes": 86, "deletes": 0, "transactionAttempts": 22, "retries": 0, "peakListeners": 0 },
     "emulator:migration-abort": { "reads": 5, "writes": 4, "deletes": 2, "transactionAttempts": 5, "retries": 0, "peakListeners": 0 }
   }
 }

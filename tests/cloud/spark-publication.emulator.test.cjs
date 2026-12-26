@@ -96,6 +96,39 @@ test('Spark typed migration verifies stage, advances atomically, publishes and r
   unsupported.projects[0].tasks[0].labels = ['must not be lost'];
   assert.throws(() => planPublication(migrationSourceFromWorkspace(unsupported)), /lose|families/);
 
+  const chunkId = 'chunk-' + randomUUID();
+  const chunkWorkspace = canonical(chunkId);
+  const project = chunkWorkspace.projects[0];
+  for (const name of ['one', 'two', 'three']) {
+    project.tasks.push({ ...project.tasks[1], id: name, parentId: 'child' });
+  }
+  const chunkSource = migrationSourceFromWorkspace(chunkWorkspace);
+  const chunkPlan = planPublication(chunkSource);
+  const chunkStage = await stage(chunkSource);
+  const chunked = await owner.client.prepare(chunkStage);
+  await chunked.begin();
+  const chunkRoot = sdk.doc(owner.db, 'sparkProjects', chunkId);
+  const first = sdk.doc(chunkRoot, 'projectRecords', chunkPlan.rows[0].key);
+  const missing = sdk.writeBatch(owner.db);
+  missing.update(chunkRoot, { next: 2 });
+  missing.set(first, chunkPlan.rows[0]);
+  await assertFails(missing.commit());
+  const outside = sdk.writeBatch(owner.db);
+  outside.update(chunkRoot, { next: 2 });
+  for (const entry of chunkPlan.rows.slice(0, 3)) {
+    outside.set(sdk.doc(chunkRoot, 'projectRecords', entry.key), entry);
+  }
+  await assertFails(outside.commit());
+  assert.equal((await chunked.progress()).next, 0);
+  assert.deepEqual(await chunked.appendChunk(0), { outcome: 'write', next: 2 });
+  assert.equal((await chunked.appendChunk(2)).next, 3);
+  assert.equal((await chunked.appendChunk(3)).next, 4);
+  const reopenedChunk = await owner.client.prepare(chunkStage);
+  assert.deepEqual(await reopenedChunk.appendChunk(4), { outcome: 'write', next: 7 });
+  assert.deepEqual(await reopenedChunk.appendChunk(4), { outcome: 'duplicate', next: 7 });
+  await reopenedChunk.publish();
+  assert.deepEqual(verifyBackup(await owner.client.exportProject(chunkId)), chunkSource);
+
   const abandonedId = 'abandon-' + randomUUID();
   const abandoned = await owner.client.prepare(await stage(migrationSourceFromWorkspace(canonical(abandonedId))));
   await abandoned.begin();

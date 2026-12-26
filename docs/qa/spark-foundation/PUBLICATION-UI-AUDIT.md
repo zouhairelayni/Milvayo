@@ -17,3 +17,7 @@ Character: calm, exact, dependable.
 World: planning instruments and quiet technical workbenches.
 Moments: an intentional transition from local work to a verified shared copy.
 Signature: current accent and visible progress.
+
+## Chunk writer review
+
+The same Tasks sheet, controls and nine review areas above apply to the chunk writer. The progress number now advances by the number of committed rows. Closing the sheet still pauses before the next checkpoint. The focused screen harness verifies explicit resume from the reported offset and finalization only after all rows are covered. The original Unslop product direction and visual language remain intact.

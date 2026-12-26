@@ -52,20 +52,24 @@ function createPublication({ db, sdk, scope }) {
     return { projectId: plan.projectId, migrationId: plan.migrationId, next: 0, state: 'importing' };
   }
 
-  async function append(plan, index) {
-    const entry = plan.rows[index];
-    if (!Number.isSafeInteger(index) || !entry) throw Error('Invalid import checkpoint');
+  async function append(plan, index, count = 1) {
+    const entries = plan.rows.slice(index, index + count);
+    if (!Number.isSafeInteger(index) || index < 0 || !Number.isSafeInteger(count) ||
+        count < 1 || count > 3 || entries.length !== count) throw Error('Invalid import checkpoint');
+    const next = index + count;
     return checkpoint(plan, async (tx, ref, state) => {
       if (state.state !== 'importing' && state.state !== 'published') throw Error('Import is unavailable');
-      const target = row(plan.projectId, entry.key);
-      if (index < state.next) {
-        if (!S.equal((await tx.get(target)).data(), entry)) throw Error('Import record differs from the staged source');
+      if (next <= state.next) {
+        const saved = await Promise.all(entries.map(entry => tx.get(row(plan.projectId, entry.key))));
+        if (!saved.every((snapshot, offset) => S.equal(snapshot.data(), entries[offset]))) {
+          throw Error('Import record differs from the staged source');
+        }
         return { outcome: 'duplicate', next: state.next };
       }
       if (state.state !== 'importing' || index !== state.next) throw Error('Earlier import checkpoints are required');
-      tx.set(target, entry);
-      tx.update(ref, { next: index + 1 });
-      return { outcome: 'write', next: index + 1 };
+      for (const entry of entries) tx.set(row(plan.projectId, entry.key), entry);
+      tx.update(ref, { next });
+      return { outcome: 'write', next };
     });
   }
 
@@ -144,9 +148,19 @@ function createPublication({ db, sdk, scope }) {
     scope.assertCurrent();
     const plan = planPublication(await stage.exportVerified());
     scope.assertCurrent();
+    const offsets = new Map(plan.rows.map((entry, index) => [entry.key, index]));
+    function appendChunk(index) {
+      let count = 1;
+      for (const entry of plan.rows.slice(index + 1, index + 3)) {
+        if (entry.kind === 'task' && (offsets.get('board-' + entry.data.boardId) >= index ||
+            (entry.data.parentId && offsets.get('task-' + entry.data.parentId) >= index))) break;
+        count++;
+      }
+      return append(plan, index, count);
+    }
     return {
       projectId: plan.projectId, total: plan.rows.length, migrationId: plan.migrationId,
-      begin: () => begin(plan), progress: () => currentProgress(plan), append: index => append(plan, index),
+      begin: () => begin(plan), progress: () => currentProgress(plan), append: index => append(plan, index), appendChunk,
       publish: () => publish(plan), abort: () => abort(plan),
     };
   }

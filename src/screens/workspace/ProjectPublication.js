@@ -40,9 +40,10 @@ export default function ProjectPublication({project,uid}) {
         return stage.begin();
       }):stage.begin());
       if(state==='aborting'||state==='aborted') throw Error('This publication was cancelled.');
-      for(let index=next;index<stage.total;index++) {
+      for(let index=next;index<stage.total;) {
         if(!active.current)return;
-        const result=await stage.append(index);
+        const result=await stage.appendChunk(index);
+        index=result.next;
         if(active.current)setReport(`Private migration: ${result.next} of ${stage.total} records verified.`);
       }
       if(!active.current)return;

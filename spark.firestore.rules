@@ -165,13 +165,24 @@ service cloud.firestore {
         p.manifest.size() == p.manifest.toSet().size() &&
         p.manifest.join('|').matches('^settings[|]board-board-default([|](board|task)-[A-Za-z0-9_-]{1,128})*$');
     }
+    // Each named create needs a before/after check. Three task rows also
+    // leave room for two project reads and two prior references per row.
+    function newImportRecord(pid, key) {
+      let path = importedRecordPath(pid, key);
+      return !exists(path) && existsAfter(path);
+    }
+    function importAdvance(pid, before, after) {
+      let count = after.next - before.next;
+      return after.next is int && count >= 1 && count <= 3 && after.next <= before.manifest.size() &&
+        newImportRecord(pid, before.manifest[before.next]) &&
+        (count < 2 || newImportRecord(pid, before.manifest[before.next + 1])) &&
+        (count < 3 || newImportRecord(pid, before.manifest[before.next + 2]));
+    }
     function importUpdate(pid, before, after) {
       let diff = after.diff(before).affectedKeys();
       return before.protocol == 2 && owner(before) &&
         ((before.state == 'importing' && after.state == 'importing' && diff.hasOnly(['next']) &&
-          before.next < before.manifest.size() && after.next is int && after.next == before.next + 1 &&
-          !exists(importedRecordPath(pid, before.manifest[before.next])) &&
-          existsAfter(importedRecordPath(pid, before.manifest[before.next]))) ||
+          importAdvance(pid, before, after)) ||
          (before.state == 'importing' && after.state == 'published' && diff.hasOnly(['state']) &&
           before.next == before.manifest.size()) ||
          (before.state == 'importing' && after.state == 'aborting' && diff.hasOnly(['state'])) ||
@@ -229,8 +240,9 @@ service cloud.firestore {
       let before = project(pid);
       let after = getAfter(projectPath(pid)).data;
       return before.protocol == 2 && owner(before) && before.state == 'importing' &&
-        after.state == 'importing' && before.next < before.manifest.size() &&
-        key == before.manifest[before.next] && after.next == before.next + 1 &&
+        after.state == 'importing' && after.next is int && after.next > before.next &&
+        after.next <= before.next + 3 && after.next <= before.manifest.size() &&
+        key in before.manifest[before.next:after.next] &&
         importPayload(pid, key, request.resource.data, before.name);
     }
     function removeImportRecord(pid, key) {

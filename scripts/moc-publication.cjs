@@ -61,6 +61,21 @@ async function publicationScenarios(env, sdk, samples) {
       await measure('migration-finalize-' + size, () => importSession.publish());
       await measure('migration-open-' + size, () => api.readProject(p));
     }
+    for (const [size, total] of Object.entries(sizes)) {
+      const p = 'moc-publication-chunk-' + size + '-' + sample;
+      const session = await api.prepare(await stage(p, total));
+      await session.begin();
+      await measure('migration-chunk-checkpoints-' + size, async () => {
+        let next = 0;
+        while (next < total) {
+          const result = await session.appendChunk(next);
+          assert.equal(result.outcome, 'write');
+          next = result.next;
+        }
+        assert.equal(next, total);
+      });
+      await session.publish();
+    }
     const cancelled = await api.prepare(await stage('moc-publication-abort-' + sample, sizes.small));
     await cancelled.begin();
     await cancelled.append(0);

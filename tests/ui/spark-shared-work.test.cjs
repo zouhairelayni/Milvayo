@@ -64,15 +64,15 @@ test('time-only screen uses exact journal intent, explicit paging, no automatic 
 test('project publication preflight makes no upload and explicit resume advances only remaining records', {skip:unavailable},async()=>{
   const {screenHarness,control}=harness;
   const calls=[];
-  const session={total:3,
+  const session={total:4,
     progress:async()=>{calls.push('progress');return {next:1,state:'importing'};},
-    append:async index=>{calls.push(index);return {next:index+1};},
+    appendChunk:async index=>{calls.push(index);return {next:Math.min(index+2,4)};},
     publish:async()=>{calls.push('publish');},
   };
   const project={id:'supported',name:'Example'};
   const h=screenHarness('src/screens/workspace/ProjectPublication.js',{}, {mocks:{
     '../../cloud/spark/client':{
-      inspectSparkPublication:value=>{assert.equal(value,project);calls.push('preflight');return 3;},
+      inspectSparkPublication:value=>{assert.equal(value,project);calls.push('preflight');return 4;},
       prepareSparkPublication:async(value,uid,options)=>{
         assert.equal(value,project);assert.equal(uid,'alice');assert.equal(options.resume,true);
         calls.push('prepare');return session;
@@ -86,5 +86,5 @@ test('project publication preflight makes no upload and explicit resume advances
   assert.deepEqual(calls,['preflight']);
   assert.ok(control(render(),'Publish verified copy'));
   await control(render(),'Resume staged publication').props.onPress();
-  assert.deepEqual(calls,['preflight','prepare','progress',1,2,'publish']);
+  assert.deepEqual(calls,['preflight','prepare','progress',1,3,'publish']);
 });

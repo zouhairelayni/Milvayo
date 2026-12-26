@@ -2,6 +2,8 @@
 
 Predecessor `bb526cb` introduced the private checksum-verified archive stage. The Tasks shared sheet can now preflight, publish, resume, cancel, reopen and export a supported project snapshot with the Spark demo emulators. The immutable protocol-2 snapshot is an increment of C3 and C4. Full shared editing and complete legacy archive parity remain open.
 
+The later [chunk publication checkpoint](CHUNK-PUBLICATION-CHECKPOINT.md) extends this writer and compares costs against the single-record baseline preserved here.
+
 ## Supported projection
 
 | Canonical record family | Protocol 2 support |

@@ -13,6 +13,8 @@ The current dispatcher contains 73 distinct actions. This inventory comes from t
 A task mutation targets its task document and any explicitly required bounded relations. Routine edits leave the project root untouched. Reads for rule authorization and listener reconnects still need separate accounting. The pilot currently keeps a bounded root ACL. Per-member documents are the candidate for the invitation and revocation workflow. Compare discovery, rule lookups, revocation and contention before adopting that schema. Legacy emulator regression coverage stays in place until equivalent customer workflows pass the new gates.
 
 
+Publication chunking extends the existing C3 candidate for `importChunk` and `importFinalize`. The supported archive families and retirement eligibility are unchanged. The legacy bulk import still has active callers and must remain until lossless editable migration parity. [Chunk publication QA](CHUNK-PUBLICATION-CHECKPOINT.md)
+
 ## Verified demo coverage added after the baseline
 
 - `directoryV4`: bounded project membership discovery has emulator evidence. Legacy organization-wide directories and summaries still need their scoped equivalents.

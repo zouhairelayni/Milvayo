@@ -1,3 +1,8 @@
+## Unreleased — C3 atomic publication chunks
+
+- Publish up to three independently addressed typed records per checkpoint. Verify prior references, exact retries and canonical readback through the existing Tasks shared sheet. Existing private stages and published protocol-2 snapshots remain compatible.
+- Compare the chunk operation costs with the existing one-record path while preserving the original 67 ceilings. Compact manifests and unified shared editing remain open.
+
 ## Unreleased — C3 bounded shared publication and C4 typed snapshots
 
 - Added an explicit compatibility check, resumable private publication, scoped cancellation, read-only reopen, verified export and viewer access controls in the Tasks shared sheet.
