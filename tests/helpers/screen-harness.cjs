@@ -91,6 +91,7 @@ function screenHarness(file, store, extra = {}) {
     if (id === './dueSoon.cjs') return require('../../src/screens/tasks/dueSoon.cjs');
     if (id === './TimelineZoomControls') return { __esModule: true, default: 'TimelineZoomControls' };
     if (id === './DueSoon') return 'DueSoon';
+    if (id === './SparkAccount') return 'SparkAccount';
     if (id.endsWith('/management/Management')) return { TaskConfiguration: 'TaskConfiguration' };
     if (id.endsWith('/TaskFields')) return { Field: 'Field', InlineDrop: 'InlineDrop', DateField: 'DateField', CustomValueInput: 'CustomValueInput' };
     if (/\/(TaskMarkdown|MarkdownField|TaskLabels)$/.test(id)) return id.split('/').at(-1);

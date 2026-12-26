@@ -1,0 +1,77 @@
+// /spark.firestore.rules
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function validId(value) {
+      return value is string && value.matches('^[A-Za-z0-9_-]{1,128}$') &&
+        !value.matches('^__.*__$') && !(value in ['__proto__', 'constructor', 'prototype']);
+    }
+    function validTitle(value) { return value is string && value.size() > 0 && value.size() <= 240; }
+    function validPriority(value) { return value in ['Low', 'Medium', 'High', 'Critical']; }
+    function isMember(p) { return signedIn() && request.auth.uid in p.memberUids; }
+    function project(pid) { return get(/databases/$(database)/documents/sparkProjects/$(pid)).data; }
+    function owner(p) { return signedIn() && request.auth.uid == p.ownerUid; }
+    function activeMember(p) { return p.state == 'active' && isMember(p); }
+    function editor(p) {
+      return activeMember(p) && (owner(p) || p.roles.get(request.auth.uid, 'none') in ['manager', 'contributor']);
+    }
+    function memberShape(p) {
+      return p.roles is map && p.memberUids is list && p.memberUids.size() <= 32 &&
+        p.memberUids.size() == p.memberUids.toSet().size() &&
+        !(p.ownerUid in p.roles) &&
+        p.roles.values().hasOnly(['manager', 'contributor', 'viewer']) &&
+        p.memberUids.toSet() == p.roles.keys().toSet().union([p.ownerUid].toSet());
+    }
+    function projectShape(p, pid) {
+      return p.keys().hasOnly(['protocol', 'id', 'ownerUid', 'name', 'state', 'revision', 'memberUids', 'roles']) &&
+        p.keys().hasAll(['protocol', 'id', 'ownerUid', 'name', 'state', 'revision', 'memberUids', 'roles']) &&
+        p.protocol == 1 && validId(pid) && p.id == pid && validId(p.ownerUid) &&
+        validTitle(p.name) && p.revision is int && p.revision >= 1 && p.revision <= 9007199254740991 && p.state == 'active' && memberShape(p);
+    }
+    function mutationShape(m) {
+      return m is map && m.keys().hasOnly(['id', 'actor', 'patch']) &&
+        m.keys().hasAll(['id', 'actor', 'patch']) && validId(m.id) &&
+        m.actor == request.auth.uid && m.patch is map &&
+        m.patch.keys().hasOnly(['title', 'priority']) && m.patch.size() > 0;
+    }
+    function taskShape(t, pid, tid) {
+      return t.keys().hasOnly(['protocol', 'projectId', 'id', 'title', 'priority', 'revision', 'lastMutation', 'updatedAt']) &&
+        t.keys().hasAll(['protocol', 'projectId', 'id', 'title', 'priority', 'revision', 'lastMutation', 'updatedAt']) &&
+        t.protocol == 1 && t.projectId == pid && t.id == tid && validId(tid) &&
+        validTitle(t.title) && validPriority(t.priority) && t.revision is int &&
+        t.revision >= 1 && t.revision <= 9007199254740991 && t.updatedAt == request.time &&
+        mutationShape(t.lastMutation) &&
+        (!('title' in t.lastMutation.patch) || t.lastMutation.patch.title == t.title) &&
+        (!('priority' in t.lastMutation.patch) || t.lastMutation.patch.priority == t.priority);
+    }
+    function taskEdit(n, o, pid, tid) {
+      let changed = n.diff(o).affectedKeys();
+      return taskShape(n, pid, tid) &&
+        n.revision == o.revision + 1 && n.lastMutation.id != o.lastMutation.id &&
+        changed.hasOnly(['title', 'priority', 'revision', 'lastMutation', 'updatedAt']) &&
+        changed.intersection(['title', 'priority'].toSet()) == n.lastMutation.patch.keys().toSet();
+    }
+    match /sparkProjects/{pid} {
+      // Query discovery must include array-contains(request.auth.uid).
+      allow get: if isMember(resource.data);
+      allow list: if request.query.limit <= 100 && isMember(resource.data);
+      allow create: if signedIn() && projectShape(request.resource.data, pid) &&
+        request.resource.data.ownerUid == request.auth.uid && request.resource.data.roles.size() == 0 && request.resource.data.revision == 1;
+      // Owner-approved grants only; no automatic invite redemption or role escalation.
+      allow update: if owner(resource.data) && projectShape(request.resource.data, pid) &&
+        request.resource.data.revision == resource.data.revision + 1 &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'roles', 'memberUids', 'revision']);
+      allow delete: if false;
+      match /tasks/{tid} {
+        allow get: if activeMember(project(pid));
+        allow list: if request.query.limit <= 100 && activeMember(project(pid));
+        allow create: if editor(project(pid)) && taskShape(request.resource.data, pid, tid) &&
+          request.resource.data.revision == 1 && request.resource.data.lastMutation.patch.keys().hasAll(['title', 'priority']);
+        allow update: if editor(project(pid)) && taskEdit(request.resource.data, resource.data, pid, tid);
+        allow delete: if false;
+      }
+    }
+    match /{path=**} { allow read, write: if false; }
+  }
+}

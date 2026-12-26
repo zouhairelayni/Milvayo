@@ -24,3 +24,5 @@ keystore.properties
 /.emulator-data/
 /.firebase/
 /.firebase-emulator-local.json
+
+/qa-evidence/

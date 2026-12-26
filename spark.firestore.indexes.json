@@ -1,0 +1,10 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "tasks", "fieldPath": "lastMutation", "indexes": [] },
+    { "collectionGroup": "tasks", "fieldPath": "updatedAt", "indexes": [] },
+    { "collectionGroup": "tasks", "fieldPath": "title", "indexes": [] },
+    { "collectionGroup": "tasks", "fieldPath": "priority", "indexes": [] },
+    { "collectionGroup": "sparkProjects", "fieldPath": "roles", "indexes": [] }
+  ]
+}

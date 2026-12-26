@@ -45,3 +45,7 @@ no-op, duplicate and concurrency variants need separate coverage. SDK counts are
 not billing; they reflect observed operations within measured requests.
 
 Nothing in this package claims the Firebase emulators have passed.
+
+## Spark account candidate
+
+See [Spark Authentication setup](docs/instructions/spark-auth.md) for email/password, Google Web/PWA, local guest access and the dedicated Auth emulator. Cloud collaboration migration and native Google remain pending.

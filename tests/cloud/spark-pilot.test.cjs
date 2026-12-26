@@ -1,0 +1,118 @@
+// /tests/cloud/spark-pilot.test.cjs
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const M = require('../../src/cloud/spark/model.cjs');
+const { createSparkPilot } = require('../../src/cloud/spark/transport.cjs');
+const { estimate } = require('../../src/cloud/spark/cost.cjs');
+const base = () => M.makeTask('p', 't', 'a', 'Initial', 'Medium', 'create-1');
+test('pilot membership has one owner and explicit bounded roles', () => {
+  const project = M.makeProject('p', 'a', 'Project');
+  assert.equal(project.revision, 1);
+  const result = M.changeMember(project, 'a', 'b', 'viewer');
+  assert.deepEqual(result, { roles: { b: 'viewer' }, memberUids: ['a', 'b'] });
+  assert.deepEqual(M.changeMember({ ...project, ...result }, 'a', 'b', null).memberUids, ['a']);
+  assert.throws(() => M.changeMember(project, 'b', 'c', 'manager'), /Owner/);
+  assert.throws(() => M.changeMember(project, 'a', 'a', null), /Owner/);
+  assert.throws(() => M.changeMember(project, 'a', 'b', 'owner'), /role/);
+  assert.throws(() => M.changeMember(project, 'a', '__proto__', 'viewer'), /ID/);
+});
+test('field patch preserves independent changes and refuses same-field conflict', () => {
+  const b = base(), title = M.makeIntent(b, 'a', 'operation-1', { title: 'New' });
+  const prio = M.makeIntent(b, 'b', 'operation-2', { priority: 'High' });
+  const first = { ...b, ...M.planPatch(b, title).data };
+  const second = { ...first, ...M.planPatch(first, prio).data };
+  assert.equal(second.title, 'New');
+  assert.equal(second.priority, 'High');
+  assert.equal(second.revision, 3);
+  assert.throws(() => M.planPatch(first, M.makeIntent(b, 'b', 'operation-3', { title: 'Other' })), /Concurrent/);
+  assert.equal(M.makeIntent(b, 'a', 'noop', { title: b.title }), null);
+});
+test('duplicate exact intent does not write; ambiguous late replay retained for review', () => {
+  const b = base(), intent = M.makeIntent(b, 'a', 'operation-1', { title: 'New' });
+  const current = { ...b, ...M.planPatch(b, intent).data };
+  assert.deepEqual(M.planPatch(current, intent, { uncertain: true }), { outcome: 'duplicate' });
+  assert.throws(() => M.planPatch(current, { ...intent, desired: { title: 'Different' } }), /reused/);
+  const later = { ...current, ...M.planPatch(current, M.makeIntent(current, 'b', 'operation-2', { priority: 'Low' })).data };
+  assert.throws(() => M.planPatch(later, intent, { uncertain: true }), e => e.code === 'needs-review');
+  assert.throws(() => M.planPatch(null, intent), /no longer/);
+});
+test('prototype cannot patch unvalidated scheduling, membership, or status fields', () => {
+  const b = base();
+  for (const patch of [{ status: 'Done' }, { ownerUid: 'b' }, { title: 'x'.repeat(241) }, { priority: 'invalid' }])
+    assert.throws(() => M.makeIntent(b, 'a', 'operation', patch));
+});
+test('transaction adapter isolates task writes from project root and refuses wrong project', async () => {
+  const store = new Map(), counts = { reads: 0, writes: 0 };
+  const sdk = {
+    doc: (_db, ...parts) => parts.join('/'),
+    setDoc: (ref, data) => { counts.writes++; if (store.has(ref)) throw Error('already exists'); store.set(ref, data); },
+    serverTimestamp: () => 'timestamp',
+    runTransaction: async (_db, callback) => {
+      const staged = new Map();
+      const result = await callback({
+        get: async ref => { counts.reads++; return { exists: () => store.has(ref), data: () => store.get(ref) }; },
+        set: (ref, v) => staged.set(ref, v),
+        update: (ref, v) => staged.set(ref, { ...store.get(ref), ...v })
+      });
+      for (const [ref, data] of staged) { store.set(ref, data); counts.writes++; }
+      return result;
+    }
+  };
+  const db = { app: { options: { projectId: 'demo-milvayo-spark' } } };
+  assert.throws(() => createSparkPilot({ db, sdk, uid: 'a', projectId: 'production' }), /emulator-only/);
+  const adapter = createSparkPilot({ db, sdk, uid: 'a', projectId: 'demo-milvayo-spark' });
+  await adapter.createProject('p', 'Project');
+  await adapter.createTask('p', 't', 'Initial', 'Medium', 'create-1');
+  const root = store.get('sparkProjects/p');
+  const b = store.get('sparkProjects/p/tasks/t');
+  const intent = M.makeIntent(b, 'a', 'op-1', { title: 'Updated' });
+  assert.deepEqual(await adapter.patch(intent), { outcome: 'write' });
+  assert.deepEqual(await adapter.patch(intent, { uncertain: true }), { outcome: 'duplicate' });
+  assert.equal(store.get('sparkProjects/p'), root);
+  assert.deepEqual(counts, { reads: 3, writes: 3 });
+  await assert.rejects(adapter.patch({ ...intent, actor: 'b' }), /identity/);
+});
+test('cost model exposes dependent ACL and listener reads and flags 100k users', () => {
+  const m = estimate({ users: 100000, opensPerUser: 1, docsPerOpen: 1, editsPerUser: 0, watchersPerEdit: 0 });
+  assert.equal(m.reads, 200000);
+  assert.equal(m.exceeds.reads, true);
+  const one = estimate({ users: 1, opensPerUser: 0, docsPerOpen: 0, editsPerUser: 1, watchersPerEdit: 2, averageDocBytes: 1024 });
+  assert.equal(one.snapshots, 3);
+  assert.equal(one.ruleReads, 4);
+  assert.equal(one.reads, 7);
+  assert.equal(one.writes, 1);
+  assert.equal(one.deletes, 0);
+});
+test('outbox persists attempted before send and recovers uncertain acknowledgment after restart', async () => {
+  const { openOutbox } = require('../../src/cloud/spark/outbox.cjs');
+  const storage = { getItem: async () => storage.raw ?? null, setItem: async (_k, v) => { storage.raw = v; } };
+  const b = base(), intent = M.makeIntent(b, 'a', 'operation-1', { title: 'New' });
+  let current = b, attempts = 0;
+  const transport = { patch: async (i, options) => {
+    assert.equal(JSON.parse(storage.raw)[0].state, 'attempted');
+    const result = M.planPatch(current, i, options);
+    if (result.outcome === 'write') current = { ...current, ...result.data };
+    if (++attempts === 1) throw Error('Response lost');
+    assert.equal(options.uncertain, true);
+    return result;
+  } };
+  const args = { storage, uid: 'a', projectId: 'p', transport };
+  const first = await openOutbox(args);
+  await first.enqueue(intent);
+  await assert.rejects(first.flushOne(), /lost/);
+  assert.equal(first.snapshot()[0].state, 'attempted');
+  const restarted = await openOutbox(args);
+  assert.equal((await restarted.flushOne()).outcome, 'duplicate');
+  assert.equal(current.revision, 2);
+  assert.deepEqual(restarted.snapshot(), []);
+});
+test('failed local persistence cannot trigger a remote write', async () => {
+  const { openOutbox } = require('../../src/cloud/spark/outbox.cjs');
+  let sends = 0;
+  const storage = { getItem: async () => null, setItem: async () => { throw Error('Disk failure'); } };
+  const outbox = await openOutbox({ storage, uid: 'a', projectId: 'p', transport: { patch: () => { sends++; } } });
+  await assert.rejects(outbox.enqueue(M.makeIntent(base(), 'a', 'op', { title: 'Another' })), /Disk/);
+  assert.deepEqual(outbox.snapshot(), []);
+  assert.equal(sends, 0);
+});

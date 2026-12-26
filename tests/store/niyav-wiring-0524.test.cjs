@@ -80,7 +80,7 @@ test('Input supports masked password entry without suggestions', () => {
   const src = read('src/ui/uiControls.js');
   assert.match(src, /secure = false/);
   assert.match(src, /secureTextEntry=\{secure\}/);
-  assert.match(src, /autoCorrect=\{secure \? false : undefined\}/);
+  assert.match(src, /autoCorrect=\{secure \|\| keyboardType==='email-address' \? false : undefined\}/);
 });
 
 test('exports are compact JSON and leave out recovery snapshots unless asked', () => {

@@ -103,8 +103,8 @@ export function Input({ value, onChangeText, placeholder, style, multiline, onSu
       keyboardType={keyboardType}
       // Password fields: masked, no suggestions, no spell-check or auto-capitalisation that would copy the text elsewhere.
       secureTextEntry={secure}
-      autoCapitalize={secure ? 'none' : undefined}
-      autoCorrect={secure ? false : undefined}
+      autoCapitalize={secure || keyboardType==='email-address' ? 'none' : undefined}
+      autoCorrect={secure || keyboardType==='email-address' ? false : undefined}
       spellCheck={secure ? false : undefined}
       contextMenuHidden={secure || undefined}
       style={[

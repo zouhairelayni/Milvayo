@@ -11,6 +11,7 @@ import { money, openHours } from '../../store/data';
 import DiagnosticsPanel from '../../diagnostics/DiagnosticsPanel';
 import Backup from './Backup';
 import CloudPanel from './CloudPanel';
+import SparkAccount from './SparkAccount';
 import { syncLauncherIcon } from '../../ui/theme/launcherIcon';
 const iconPreview = require('../../ui/theme/iconPreview.cjs');
 const operations = require('../../domain/operations.cjs');
@@ -253,7 +254,7 @@ export function Settings({go, backupRequest}) {
   const { flush, cloudSession } = useStoreActions();
   const cloudState=cloudSession?.().getState();
   const { c, pref, mode, setPref, accentPref, setAccent } = useTheme();
-  const [colorsOpen,setColorsOpen]=useState(false),[iconConfirm,setIconConfirm]=useState(false);
+  const [colorsOpen,setColorsOpen]=useState(false),[iconConfirm,setIconConfirm]=useState(false),[accountOpen,setAccountOpen]=useState(false);
   const [tab,setTab]=useState(backupRequest ? 'backup' : 'general');
   useEffect(() => { if (backupRequest) setTab('backup'); }, [backupRequest]);
   return <Page title="Settings" subtitle={tab==='backup'?'Import, export and recover project data. Files stay on this device.':'Appearance and diagnostics stay on this device.'}>
@@ -286,6 +287,7 @@ export function Settings({go, backupRequest}) {
       </View>
     </Card>
     <Fold title="Local diagnostics" subtitle="Performance and crash evidence for this device"><DiagnosticsPanel /></Fold>
+    <Fold title="Milvayo account" subtitle="Sign in, create an account or continue locally" open={accountOpen} onToggle={setAccountOpen}><SparkAccount onContinueLocal={()=>setAccountOpen(false)}/></Fold>
     <Fold title="Firebase emulator" subtitle="Explicit cloud connection and administration" initial={!!(cloudState?.connected||cloudState?.busy)}><CloudPanel /></Fold>
 
     </>}

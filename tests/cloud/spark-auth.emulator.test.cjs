@@ -1,0 +1,59 @@
+// /tests/cloud/spark-auth.emulator.test.cjs
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {createAccountController}=require('../../src/cloud/auth/controller.cjs');
+test('Auth emulator: signup, resend, verified token, reset and account switching',{
+ skip:process.env.MILVAYO_SPARK_EMULATORS!=='1'?'Requires Spark Auth emulator at 127.0.0.1:9198':false,
+ timeout:60000
+},async t=>{
+ const sdk=require('firebase/auth'),{initializeApp,deleteApp}=require('firebase/app');
+ const pid='demo-milvayo-spark',base='http://127.0.0.1:9198';
+ const app=initializeApp({apiKey:'milvayo-spark-emulator',projectId:pid},'auth-e2e-'+randomUUID());
+ const auth=sdk.initializeAuth(app,{persistence:sdk.inMemoryPersistence});
+ sdk.connectAuthEmulator(auth,base,{disableWarnings:true});
+ const c=createAccountController({auth,sdk,googleAvailable:false,projectId:pid});
+ t.after(async()=>{c.close();await sdk.signOut(auth);await deleteApp(app);});
+ await auth.authStateReady();
+ const wait=async status=>{
+  for(let i=0;i<100&&c.getState().status!==status;i++)await new Promise(r=>setTimeout(r,30));
+  assert.equal(c.getState().status,status);
+ };
+ const email=randomUUID()+'@example.test',old='OldPass123!',next='NewPass123!';
+ const readCodes=async type=>{
+  const response=await fetch(base+'/emulator/v1/projects/'+pid+'/oobCodes');
+  assert.ok(response.ok);
+  const data=await response.json();
+  const codes=data.oobCodes.filter(x=>x.email===email&&x.requestType===type);
+  assert.ok(codes.length,'Expected emulator out-of-band code for '+type);
+  return codes.map(code=>code.oobCode);
+ };
+ await wait('guest');
+ assert.deepEqual(await c.signUp(email,old,'Milvayo tester'),{profileSaved:true,verificationSent:true});
+ await wait('unverified');
+ assert.equal((await sdk.getIdTokenResult(auth.currentUser)).claims.email_verified,false);
+ const initialCodes=await readCodes('VERIFY_EMAIL');
+ await c.resendVerification();
+ const resentCodes=await readCodes('VERIFY_EMAIL');
+ const resentCode=resentCodes.find(code=>!initialCodes.includes(code));
+ assert.ok(resentCode,'Resend must issue a new verification code');
+ await sdk.applyActionCode(auth,resentCode);
+ assert.equal(await c.refreshVerification(),true);
+ assert.equal((await sdk.getIdTokenResult(auth.currentUser)).claims.email_verified,true);
+ const before=c.captureVerifiedScope();
+ await c.signOut();await wait('guest');
+ assert.equal(auth.currentUser,null);
+ assert.throws(()=>before.assertCurrent(),/expired/);
+ await c.resetPassword(email);
+ await sdk.confirmPasswordReset(auth,(await readCodes('PASSWORD_RESET')).at(-1),next);
+ await assert.rejects(c.signIn(email,old));
+ await wait('guest');
+ await c.signIn(email,next);await wait('verified');
+ assert.equal(c.captureVerifiedScope().key,before.key);
+ assert.throws(()=>before.assertCurrent(),/expired/);
+ await c.signOut();await c.signUp(randomUUID()+'@example.test',old,'Second');
+ await wait('unverified');
+ assert.notEqual(c.getState().account.uid,before.uid);
+ assert.throws(()=>c.captureVerifiedScope(),/Verify/);
+});

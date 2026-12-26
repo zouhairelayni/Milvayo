@@ -1,0 +1,62 @@
+// /src/cloud/spark/outbox.cjs
+'use strict';
+const M = require('./model.cjs');
+// Pilot-only serial writer; caller must acquire an exclusive local lease before
+// opening a second instance for the same account/project.
+async function openOutbox({ storage, uid, projectId, transport }) {
+  M.id(uid); M.id(projectId);
+  const key = 'milvayo-spark-pilot-v1:' + uid + ':' + projectId;
+  const raw = await storage.getItem(key);
+  let queue = raw === null || raw === undefined ? [] : JSON.parse(raw);
+  if (!Array.isArray(queue) || queue.some(row => !row || row.intent?.actor !== uid ||
+      row.intent?.projectId !== projectId || !['pending', 'attempted', 'review'].includes(row.state))) {
+    throw Error('Invalid outbox; retain data for recovery');
+  }
+  let chain = Promise.resolve();
+  const serial = fn => {
+    const next = chain.then(fn);
+    chain = next.catch(() => {});
+    return next;
+  };
+  async function save(next) {
+    await storage.setItem(key, JSON.stringify(next));
+    queue = next;
+  }
+  const clone = x => JSON.parse(JSON.stringify(x));
+  return {
+    enqueue(intent) {
+      return serial(async () => {
+        if (!intent || intent.actor !== uid || intent.projectId !== projectId) throw Error('Intent scope mismatch');
+        M.id(intent.mutationId); M.id(intent.taskId);
+        if (queue.some(row => row.intent.mutationId === intent.mutationId)) throw Error('Mutation already queued');
+        await save([...queue, { intent: clone(intent), state: 'pending' }]);
+      });
+    },
+    flushOne() {
+      return serial(async () => {
+        // Keep ordering conservative: a conflict blocks later intents until reviewed.
+        const row = queue[0];
+        if (!row || row.state === 'review') return { outcome: row ? 'review' : 'empty' };
+        const uncertain = row.state === 'attempted';
+        if (!uncertain) await save([{ ...row, state: 'attempted' }, ...queue.slice(1)]);
+        let result;
+        try {
+          result = await transport.patch(clone(row.intent), { uncertain });
+        } catch (error) {
+          if (['conflict', 'needs-review', 'permission-denied', 'invalid-argument'].includes(error.code)) {
+            await save([{ ...row, state: 'review', error: String(error.code) }, ...queue.slice(1)]);
+            return { outcome: 'review' };
+          }
+          // Unknown network outcome: attempted remains durable, never retry
+          // uncertain edit as though it were a fresh new intent.
+          throw error;
+        }
+        if (!['write', 'duplicate'].includes(result?.outcome)) throw Error('Unexpected acknowledgment');
+        await save(queue.slice(1));
+        return result;
+      });
+    },
+    snapshot() { return clone(queue); }
+  };
+}
+module.exports = { openOutbox };

@@ -1,0 +1,28 @@
+// /src/cloud/auth/client.js
+import {initializeApp} from 'firebase/app';
+import * as sdk from 'firebase/auth';
+import {createAuth,googleAvailable,googleSignIn} from './persistence';
+const {resolveConfig}=require('./config.cjs');
+const {createAccountController}=require('./controller.cjs');
+let client, attempted=false;
+export function getSparkAccount(){
+  if(attempted) return client;
+  attempted=true;
+  try{
+    const config=resolveConfig({
+      projectId:process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_PROJECT_ID,
+      apiKey:process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_API_KEY,
+      appId:process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_APP_ID,
+      authDomain:process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_AUTH_DOMAIN,
+      emulator:process.env.EXPO_PUBLIC_MILVAYO_AUTH_EMULATOR,
+      host:process.env.EXPO_PUBLIC_MILVAYO_AUTH_EMULATOR_HOST
+    });
+    if(!config) return client={controller:null,error:'Firebase account setup is not configured. Local work is available.'};
+    const app=initializeApp(config.options,'milvayo-spark-account');
+    const auth=createAuth(app);
+    if(config.emulatorUrl) sdk.connectAuthEmulator(auth,config.emulatorUrl,{disableWarnings:true});
+    return client={controller:createAccountController({auth,sdk,googleAvailable,googleSignIn,projectId:config.options.projectId}),error:null};
+  }catch{
+    return client={controller:null,error:'Firebase account setup could not start. Check the Milvayo Firebase configuration and restart.'};
+  }
+}

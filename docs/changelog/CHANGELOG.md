@@ -1,3 +1,28 @@
+## Unreleased — Spark migration Termux checkpoint (2026-12-26)
+
+- Reproduced the functional and operation-cost baselines on native Termux. Added the SparkAccount child stub to the screen harness so the existing history and automation tests can run.
+- Extended emulator Auth coverage for verification resend, refreshed verified token claims, logout, password reset and account scope across relogin and switching.
+- Classified all 73 legacy dispatcher actions for migration. Recorded evidence, resource boundaries and rollback in `docs/qa/spark-foundation/TERMUX-BASELINE.md`. No production code, dependency versions or data format changes.
+
+## Unreleased — independent functional and operation-cost runners (2026-12-26)
+
+- mtest.sh now tests the installed source without extracting packages, deleting tests or killing global processes; preserves legacy regression phase and adds dedicated Spark Auth/Firestore emulator phase. Existing qa-evidence.cjs delegates to the new runner.
+- moctest.sh independently instruments the Spark pilot and Auth controller against offline SDK doubles; optional disposable local Spark Firestore emulator mode, regression budgets, JSON payload and latency evidence, explicit quota-model estimates and separate timestamped ZIP.
+- No dependency, app version or data format change. Actual wire/billing metrics and emulator/device acceptance remain pending; see docs/instructions/test-runners.md and docs/qa/test-runners/QA.md.
+
+## Unreleased — Spark Authentication candidate (2026-12-26)
+
+- Standalone Spark Firebase Authentication panel in Settings: email/password signup, login, Auth display name, verification/resend/reload and token refresh, password reset, sign-out, persistent SDK sessions, explicit guest mode. Web Google provider; native Google remains blocked pending supported native SDK and device build.
+- No Firestore profile or startup membership lookup; no cloud project import on signup, no Functions/Storage/RTDB calls for account operations. Separate config and identity from the still-active emulator collaboration engine. Device-local guest work remains unchanged.
+- Verified email claim required in candidate Spark rules; stale account scope handles invalidated. Actual cloud cache integration and rules/device acceptance are still pending.
+- Focused tests 8/8; full suite 915 pass / 233 fail / 17 skipped (same reported baseline failures due to unavailable dependencies). No dependency or manifest version bump; candidate stays unreleased pending source/version reconciliation. See docs/instructions/spark-auth.md and docs/qa/spark-auth/QA.md.
+
+## Unreleased — Spark distributed-record foundation (2026-12-26)
+
+- Owner chose Firebase Spark without Cloud Functions and relaxed the one-document project restriction; new proposal uses one project ID with independent records to reduce contention and payload size.
+- Isolated emulator-only pilot modules for bounded project membership, task title/priority transactions, scoped retry outbox and cost estimator. Separate candidate rules/config; existing app and v4 server paths unchanged. No production migration or release.
+- QA: 8 new focused tests passed; full suite 907 pass / 233 fail / 16 skipped, same 233 missing-dependency failures as untouched baseline. Real emulator rules, devices, Expo and live scale **Not run**. See docs/qa/spark-foundation/ENGINEERING-REPORT.md and ARCHITECTURE.md. Keep existing synchronized package version pending actual source/version reconciliation.
+
 ## STATUS NOTICE (2026-11-21): read before the entries below
 
 The owner's real two-client QA of 0.8.27 found that several things listed below as "works on v4" do not work in the real app (delete across devices, Canvas objects and connectors appearing on the other device, pending counter, reorder and rename speed, conflicts). The entries for 0.8.22 to 0.8.27 describe what the **planner and the server tests** cover (labels: Planner-tested and Server-tested). They were **not** confirmed on two real devices. Only the 33 cases the QA marked as working count as owner device-verified. Feature work is frozen; see `docs/qa/cloud-v4/AUDIT-0.8.27.md` and `docs/qa/cloud-v4/FIX-PLAN-0.8.28.md`. 0.8.27 `npm test` and `npm run test:cloud` have not been reported by the owner.

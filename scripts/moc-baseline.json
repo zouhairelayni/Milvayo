@@ -1,0 +1,280 @@
+{
+  "version": 1,
+  "status": "provisional-not-owner-approved",
+  "budgets": {
+    "offline-sdk-double:project-create": {
+      "reads": 0,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 0,
+      "retries": 0,
+      "writeAttempts": 1,
+      "uploadPayloadBytes": 1024,
+      "downloadPayloadBytes": 0,
+      "listenerEvents": 0,
+      "listenerDocs": 0,
+      "authCalls": 0
+    },
+    "offline-sdk-double:member-grant": {
+      "reads": 1,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 1,
+      "uploadPayloadBytes": 1024,
+      "downloadPayloadBytes": 1024,
+      "listenerEvents": 0,
+      "listenerDocs": 0,
+      "authCalls": 0
+    },
+    "offline-sdk-double:member-grant-noop": {
+      "reads": 1,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 0,
+      "uploadPayloadBytes": 0,
+      "downloadPayloadBytes": 1024,
+      "listenerEvents": 0,
+      "listenerDocs": 0,
+      "authCalls": 0
+    },
+    "offline-sdk-double:task-create": {
+      "reads": 1,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 1,
+      "uploadPayloadBytes": 1024,
+      "downloadPayloadBytes": 1024,
+      "listenerEvents": 0,
+      "listenerDocs": 0,
+      "authCalls": 0
+    },
+    "offline-sdk-double:task-create-duplicate": {
+      "reads": 1,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 0,
+      "uploadPayloadBytes": 0,
+      "downloadPayloadBytes": 1024,
+      "listenerEvents": 0,
+      "listenerDocs": 0,
+      "authCalls": 0
+    },
+    "offline-sdk-double:task-rename": {
+      "reads": 1,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 1,
+      "uploadPayloadBytes": 1024,
+      "downloadPayloadBytes": 1024,
+      "listenerEvents": 0,
+      "listenerDocs": 0,
+      "authCalls": 0
+    },
+    "offline-sdk-double:task-rename-duplicate": {
+      "reads": 1,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 0,
+      "uploadPayloadBytes": 0,
+      "downloadPayloadBytes": 1024,
+      "listenerEvents": 0,
+      "listenerDocs": 0,
+      "authCalls": 0
+    },
+    "offline-sdk-double:task-retry-simulated": {
+      "reads": 2,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 2,
+      "retries": 1,
+      "writeAttempts": 2,
+      "uploadPayloadBytes": 1024,
+      "downloadPayloadBytes": 1024,
+      "listenerEvents": 0,
+      "listenerDocs": 0,
+      "authCalls": 0
+    },
+    "offline-sdk-double:task-listener-initial": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 0,
+      "retries": 0,
+      "writeAttempts": 0,
+      "uploadPayloadBytes": 0,
+      "downloadPayloadBytes": 1024,
+      "listenerEvents": 1,
+      "listenerDocs": 1,
+      "authCalls": 0
+    },
+    "offline-sdk-double:task-listener-reopen": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 0,
+      "retries": 0,
+      "writeAttempts": 0,
+      "uploadPayloadBytes": 0,
+      "downloadPayloadBytes": 1024,
+      "listenerEvents": 1,
+      "listenerDocs": 1,
+      "authCalls": 0
+    },
+    "offline-sdk-double:local-intent-no-network": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 0,
+      "retries": 0,
+      "writeAttempts": 0,
+      "uploadPayloadBytes": 0,
+      "downloadPayloadBytes": 0,
+      "listenerEvents": 0,
+      "listenerDocs": 0,
+      "authCalls": 0
+    },
+    "offline-auth-sdk-double:auth-signup": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "authCalls": 3
+    },
+    "offline-auth-sdk-double:auth-logout": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "authCalls": 1
+    },
+    "offline-auth-sdk-double:auth-login": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "authCalls": 1
+    },
+    "offline-auth-sdk-double:auth-password-reset": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "authCalls": 1
+    },
+    "offline-sdk-double:task-edit-with-listener": {
+      "reads": 1,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 1,
+      "listenerEvents": 1,
+      "listenerDocs": 1,
+      "listenerChanges": 1,
+      "uploadPayloadBytes": 1024,
+      "downloadPayloadBytes": 2048
+    },
+    "offline-auth-sdk-double:auth-verify-refresh": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "authCalls": 2
+    },
+    "emulator:project-create": {
+      "reads": 0,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 0,
+      "retries": 0,
+      "writeAttempts": 1
+    },
+    "emulator:member-grant": {
+      "reads": 1,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 1
+    },
+    "emulator:member-grant-noop": {
+      "reads": 1,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 0
+    },
+    "emulator:task-create": {
+      "reads": 1,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 1
+    },
+    "emulator:task-create-duplicate": {
+      "reads": 1,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 0
+    },
+    "emulator:task-rename": {
+      "reads": 1,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 1
+    },
+    "emulator:task-rename-duplicate": {
+      "reads": 1,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 0
+    },
+    "emulator:task-listener-initial": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 0,
+      "retries": 0,
+      "writeAttempts": 0
+    },
+    "emulator:task-listener-reopen": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 0,
+      "retries": 0,
+      "writeAttempts": 0
+    },
+    "emulator:local-intent-no-network": {
+      "reads": 0,
+      "writes": 0,
+      "deletes": 0,
+      "transactionAttempts": 0,
+      "retries": 0,
+      "writeAttempts": 0
+    },
+    "emulator:task-edit-with-listener": {
+      "reads": 1,
+      "writes": 1,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "writeAttempts": 1
+    }
+  }
+}
