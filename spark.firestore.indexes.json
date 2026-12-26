@@ -26,6 +26,12 @@
     { "collectionGroup": "timeEntries", "fieldPath": "hundredths", "indexes": [] },
     { "collectionGroup": "timeEntries", "fieldPath": "note", "indexes": [] },
     { "collectionGroup": "timeEntries", "fieldPath": "rateCents", "indexes": [] },
-    { "collectionGroup": "timeRates", "fieldPath": "cents", "indexes": [] }
+    { "collectionGroup": "timeRates", "fieldPath": "cents", "indexes": [] },
+    { "collectionGroup": "projectRecords", "fieldPath": "data", "indexes": [] },
+    { "collectionGroup": "projectRecords", "fieldPath": "order", "indexes": [] },
+    { "collectionGroup": "projectRecords", "fieldPath": "key", "indexes": [] },
+    { "collectionGroup": "projectRecords", "fieldPath": "kind", "indexes": [] },
+    { "collectionGroup": "sparkProjects", "fieldPath": "manifest", "indexes": [] },
+    { "collectionGroup": "sparkProjects", "fieldPath": "next", "indexes": [] }
   ]
 }

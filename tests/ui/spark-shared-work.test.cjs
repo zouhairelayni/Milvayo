@@ -14,7 +14,7 @@ test('verified demo account launcher opens one shared editor and hides on accoun
   const controller={getState:()=>({status:'verified',account:{uid:'alice'}}),subscribe:fn=>{update=fn;return ()=>{};}};
   const h=screenHarness('src/screens/workspace/SharedWork.js',{}, {mocks:{
     '../../cloud/auth/client':{getSparkAccount:()=>({emulator:{},controller})},
-    './SparkCollaboration':'SparkCollaboration'
+    './SparkCollaboration':'SparkCollaboration', './ProjectPublication':'ProjectPublication'
   }});
   h.render();let tree=h.render();
   control(tree,'Shared tasks').props.onPress();
@@ -60,4 +60,31 @@ test('time-only screen uses exact journal intent, explicit paging, no automatic 
   assert.equal(calls[1][0],'flush');
   await control(render(),'Read time entries').props.onPress();
   assert.equal(calls[2][0],'list');
+});
+test('project publication preflight makes no upload and explicit resume advances only remaining records', {skip:unavailable},async()=>{
+  const {screenHarness,control}=harness;
+  const calls=[];
+  const session={total:3,
+    progress:async()=>{calls.push('progress');return {next:1,state:'importing'};},
+    append:async index=>{calls.push(index);return {next:index+1};},
+    publish:async()=>{calls.push('publish');},
+  };
+  const project={id:'supported',name:'Example'};
+  const h=screenHarness('src/screens/workspace/ProjectPublication.js',{}, {mocks:{
+    '../../cloud/spark/client':{
+      inspectSparkPublication:value=>{assert.equal(value,project);calls.push('preflight');return 3;},
+      prepareSparkPublication:async(value,uid,options)=>{
+        assert.equal(value,project);assert.equal(uid,'alice');assert.equal(options.resume,true);
+        calls.push('prepare');return session;
+      }
+    }
+  }});
+  const render=()=>h.render('default',{project,uid:'alice'});
+  assert.equal(control(render(),'Publish verified copy'),undefined);
+  assert.deepEqual(calls,[]);
+  await control(render(),'Check compatibility').props.onPress();
+  assert.deepEqual(calls,['preflight']);
+  assert.ok(control(render(),'Publish verified copy'));
+  await control(render(),'Resume staged publication').props.onPress();
+  assert.deepEqual(calls,['preflight','prepare','progress',1,2,'publish']);
 });

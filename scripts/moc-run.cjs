@@ -35,7 +35,8 @@ async function emulatorRows(samples){
   const db=env.authenticatedContext('moc-owner',{email_verified:true}).firestore();
   const taskRows=await S.scenarios({db,sdk},samples,'emulator');
   const { sharedScreenScenarios } = require('./moc-shared-screens.cjs');
-  return [...taskRows,...await S.invitationScenarios(env,sdk,samples),...await sharedScreenScenarios(env,sdk,samples)];
+  const { publicationScenarios } = require('./moc-publication.cjs');
+  return [...taskRows,...await S.invitationScenarios(env,sdk,samples),...await sharedScreenScenarios(env,sdk,samples),...await publicationScenarios(env,sdk,samples)];
  }
  finally{await env.cleanup();}
 }

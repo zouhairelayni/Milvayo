@@ -66,11 +66,11 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
     const collection = sdk.collection(db, 'sparkProjects');
     const query = sdk.query(collection, sdk.where('memberUids', 'array-contains', uid), ...pageConstraints(pageLimit, after));
     const snapshot = await sdk.getDocsFromServer(query);
-    const rows = snapshot.docs.map(doc => {
+    const rows = snapshot.docs.filter(doc => doc.data().protocol === 1).map(doc => {
       const p = doc.data();
       return { id: doc.id, name: p.name, role: p.ownerUid === uid ? 'owner' : p.roles[uid] };
     });
-    return { rows, nextCursor: rows.length === pageLimit ? rows.at(-1).id : null };
+    return { rows, nextCursor: snapshot.size === pageLimit ? snapshot.docs.at(-1).id : null };
   }
   async function getTask(project, taskId) {
     const snapshot = await sdk.getDocFromServer(task(project, taskId));

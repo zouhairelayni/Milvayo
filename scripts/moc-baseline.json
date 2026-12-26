@@ -297,6 +297,23 @@
     "emulator:shared-screen-pagination": { "reads": 4, "writes": 0, "deletes": 0, "retries": 0, "listenerStarts": 1, "listenerStops": 1, "peakListeners": 1 },
     "emulator:shared-screen-navigation": { "reads": 0, "writes": 0, "deletes": 0, "retries": 0, "listenerStarts": 1, "listenerStops": 1, "peakListeners": 1 },
     "emulator:shared-screen-reconnect": { "reads": 2, "writes": 1, "deletes": 0, "retries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 1 },
-    "emulator:shared-screen-account-switch": { "reads": 0, "writes": 0, "deletes": 0, "retries": 0, "listenerStarts": 1, "listenerStops": 2, "peakListeners": 1 }
+    "emulator:shared-screen-account-switch": { "reads": 0, "writes": 0, "deletes": 0, "retries": 0, "listenerStarts": 1, "listenerStops": 2, "peakListeners": 1 },
+    "emulator:migration-preflight-small": { "reads": 0, "writes": 0, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-manifest-small": { "reads": 0, "writes": 1, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-checkpoints-small": { "reads": 4, "writes": 8, "deletes": 0, "transactionAttempts": 4, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-finalize-small": { "reads": 6, "writes": 1, "deletes": 0, "transactionAttempts": 1, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-open-small": { "reads": 5, "writes": 0, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-preflight-medium": { "reads": 0, "writes": 0, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-manifest-medium": { "reads": 0, "writes": 1, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-checkpoints-medium": { "reads": 18, "writes": 36, "deletes": 0, "transactionAttempts": 18, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-finalize-medium": { "reads": 20, "writes": 1, "deletes": 0, "transactionAttempts": 1, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-open-medium": { "reads": 19, "writes": 0, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-preflight-large": { "reads": 0, "writes": 0, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-manifest-large": { "reads": 0, "writes": 1, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-checkpoints-large": { "reads": 64, "writes": 128, "deletes": 0, "transactionAttempts": 64, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-finalize-large": { "reads": 66, "writes": 1, "deletes": 0, "transactionAttempts": 1, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-open-large": { "reads": 65, "writes": 0, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-interrupted-reopen": { "reads": 3, "writes": 0, "deletes": 0, "transactionAttempts": 2, "retries": 0, "peakListeners": 0 },
+    "emulator:migration-abort": { "reads": 5, "writes": 4, "deletes": 2, "transactionAttempts": 5, "retries": 0, "peakListeners": 0 }
   }
 }

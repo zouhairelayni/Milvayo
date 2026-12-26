@@ -1,3 +1,9 @@
+## Unreleased — C3 bounded shared publication and C4 typed snapshots
+
+- Added an explicit compatibility check, resumable private publication, scoped cancellation, read-only reopen, verified export and viewer access controls in the Tasks shared sheet.
+- Typed settings, boards and tasks retain the supported original archive fields. Advanced record families and nondefault unsupported fields stop publication before upload.
+- Added rule-enforced bounded manifest checkpoints and 17 publication cost budgets for the small, medium and large fixtures, reopen and abort. Released the gated Firestore rules and index exemptions to Milvayo.
+
 ## Unreleased — C3 private migration staging and shared-screen cost checks
 
 - Added private resumable staging for canonical project records and existing collaboration backups. The staged export keeps historical records, identities, relationships, rates and currencies in their original formats and rejects invalid checksums or lossy workspace projections.

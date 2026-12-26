@@ -92,7 +92,7 @@ export default function Tasks({ openTask, query = '', onQueryChange, statusReque
       subtitle={`${list.length} of ${s.tasks.length} tasks${overall !== null ? ` · ${overall}% complete` : ''}`}
     >
       <ScreenIntro title="Task list" description={`${list.length} of ${s.tasks.length} tasks${overall !== null ? ` · ${overall}% complete` : ''}`} />
-      <SharedWork active={screenActive}/>
+      <SharedWork active={screenActive} localProject={project}/>
       {dateBoards.length ? <DueSoon key={project.id} tasks={upcoming} onOpenTask={openTask} /> : null}
       <T muted size={12}>{layout} · {filter==='All'?'All statuses':filter} · {sort} order</T>
 

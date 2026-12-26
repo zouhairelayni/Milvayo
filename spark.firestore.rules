@@ -149,6 +149,96 @@ service cloud.firestore {
         changed.hasOnly(['title', 'priority', 'revision', 'lastMutation', 'updatedAt']) &&
         changed.intersection(['title', 'priority'].toSet()) == n.lastMutation.patch.keys().toSet();
     }
+    // Protocol 2 is an imported, immutable typed snapshot. The manifest commits
+    // record addresses. Canonical payload verification happens at the client.
+    function importedRecordPath(pid, key) {
+      return /databases/$(database)/documents/sparkProjects/$(pid)/projectRecords/$(key);
+    }
+    function importStart(p, pid) {
+      return signedIn() && validId(pid) && p.protocol == 2 && p.id == pid &&
+        p.keys().hasOnly(['protocol', 'id', 'ownerUid', 'memberUids', 'roles', 'name',
+          'state', 'migrationId', 'manifest', 'next']) &&
+        p.ownerUid == request.auth.uid && p.memberUids == [request.auth.uid] && p.roles == {} &&
+        validTitle(p.name) && p.state == 'importing' && p.next is int && p.next == 0 &&
+        p.migrationId is string && p.migrationId.matches('^[a-f0-9]{64}$') &&
+        p.manifest is list && p.manifest.size() >= 2 && p.manifest.size() <= 100 &&
+        p.manifest.size() == p.manifest.toSet().size() &&
+        p.manifest.join('|').matches('^settings[|]board-board-default([|](board|task)-[A-Za-z0-9_-]{1,128})*$');
+    }
+    function importUpdate(pid, before, after) {
+      let diff = after.diff(before).affectedKeys();
+      return before.protocol == 2 && owner(before) &&
+        ((before.state == 'importing' && after.state == 'importing' && diff.hasOnly(['next']) &&
+          before.next < before.manifest.size() && after.next is int && after.next == before.next + 1 &&
+          !exists(importedRecordPath(pid, before.manifest[before.next])) &&
+          existsAfter(importedRecordPath(pid, before.manifest[before.next]))) ||
+         (before.state == 'importing' && after.state == 'published' && diff.hasOnly(['state']) &&
+          before.next == before.manifest.size()) ||
+         (before.state == 'importing' && after.state == 'aborting' && diff.hasOnly(['state'])) ||
+         (before.state == 'aborting' && after.state == 'aborting' && diff.hasOnly(['next']) &&
+          before.next > 0 && after.next is int && after.next == before.next - 1 &&
+          !existsAfter(importedRecordPath(pid, before.manifest[after.next]))) ||
+         (before.state == 'aborting' && after.state == 'aborted' && diff.hasOnly(['state']) && before.next == 0) ||
+         (before.state == 'published' && diff.hasOnly(['roles', 'memberUids']) &&
+          memberShape(after) && after.roles.values().hasOnly(['viewer'])));
+    }
+    function importRead(p) {
+      return p.protocol == 2 &&
+        ((p.state in ['importing', 'aborting'] && owner(p)) || (p.state == 'published' && isMember(p)));
+    }
+    function textAtMost(value, max) { return value is string && value.size() <= max; }
+    function importSettings(data, projectName) {
+      return data.keys().hasOnly(['name', 'code', 'description', 'version', 'color', 'importedAt', 'budget']) &&
+        data.name == projectName && textAtMost(data.name, 180) &&
+        textAtMost(data.code, 30) && textAtMost(data.description, 2000) &&
+        textAtMost(data.version, 50) && textAtMost(data.color, 24) && textAtMost(data.importedAt, 60) &&
+        data.budget is map && data.budget.keys().hasOnly(['currency', 'amount']) &&
+        data.budget.currency is string && data.budget.currency.matches('^[A-Z]{3}$') &&
+        data.budget.amount is number && data.budget.amount >= 0 && data.budget.amount <= 10000000000;
+    }
+    function priorRecord(pid, key, kind) {
+      return get(importedRecordPath(pid, key)).data.kind == kind;
+    }
+    function importTask(pid, key, data) {
+      return data.keys().hasOnly(['id', 'title', 'description', 'parentId', 'boardId', 'status', 'priority',
+          'owner', 'position', 'start', 'due', 'progress', 'estimateHours', 'createdAt', 'updatedAt']) &&
+        validId(data.id) && key == 'task-' + data.id && validTitle(data.title) &&
+        textAtMost(data.description, 12000) && textAtMost(data.owner, 120) &&
+        data.status in ['Backlog', 'In progress', 'Validation', 'Done'] &&
+        validPriority(data.priority) && data.position is number && data.position >= 0 && data.position <= 9007199254740991 &&
+        data.progress is number && data.progress >= 0 && data.progress <= 100 &&
+        data.estimateHours is number && data.estimateHours >= 0 && data.estimateHours <= 100000 &&
+        textAtMost(data.createdAt, 50) && data.createdAt.size() > 0 &&
+        textAtMost(data.updatedAt, 50) && data.updatedAt.size() > 0 &&
+        data.start is string && data.start.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$') &&
+        data.due is string && data.due.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$') &&
+        validId(data.boardId) && priorRecord(pid, 'board-' + data.boardId, 'board') &&
+        (data.parentId == '' || (validId(data.parentId) && priorRecord(pid, 'task-' + data.parentId, 'task')));
+    }
+    function importPayload(pid, key, record, projectName) {
+      let data = record.data;
+      return record.keys().hasOnly(['key', 'kind', 'order', 'data']) && record.key == key &&
+        record.order is int && record.order >= 0 && record.order < 100 && data is map &&
+        ((key == 'settings' && record.kind == 'settings' && record.order == 0 && importSettings(data, projectName)) ||
+         (record.kind == 'board' && data.keys().hasOnly(['id', 'name']) &&
+          validId(data.id) && key == 'board-' + data.id && textAtMost(data.name, 80) && data.name.size() > 0 &&
+          (data.id != 'board-default' || (record.order == 0 && data.name == 'Main board'))) ||
+         (record.kind == 'task' && importTask(pid, key, data)));
+    }
+    function appendImportRecord(pid, key) {
+      let before = project(pid);
+      let after = getAfter(projectPath(pid)).data;
+      return before.protocol == 2 && owner(before) && before.state == 'importing' &&
+        after.state == 'importing' && before.next < before.manifest.size() &&
+        key == before.manifest[before.next] && after.next == before.next + 1 &&
+        importPayload(pid, key, request.resource.data, before.name);
+    }
+    function removeImportRecord(pid, key) {
+      let before = project(pid);
+      let after = getAfter(projectPath(pid)).data;
+      return before.protocol == 2 && owner(before) && before.state == 'aborting' && before.next > 0 &&
+        after.state == 'aborting' && after.next == before.next - 1 && key == before.manifest[after.next];
+    }
     match /sparkProjects/{pid} {
       // Query discovery must include array-contains(request.auth.uid).
       allow get: if isMember(resource.data);
@@ -156,16 +246,24 @@ service cloud.firestore {
       allow create: if signedIn() && projectShape(request.resource.data, pid) &&
         request.resource.data.ownerUid == request.auth.uid && request.resource.data.roles.size() == 0 &&
         request.resource.data.revision == 1 && inviteEpoch(request.resource.data) == 0;
+      allow create: if importStart(request.resource.data, pid);
       allow update: if signedIn() && projectShape(request.resource.data, pid) &&
         request.resource.data.revision == resource.data.revision + 1 &&
         (ownerUpdate(request.resource.data, resource.data) ||
          acceptsMembership(pid, request.resource.data, resource.data));
+      allow update: if importUpdate(pid, resource.data, request.resource.data);
       allow delete: if false;
+      match /projectRecords/{key} {
+        allow get: if importRead(project(pid));
+        allow list: if request.query.limit <= 100 && importRead(project(pid));
+        allow create: if appendImportRecord(pid, key);
+        allow delete: if removeImportRecord(pid, key);
+      }
       match /invitations/{iid} {
         allow get: if (resource != null && recipient(resource.data)) || owner(project(pid));
         allow list: if request.query.limit <= 100 && owner(project(pid));
         allow create: if inviteId(iid) && validInvitation(request.resource.data) &&
-          owner(project(pid)) && request.resource.data.state == 'pending' &&
+          owner(project(pid)) && project(pid).protocol == 1 && request.resource.data.state == 'pending' &&
           request.resource.data.epoch == inviteEpoch(project(pid)) &&
           request.resource.data.expiresAt > request.time &&
           request.resource.data.expiresAt <= request.time + duration.value(7, 'd');

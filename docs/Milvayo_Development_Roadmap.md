@@ -1,7 +1,7 @@
 # Milvayo — Firebase Spark-only development roadmap (revised)
 
 Prepared: 26 December 2026
-Revision: 4 — C2 shared-screen integration and C3 private migration staging.
+Revision: 4 — C3 bounded shared publication and C4 typed compatibility.
 Status: Spark foundation, Auth, invitation and task/comment/time emulator transport verified by Termux; Firestore rules/indexes deployed per checkpoint 19fb08f. Shared-screen candidate now exposes supported task/time workflows; production collaboration is still emulator-guarded and no device acceptance is claimed. The owner relaxed the earlier one-document restriction in the foundation stage (see candidate changelog and architecture). No deployment, purchase or migration authorized by this document.
 Companions: [dispatcher migration inventory](qa/spark-foundation/LEGACY-ACTIONS.md), [Termux baseline and evidence](qa/spark-foundation/TERMUX-BASELINE.md), and [distributed-record architecture and cost model](qa/spark-foundation/ARCHITECTURE.md).
 
@@ -66,8 +66,8 @@ The following sequence is a mandatory release gate for removing legacy collabora
 | --- | --- | --- |
 | C1 — Core Spark transport | Emulator verified at 19fb08f | Verified Auth/role/invite, task create/title/priority, comments, immutable time entries, exact replay, paginated reads; rules/client hashes and cost budgets preserved. |
 | C2 — Existing screen access | Automated gates passed; device gate open | Tasks and Team capacity expose one reusable scoped editor; project selection, task title/priority, comments, self-time date/decimal input, bounded pages, pending/review and retry; guest and legacy data unchanged; verified role/revocation and two-device UI tests. This is not full TaskSheet/project projection. |
-| C3 — Durable project projection and migration | Private staging implemented; shared publication open | Explicit opt-in; deterministic typed mapping, original IDs/actors/currencies/rates/dates/attachments; checkpointed bounded manifest, checksums, publish only validated complete records; restart/abort/export/rollback, no partial visible imports. Unsupported records stay local or block publication. Preserve account isolation and local-only mode. |
-| C4 — Rich task and time parity | Open | Full TaskSheet/Board/Timeline/Resources/Costs integration with one authoritative data source, no dual writes; rich fields, dependencies and verified workflow gates; named-resource and delegated time, rate management/privacy/currency policy, correction records, complete totals vs partial pages, cost regression; preserve historical snapshots. |
+| C3 — Durable project projection and migration | Bounded snapshot publication implemented; full archive parity open | Explicit opt-in; deterministic typed mapping, original IDs/actors/currencies/rates/dates/attachments; checkpointed bounded manifest, checksums, publish only validated complete records; restart/abort/export/rollback, no partial visible imports. Unsupported records stay local or block publication. Preserve account isolation and local-only mode. |
+| C4 — Rich task and time parity | Typed settings, board and task snapshot implemented; rich editing open | Full TaskSheet/Board/Timeline/Resources/Costs integration with one authoritative data source, no dual writes; rich fields, dependencies and verified workflow gates; named-resource and delegated time, rate management/privacy/currency policy, correction records, complete totals vs partial pages, cost regression; preserve historical snapshots. |
 | C5 — Linked-record lifecycle | Open | Rule-proved active parent for new child writes, task/project/Canvas tombstones and bounded restore semantics; deny stale offline writes to deleted parents, preserve historical records, handle orphaned references/connector endpoints; no client-trusted unbounded cascades. |
 | C6 — Canvas parity | Open | Typed boards, objects, connectors, threads and geometry; shared gestures persist only committed changes, permission and tombstone/reference checks, offline/retry and import/export; large board bounds/cost evidence. |
 | C7 — Governance and remaining shared workflows | Open | Project records, shared history/messages/watch/notifications, sprints/results, governance and role administration as supported; explicit local-only or owner-approved retirement disposition for each remaining legacy action. No fake shared invariants. |
@@ -294,10 +294,10 @@ Owner decisions: (1) exact baseline; (2) auxiliary private invite document excep
 
 ## 5. Immediate work package
 
-**Latest source checkpoint:** C2 `5240a98` plus the C3 staging foundation. The shared screens use the existing Spark journal and paged editor. MOCTEST now measures the shared-session workflow and listener lifecycle. C3 can create, resume, verify, export and abort a private staged archive. Typed shared projection and publication remain open. [C2 QA](qa/spark-foundation/SHARED-SCREENS-CHECKPOINT.md) · [C3 staging QA](qa/spark-foundation/MIGRATION-STAGING-CHECKPOINT.md)
+**Latest source checkpoint:** C2 `5240a98` plus the C3 staging foundation. The shared screens use the existing Spark journal and paged editor. MOCTEST now measures the shared-session workflow and listener lifecycle. C3 can create, resume, verify, export and abort a private staged archive. A bounded typed profile publishes and reopens lossless project snapshots. Full archive projection and shared editing remain open. [Publication QA](qa/spark-foundation/TYPED-PUBLICATION-CHECKPOINT.md) · [C2 QA](qa/spark-foundation/SHARED-SCREENS-CHECKPOINT.md) · [C3 staging QA](qa/spark-foundation/MIGRATION-STAGING-CHECKPOINT.md)
 
 1. Complete C2 device acceptance and compare it with the automated MOCTEST shared-session baseline.
-2. Connect explicit C3 staging to a preview and design a typed publication protocol that preserves source rights and integrity. Keep unsupported records private and keep the local source recoverable.
+2. Expand the typed publication profile with independently validated record families. Preserve the original local source and reject any unsupported data before upload.
 3. Complete C4/C5 rich task and time workflows, then C6 Canvas and C7 governance. Keep legacy callers until each workflow passes parity.
 4. Complete C8 device/security/cost gates, then C9 legacy retirement. Commit verified work checkpoints only when authorized. No live changes without approval.
 

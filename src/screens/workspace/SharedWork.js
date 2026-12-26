@@ -3,10 +3,11 @@ import {useEffect,useRef,useState} from 'react';
 import {Button,Sheet,T} from '../../ui/ui';
 import {getSparkAccount} from '../../cloud/auth/client';
 import SparkCollaboration from './SparkCollaboration';
+import ProjectPublication from './ProjectPublication';
 
 // Only a verified emulator account can mount a shared editor. No Firestore
 // call or listener is made by this launcher on local, guest or live screens.
-export default function SharedWork({active=true,timeOnly=false}) {
+export default function SharedWork({active=true,timeOnly=false,localProject=null}) {
   const [account,setAccount]=useState(null);
   const [open,setOpen]=useState(false);
   const lastUid=useRef(null);
@@ -29,7 +30,8 @@ export default function SharedWork({active=true,timeOnly=false}) {
   return <>
     <Button label={label} variant="secondary" onPress={()=>setOpen(true)}/>
     {open?<Sheet visible onClose={()=>setOpen(false)} title={label} footer={<Button label="Done" onPress={()=>setOpen(false)}/>}>
-      <T muted size={13}>Demo emulator only. Local project data is not uploaded or changed.</T>
+      <T muted size={13}>Demo emulator only. Publishing a project requires explicit approval here.</T>
+      {!timeOnly?<ProjectPublication key={account+':'+localProject?.id} uid={account} project={localProject}/>:null}
       <SparkCollaboration key={account} uid={account} timeOnly={timeOnly}/>
     </Sheet>:null}
   </>;
