@@ -5,13 +5,14 @@ import { Platform, Image, Pressable, Switch, View } from 'react-native';
 import {Fold,EditRow,Labeled,Pick,Dropdown,DangerConfirm} from '../../components/inline/CompactTools';
 import {useState,useEffect,useMemo} from 'react';
 import { InlineDateField, ActionRow, AppearanceChoices, ConfirmSheet, EmptyState, Feedback, MetricStrip, Input, ScreenIntro, Avatar, Button, Card, Page, Pill, Sheet, SectionTitle, Segmented, T, useWide, downloadText } from '../../ui/ui';
-import { useStore, useStoreActions } from '../../store/store';
+import { useStore, useStoreActions, useScreenActive } from '../../store/store';
 import { useTheme, ACCENTS, PRIORITY_COLOR, STATUS_COLOR } from '../../ui/theme/theme';
 import { money, openHours } from '../../store/data';
 import DiagnosticsPanel from '../../diagnostics/DiagnosticsPanel';
 import Backup from './Backup';
 import CloudPanel from './CloudPanel';
 import SparkAccount from './SparkAccount';
+import SharedWork from './SharedWork';
 import { syncLauncherIcon } from '../../ui/theme/launcherIcon';
 const iconPreview = require('../../ui/theme/iconPreview.cjs');
 const operations = require('../../domain/operations.cjs');
@@ -25,6 +26,7 @@ export function Resources() {
  useRenderMetric('resources');
   const { c } = useTheme();
   const {s,addResource,deleteResource,logTime,removeTime,workspace}=useStore();
+  const screenActive=useScreenActive();
   const p=workspace.projects.find(x=>x.id===workspace.selectedId);
   const capacity=useMemo(()=>new Map(operations.capacitySummary(p).map(r=>[r.name,r])),[p]);
   const [panel,setPanel]=useState(null);
@@ -32,6 +34,7 @@ export function Resources() {
   const [taskId,setTaskId]=useState(''),[owner,setOwner]=useState(''),[date,setDate]=useState(localDay()),[hours,setHours]=useState('1'),[note,setNote]=useState('');
   return (
     <Page title="Team capacity" subtitle="Understand the work people can take on this week." actions={<ActionRow primary={<Button label="Add contributor" icon="user-plus" onPress={()=>setPanel('people')}/>}><Button label="Log time" icon="clock" variant="secondary" onPress={()=>setPanel('time')}/></ActionRow>}>
+      <SharedWork active={screenActive} timeOnly/>
       <MetricStrip items={[{label:'Contributors',value:s.contributors.length},{label:'Weekly capacity',value:s.contributors.reduce((n,r)=>n+r.weekly,0)+'h'},{label:'Work sessions',value:(p.timeEntries||[]).length}]}/>
       {!s.contributors.length?<EmptyState kind="people" title="Make room for your team" description="Add contributors and their weekly hours to see capacity alongside project work."/>:null}
       <Sheet visible={panel==='people'} onClose={()=>setPanel(null)} title="Manage contributors" footer={<Button label="Done" onPress={()=>setPanel(null)}/>} >

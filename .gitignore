@@ -26,3 +26,5 @@ keystore.properties
 /.firebase-emulator-local.json
 
 /qa-evidence/
+
+/PACK_ZIP_MANIFEST.json

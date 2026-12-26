@@ -5,7 +5,7 @@ const { createInvitations } = require('./invitations.cjs');
 const { createTaskTime } = require('./taskTime.cjs');
 const { createTaskNotes } = require('./taskNotes.cjs');
 // Explicit SDK injection makes the transaction logic testable offline. This pilot
-// is NOT wired into the production UI. The caller supplies a verified emulator db.
+// is wired into emulator-only shared screens, never the production database.
 function createSparkPilot({ db, sdk, uid, projectId }) {
   if (projectId !== 'demo-milvayo-spark' || !db || db.app?.options?.projectId !== projectId) throw Error('Spark pilot is emulator-only');
   M.id(uid);

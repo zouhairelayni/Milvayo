@@ -25,3 +25,7 @@ A task mutation targets its task document and any explicitly required bounded re
 - `invite` and the invitation portion of `admin`: the demo owner can reopen and revoke earlier invitations through authorized pages. Legacy organization administration and unrelated organization-wide records remain pending.
 
 - `logTime`: The Spark pilot supports verified members logging their own time with a per-member rate snapshot, bounded task pages and durable replay. Assigning time to legacy named resources and importing historical time records remain open.
+
+## Shared-screen candidate (after 19fb08f)
+
+Tasks and Team capacity now share the emulator-only task editor. Title/priority, comments and self-logged time use the same scoped journal; project and time pages remain independent and local projects are unchanged. This is source-level screen access, not a lossless projection of the full legacy project. No legacy dispatcher action is retired. The roadmap C1–C9 exit gates require full migration, richer task/time/Canvas/governance semantics, linked-record lifecycle, device acceptance, caller audit and a verified rollback before removal.

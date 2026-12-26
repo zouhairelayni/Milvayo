@@ -1,8 +1,8 @@
 # Milvayo — Firebase Spark-only development roadmap (revised)
 
 Prepared: 26 December 2026
-Revision: 3 — independent functional and operation-cost testing checkpoint.
-Status: Spark distributed-record foundation, authentication and test-runner source candidates; none is production-accepted. The owner relaxed the earlier one-document restriction in the foundation stage (see candidate changelog and architecture). No deployment, purchase or migration authorized by this document.
+Revision: 4 — checkpoint 19fb08f source audit and shared-screen candidate.
+Status: Spark foundation, Auth, invitation and task/comment/time emulator transport verified by Termux; Firestore rules/indexes deployed per checkpoint 19fb08f. Shared-screen candidate now exposes supported task/time workflows; production collaboration is still emulator-guarded and no device acceptance is claimed. The owner relaxed the earlier one-document restriction in the foundation stage (see candidate changelog and architecture). No deployment, purchase or migration authorized by this document.
 Companions: [dispatcher migration inventory](qa/spark-foundation/LEGACY-ACTIONS.md), [Termux baseline and evidence](qa/spark-foundation/TERMUX-BASELINE.md), and [distributed-record architecture and cost model](qa/spark-foundation/ARCHITECTURE.md).
 
 ## 1. Product objective and execution rules
@@ -56,6 +56,28 @@ Prefer one active foreground listener, local cached search/navigation/analytics,
 5. Snapshot listeners apply revision-monotonic normalized canonical data, preserve dirty drafts/conflicts and recover through crash/account changes. Revoked users cannot access new data; purge authorized cache on sign-out/revocation where possible (cannot erase hostile downloaded copy).
 6. Local checks may optimize UX but cannot substitute for rules. Unsupported complex mutations remain local and clearly labeled; never weaken permissions to make sync work.
 
+## Legacy retirement sequence — explicit exit gates (P0)
+
+Baseline: reported/pushed `19fb08f` on `work`; preserve `3a713e4`, `ace80ef`, `004c9ca`, `6f43993`, `fc24277` and earlier rollback commits. Source reviewed from the 17:50:55 archive. The reported full MTEST was 1,414 app / 517 legacy emulator / 7 Spark emulator passes, with 23 / 7 / 0 skips; MOCTEST 170 offline + 280 emulator samples, 45 budgets. These are historical Termux results, not acceptance of this newer source candidate. See [time checkpoint](qa/spark-foundation/TASK-TIME-CHECKPOINT.md) and [screen candidate QA](qa/spark-foundation/SHARED-SCREENS-CHECKPOINT.md).
+
+The following sequence is a mandatory release gate for removing legacy collaboration, not permission to remove local-first domain features. The legacy dispatcher inventory has 73 actions; verify each caller and outcome, not just the presence of a similar Spark transport method.
+
+| Gate | State | Required exit evidence |
+| --- | --- | --- |
+| C1 — Core Spark transport | Emulator verified at 19fb08f | Verified Auth/role/invite, task create/title/priority, comments, immutable time entries, exact replay, paginated reads; rules/client hashes and cost budgets preserved. |
+| C2 — Existing screen access | Automated gates passed; device gate open | Tasks and Team capacity expose one reusable scoped editor; project selection, task title/priority, comments, self-time date/decimal input, bounded pages, pending/review and retry; guest and legacy data unchanged; verified role/revocation and two-device UI tests. This is not full TaskSheet/project projection. |
+| C3 — Durable project projection and migration | Open | Explicit opt-in; deterministic typed mapping, original IDs/actors/currencies/rates/dates/attachments; checkpointed bounded manifest, checksums, publish only validated complete records; restart/abort/export/rollback, no partial visible imports. Unsupported records stay local or block publication. Preserve account isolation and local-only mode. |
+| C4 — Rich task and time parity | Open | Full TaskSheet/Board/Timeline/Resources/Costs integration with one authoritative data source, no dual writes; rich fields, dependencies and verified workflow gates; named-resource and delegated time, rate management/privacy/currency policy, correction records, complete totals vs partial pages, cost regression; preserve historical snapshots. |
+| C5 — Linked-record lifecycle | Open | Rule-proved active parent for new child writes, task/project/Canvas tombstones and bounded restore semantics; deny stale offline writes to deleted parents, preserve historical records, handle orphaned references/connector endpoints; no client-trusted unbounded cascades. |
+| C6 — Canvas parity | Open | Typed boards, objects, connectors, threads and geometry; shared gestures persist only committed changes, permission and tombstone/reference checks, offline/retry and import/export; large board bounds/cost evidence. |
+| C7 — Governance and remaining shared workflows | Open | Project records, shared history/messages/watch/notifications, sprints/results, governance and role administration as supported; explicit local-only or owner-approved retirement disposition for each remaining legacy action. No fake shared invariants. |
+| C8 — Security, cost and production acceptance | Open | MTEST all phases + MOCTEST both modes, all prior budgets and new scenarios, rule-dependent reads vs SDK counts, actual network/quota evidence; signed Android/Web two-account real Auth, email/OAuth, App Check attestation, persistence/revocation/offline recovery; separate approved synthetic live smoke test and staged rollout. |
+| C9 — Legacy retirement | Blocked by C3–C8 | 73-action inventory mapped to accepted replacement/local-only/approved retirement, caller scan and representative device acceptance; verified backup/rollback and drain or export unresolved legacy journals; then remove unused handlers, routes, APIs, tests superseded by equivalent assertions, unused dependencies and legacy cloud config. Preserve local features and checkpoint history; rerun all gates; do not deploy functions or delete live data. |
+
+**Decisions required before C4:** historic rate is currently captured at successful synchronization, not draft time, and every active member can read the rate embedded in a time entry. Decide currency/precision, visibility and offline rate semantics with the owner before migration; hiding a field in UI is not privacy. Preserve existing 2 SDK reads / 1 write for a time append and 1 read / 0 writes for exact replay; no task or project rewrite. A page of time entries is not a project total.
+
+**Production guard:** existing live Firestore deployment is configuration-only, not live application collaboration. Keep the demo-project allowlist, billing disabled and App Check unenforced until explicit approved production gates. No new billing, Cloud Functions, branch merge, deployment or push authorized by this document.
+
 ## 3. Staged execution plan
 
 Stages are planning units, not version numbers. Measure cost first and pass explicit gates before moving on.
@@ -91,7 +113,7 @@ The shared time-entry pilot extends the scoped task journal with append-only rec
 
 **Authentication checkpoint — 26 December 2026 (source candidate):**
 - Implemented standalone Firebase Auth email/password signup and login, Auth display name, verification/resend/token refresh, reset, logout, guest access, and persistent SDK sessions on native/web. Web Google provider implemented; native Google integration and real device tests remain blocked.
-- Zero mandatory Firestore operations for account flows: no user profile docs, no startup membership read, no duplicate token store. Account scope is project+UID and stale handles invalidate on sign-out/account change. Existing local workspaces stay device-owned and are never uploaded on sign-in; actual account-scoped project cache/journal wiring remains pending with collaboration.
+- Zero mandatory Firestore operations for account flows: no user profile docs, no startup membership read, no duplicate token store. Account scope is project+UID and stale handles invalidate on sign-out/account change. Existing local workspaces stay device-owned and are never uploaded on sign-in; the supported Spark journal is account-scoped; full durable project cache/projection remains pending.
 - Spark rules require a verified email token. The dedicated Termux emulator suites cover Auth and the supported collaboration operations. Firebase app registration and initial Firestore deployment are recorded. Real email delivery, OAuth consent, attestation and device acceptance remain open.
 - The legacy emulator collaboration engine is still in use and separate. Remove it, its test-only sign-in, obsolete providers/configs and functions only after equivalent supported Spark workflows pass acceptance; do not retain replaced dead code.
 - Historical source-candidate results were 8 focused Auth passes and 915 passes, 233 failures and 17 skips in the app suite. Current Termux results are in the verification checkpoints below. Stage 3 remains open for full collaboration parity and device acceptance.
@@ -272,12 +294,12 @@ Owner decisions: (1) exact baseline; (2) auxiliary private invite document excep
 
 ## 5. Immediate work package
 
-**Termux checkpoint, 26 December 2026.** The independent runners are installed in the current checkout. The corrected app suite passed 1,408 tests with 18 emulator-only skips. Legacy and Spark emulator phases passed 511 and 2 tests respectively. MOCTEST passed 170 offline samples and 110 Spark emulator samples against the candidate budgets. The two initial app failures were isolated to a missing screen-harness stub. See the [Termux evidence report](qa/spark-foundation/TERMUX-BASELINE.md) for phase fingerprints, the Expo dependency check and remaining acceptance gates.
+**Latest source checkpoint:** C2 verified on Termux, based on `19fb08f`. The shared-screen checkpoint adds Tasks and Team capacity launchers using the existing Spark journal/paged editor. See C1–C9 above and the [screen candidate QA](qa/spark-foundation/SHARED-SCREENS-CHECKPOINT.md).
 
-1. Verify session persistence, account switching, email delivery and guest data preservation on Android and Web/PWA. Run browser Google sign-in with authorized test configuration. Native Google requires a compatible signed development build.
-2. Repeat MTEST and both MOCTEST modes after runtime changes. Review the provisional budgets before adopting a release baseline.
-3. Complete secure invitation and membership workflows, then integrate distributed-record collaboration and scoped journals into the app. Extend both runners for every enabled action.
-4. Verify two-device convergence, revocation, offline recovery and latency across independent projects. Remove superseded legacy paths only after parity. No live deployment without approval.
+1. Complete C2 device acceptance and extend MOCTEST with complete shared-screen navigation, listener lifecycle, pagination, reconnect and account switch scenarios.
+2. Complete C3 lossless migration/projection and owner policy decisions; do not import historical local data into the narrow pilot schema.
+3. Complete C4/C5 rich task and time workflows, then C6 Canvas and C7 governance. Keep legacy callers until each workflow passes parity.
+4. Complete C8 device/security/cost gates, then C9 legacy retirement. Commit verified work checkpoints only when authorized. No live changes without approval.
 
 **Scale objective:** 100,000 active users distributed across many projects in one database, not one hot project. Test independent project traffic, per-record contention, scoped listeners, reconnect bursts and p95/p99 latency separately from quota models. Local tests cannot certify production throughput; Spark quotas remain a separate hard constraint. Cloud Functions are not required for Firestore partitioning and do not remove its limits.
 

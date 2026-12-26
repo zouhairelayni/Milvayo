@@ -48,4 +48,4 @@ Nothing in this package claims the Firebase emulators have passed.
 
 ## Spark account candidate
 
-See [Spark Authentication setup](docs/instructions/spark-auth.md) for email/password, Google Web/PWA, local guest access and the dedicated Auth emulator. Cloud collaboration migration and native Google remain pending.
+See [Spark Authentication setup](docs/instructions/spark-auth.md) for email/password, Google Web/PWA, local guest access and the dedicated Auth emulator. Verified demo accounts can open the shared task and time editor from Tasks and Team capacity; see [shared-screen instructions](docs/instructions/shared-spark-screens.md). Full project projection, live collaboration and native Google remain pending. The [development roadmap](docs/Milvayo_Development_Roadmap.md) defines the legacy-retirement gates.

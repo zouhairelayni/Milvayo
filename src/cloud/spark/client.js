@@ -9,10 +9,11 @@ const {openTaskSync}=require('./taskSync.cjs');
 const {prepareInvitation,invitationFromLink,invitationLink}=require('./invitations.cjs');
 
 let db;
-export function openSparkCollaboration() {
+export function openSparkCollaboration(expectedUid) {
   const {controller, emulator}=getSparkAccount();
   if(!emulator || !controller) throw Error('Spark collaboration requires the Milvayo demo emulator');
   const scope=controller.captureVerifiedScope();
+  if(expectedUid!==undefined && scope.uid!==expectedUid) throw Object.assign(Error('Account changed'),{code:'auth/account-changed'});
   if(!db) {
     db=sdk.getFirestore(emulator.app);
     sdk.connectFirestoreEmulator(db, emulator.host, 8189);
@@ -36,7 +37,12 @@ export function openSparkCollaboration() {
       scope.assertCurrent();
       return prepareInvitation(pid,email,role,{crypto:Crypto});
     },
-    openTaskSync:bind(pid=>openTaskSync({controller,db,sdk,storage:AsyncStorage,projectId:pid,acquireWriter:acquireLocalWriter})),
+    openTaskSync:async pid=>{
+      scope.assertCurrent();
+      const session=await openTaskSync({controller,db,sdk,storage:AsyncStorage,projectId:pid,acquireWriter:acquireLocalWriter});
+      try{scope.assertCurrent();return session;}
+      catch(error){await session.close();throw error;}
+    },
     invitationFromLink,
     invitationLink,
   };

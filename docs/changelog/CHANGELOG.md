@@ -1,3 +1,9 @@
+## Unreleased — C2 shared task and time screen candidate
+
+- Moved the Spark demo workflow from account settings into the normal Tasks and Team capacity screens, using one shared editor. The existing task journal now accepts screen-entered decimal hours and calendar dates; task priority and comments use the same queue. Pages are opt-in and no project totals are inferred from partial data.
+- Access remains verified-emulator-account-only; no local data is uploaded or dual-written. Hidden/closed screens end their session; old-account launches are rejected. Existing legacy code remains required pending lossless project projection and complete workflow parity.
+- Added a source audit, focused tests and explicit C1–C9 roadmap exit gates for legacy retirement. No rule, index, live environment or package version changes.
+
 ## Unreleased — Spark shared time-entry pilot
 
 - Added append-only task time entries, scoped member rates, immutable rate snapshots, pagination and replay through the existing account-isolated offline journal. Ordinary time entry writes leave the task and project documents untouched.

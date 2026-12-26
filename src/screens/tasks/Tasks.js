@@ -12,6 +12,7 @@ import { TaskConfiguration } from '../management/Management';
 import { useTheme, PRIORITY_COLOR, STATUS_COLOR } from '../../ui/theme/theme';
 import { PRIORITIES, STATUS, fmt } from '../../store/data';
 import DueSoon from './DueSoon';
+import SharedWork from '../workspace/SharedWork';
 import { dueSoonForList } from './dueSoon.cjs';
 import { localDay } from '../../utils/localDay.cjs';
 
@@ -91,6 +92,7 @@ export default function Tasks({ openTask, query = '', onQueryChange, statusReque
       subtitle={`${list.length} of ${s.tasks.length} tasks${overall !== null ? ` · ${overall}% complete` : ''}`}
     >
       <ScreenIntro title="Task list" description={`${list.length} of ${s.tasks.length} tasks${overall !== null ? ` · ${overall}% complete` : ''}`} />
+      <SharedWork active={screenActive}/>
       {dateBoards.length ? <DueSoon key={project.id} tasks={upcoming} onOpenTask={openTask} /> : null}
       <T muted size={12}>{layout} · {filter==='All'?'All statuses':filter} · {sort} order</T>
 
