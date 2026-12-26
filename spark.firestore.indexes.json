@@ -1,5 +1,14 @@
 {
-  "indexes": [],
+  "indexes": [
+    {
+      "collectionGroup": "notes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "removed", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    }
+  ],
   "fieldOverrides": [
     { "collectionGroup": "tasks", "fieldPath": "lastMutation", "indexes": [] },
     { "collectionGroup": "tasks", "fieldPath": "updatedAt", "indexes": [] },
@@ -9,6 +18,8 @@
     { "collectionGroup": "invitations", "fieldPath": "email", "indexes": [] },
     { "collectionGroup": "invitations", "fieldPath": "expiresAt", "indexes": [] },
     { "collectionGroup": "invitations", "fieldPath": "acceptedBy", "indexes": [] },
-    { "collectionGroup": "inviteClaims", "fieldPath": "claimedAt", "indexes": [] }
+    { "collectionGroup": "inviteClaims", "fieldPath": "claimedAt", "indexes": [] },
+    { "collectionGroup": "notes", "fieldPath": "body", "indexes": [] },
+    { "collectionGroup": "notes", "fieldPath": "actorUid", "indexes": [] }
   ]
 }

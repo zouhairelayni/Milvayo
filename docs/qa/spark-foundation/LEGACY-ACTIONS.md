@@ -19,3 +19,5 @@ A task mutation targets its task document and any explicitly required bounded re
 - `createTask`: title and priority creation now has a durable per-account queue, stable IDs and replay evidence. Rich task fields and shared dependency validation remain open.
 - `patch` and `pullV4`: title/priority edits, explicit conflict review and bounded active task pages have emulator evidence. Current projections exclude Canvas, governance and full project imports.
 - No legacy handler qualifies for deletion solely on the basis of this slice. Keep the complete caller and parity inventory until each replacement supports the same authorized workflow.
+
+- `addComment` and the comment branch of `deleteTaskNote`: independently paged demo comments, verified commenter permissions, queued creation/removal and tombstone replay have emulator evidence. Shared time entries, legacy projection and linked-task deletion remain open.

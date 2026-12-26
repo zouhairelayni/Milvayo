@@ -282,6 +282,11 @@
     "emulator:invite-revoke": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 },
     "emulator:member-revoke": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 },
     "emulator:project-directory-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
-    "emulator:task-review-read": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 }
+    "emulator:task-review-read": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
+    "emulator:comment-create": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 },
+    "emulator:comment-create-duplicate": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
+    "emulator:comment-list-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
+    "emulator:comment-remove": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 },
+    "emulator:comment-remove-duplicate": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 }
   }
 }

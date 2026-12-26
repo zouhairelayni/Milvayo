@@ -5,7 +5,7 @@
 // existing Milvayo project into this deliberately narrow schema.
 const PROTOCOL = 1;
 const PRIORITIES = ['Low', 'Medium', 'High', 'Critical'];
-const ROLES = ['viewer', 'contributor', 'manager'];
+const ROLES = ['viewer', 'commenter', 'contributor', 'manager'];
 const MAX_MEMBERS = 32;
 const MAX_TITLE = 240;
 const fail = (message, code = 'invalid-argument') => {

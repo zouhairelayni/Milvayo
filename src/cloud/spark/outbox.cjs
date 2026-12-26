@@ -1,6 +1,7 @@
 // /src/cloud/spark/outbox.cjs
 'use strict';
 const M = require('./model.cjs');
+const { makeCommentIntent, makeCommentRemoval } = require('./taskNotes.cjs');
 // Pilot-only serial writer; caller must acquire an exclusive local lease before
 // opening a second instance for the same account/project.
 async function openOutbox({ storage, uid, projectId, transport }) {
@@ -26,6 +27,10 @@ async function openOutbox({ storage, uid, projectId, transport }) {
   function normalizeIntent(intent) {
     if (intent.kind === 'create') return M.makeCreateIntent(intent.projectId, intent.taskId, intent.actor,
       intent.desired?.title, intent.desired?.priority, intent.mutationId);
+    if (intent.kind === 'comment-add') return makeCommentIntent(intent.projectId, intent.taskId, intent.actor,
+      intent.mutationId, intent.desired?.body);
+    if (intent.kind === 'comment-remove') return makeCommentRemoval(intent.projectId, intent.taskId, intent.actor,
+      intent.mutationId, intent.desired?.commentId);
     if (intent.kind !== undefined) throw Error('Unsupported outbox operation');
     return clone(intent);
   }
@@ -50,7 +55,9 @@ async function openOutbox({ storage, uid, projectId, transport }) {
           const intent = normalizeIntent(row.intent);
           result = intent.kind === 'create'
             ? await transport.create(intent)
-            : await transport.patch(intent, { uncertain });
+            : intent.kind === 'comment-add' || intent.kind === 'comment-remove'
+              ? await transport.comment(intent)
+              : await transport.patch(intent, { uncertain });
         } catch (error) {
           if (['conflict', 'needs-review', 'permission-denied', 'invalid-argument'].includes(error.code)) {
             await save([{ ...row, state: 'review', error: String(error.code) }, ...queue.slice(1)]);
@@ -73,7 +80,7 @@ async function openOutbox({ storage, uid, projectId, transport }) {
         }
         const rest = queue.slice(1);
         if (replacement) {
-          if (row.intent.kind === 'create' || replacement.kind !== undefined) throw Error('Task creation cannot be rebased');
+          if (row.intent.kind !== undefined || replacement.kind !== undefined) throw Error('This operation cannot be rebased');
           const nextId = M.id(replacement.mutationId);
           if (replacement.actor !== uid || replacement.projectId !== projectId ||
               replacement.taskId !== row.intent.taskId || queue.some(item => item.intent.mutationId === nextId)) {

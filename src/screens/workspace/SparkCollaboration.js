@@ -6,8 +6,9 @@ import * as Clipboard from 'expo-clipboard';
 import {Button,Input,T} from '../../ui/ui';
 import {openSparkCollaboration} from '../../cloud/spark/client';
 const {makeCreateIntent,makeIntent}=require('../../cloud/spark/model.cjs');
+const {makeCommentIntent,makeCommentRemoval}=require('../../cloud/spark/taskNotes.cjs');
 
-const roles=['viewer','contributor','manager'];
+const roles=['viewer','commenter','contributor','manager'];
 const inviteUrl=process.env.EXPO_PUBLIC_MILVAYO_INVITE_URL;
 
 export default function SparkCollaboration({uid}) {
@@ -24,6 +25,8 @@ export default function SparkCollaboration({uid}) {
   const [shareUrl,setShareUrl]=useState('');
   const [task,setTask]=useState(null);
   const [title,setTitle]=useState('');
+  const [commentPage,setCommentPage]=useState(null);
+  const [comment,setComment]=useState('');
   const [pending,setPending]=useState(0);
   const [review,setReview]=useState(null);
   const [shared,setShared]=useState(null);
@@ -80,7 +83,7 @@ export default function SparkCollaboration({uid}) {
   async function open(api,id) {
     if(session.current) await session.current.close();
     session.current=null;
-    setPage(null);setTask(null);setTitle('');setCurrent('');setInvite(null);setShareUrl('');setPending(0);setReview(null);setShared(null);
+    setPage(null);setTask(null);setTitle('');setCommentPage(null);setComment('');setCurrent('');setInvite(null);setShareUrl('');setPending(0);setReview(null);setShared(null);
     const next=await api.openTaskSync(id);
     if(!mounted.current) {await next.close();return;}
     session.current=next;
@@ -151,7 +154,7 @@ export default function SparkCollaboration({uid}) {
         setNotice(result.outcome==='noop'?'This account has no project membership.':'Member access removed. Earlier pending links are invalid.');
       })}/>
       {!page?<T muted size={13}>Waiting for a verified project snapshot</T>:null}
-      {page?.rows.map(row=><Button key={row.id} label={row.title} variant="ghost" disabled={busy} onPress={()=>{setTask(row);setTitle(row.title);}}/>)}
+      {page?.rows.map(row=><Button key={row.id} label={row.title} variant="ghost" disabled={busy} onPress={()=>{setTask(row);setTitle(row.title);setCommentPage(null);setComment('');}}/>)}
       {page?.nextCursor?<Button label="Next task page" variant="ghost" disabled={busy} onPress={()=>{setTask(null);setTitle('');listen(session.current,page.nextCursor);}}/>:null}
       <Input accessibilityLabel={task?'Edit task title':'New task title'} placeholder={task?'Edit task title':'New task title'} value={title} onChangeText={setTitle} editable={!busy}/>
       {task?<Button label="Save task title" disabled={busy||!title.trim()} onPress={()=>submit(async(_api,active)=>{
@@ -167,15 +170,47 @@ export default function SparkCollaboration({uid}) {
         const result=await active.flushOne();
         if(result.outcome==='review') setNotice('A queued operation needs review. Your task is still saved in the queue.');
       })}/>}
+      {task?<View style={{gap:8}}>
+        <Button label={commentPage?'Refresh comments':'Read comments'} variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
+          setCommentPage(await active.listComments(task.id));
+        })}/>
+        {commentPage?<View style={{gap:8}}>
+          {commentPage.rows.map(row=><View style={{gap:4}} key={row.id}>
+            <T muted size={12}>{row.actorUid===uid?'You':row.actorUid}</T>
+            <T>{row.body}</T>
+            <Button label={`Remove comment by ${row.actorUid===uid?'you':row.actorUid}`} variant="ghost" disabled={busy}
+              onPress={()=>submit(async(_api,active,id)=>{
+                await active.enqueue(makeCommentRemoval(id,task.id,uid,Crypto.randomUUID(),row.id));
+                const result=await active.flushOne();
+                if(result.outcome==='review') setNotice('The comment change needs review.');
+                else if(!active.journal().some(entry=>entry.intent.desired?.commentId===row.id)) {
+                  setCommentPage(page=>({...page,rows:page.rows.filter(item=>item.id!==row.id)}));
+                }
+              })}/>
+          </View>)}
+          {commentPage.nextCursor?<Button label="Next comment page" variant="ghost" disabled={busy} onPress={()=>submit(async(_api,active)=>{
+            setCommentPage(await active.listComments(task.id,{after:commentPage.nextCursor}));
+          })}/>:null}
+        </View>:null}
+        <Input accessibilityLabel="Task comment" placeholder="Write a comment" multiline value={comment} onChangeText={setComment} editable={!busy}/>
+        <Button label="Post comment" variant="secondary" disabled={busy||!comment.trim()} onPress={()=>submit(async(_api,active,id)=>{
+          await active.enqueue(makeCommentIntent(id,task.id,uid,Crypto.randomUUID(),comment.trim()));
+          setComment('');
+          const result=await active.flushOne();
+          if(result.outcome==='review') setNotice('The comment change needs review.');
+          else setNotice('Refresh comments to see the latest shared notes.');
+        })}/>
+        <Button label="Close task editor" variant="ghost" disabled={busy} onPress={()=>{setTask(null);setTitle('');setCommentPage(null);setComment('');}}/>
+      </View>:null}
       {review?<View style={{gap:8}}>
         <T weight="600">Queued edit needs review</T>
         {Object.entries(review.intent.desired).map(([field,value])=><T key={field}>Queued {field} · {value}</T>)}
         {shared?.shared?Object.keys(review.intent.desired).map(field=><T key={field}>Shared {field} · {shared.shared[field]}</T>):null}
         {shared&&!shared.shared?<T muted>The shared task is unavailable.</T>:null}
-        <Button label="Read shared version" variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
+        {!review.intent.kind||review.intent.kind==='create'?<Button label="Read shared version" variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
           setShared(null);
           setShared(await active.previewReview());
-        })}/>
+        })}/>:null}
         {shared?.shared&&shared.kind!=='create'&&['conflict','needs-review'].includes(shared.error)?<Button label="Reapply queued edit" disabled={busy} onPress={()=>submit(async(_api,active)=>{
           const result=await active.rebaseReview(shared.mutationId,Crypto.randomUUID());
           setShared(null);

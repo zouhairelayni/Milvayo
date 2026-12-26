@@ -138,6 +138,7 @@ async function authScenarios(samples){
 }
 async function invitationScenarios(env, sdk, samples) {
  const { prepareInvitation } = require('../src/cloud/spark/invitations.cjs');
+ const { makeCommentIntent, makeCommentRemoval } = require('../src/cloud/spark/taskNotes.cjs');
  const projectId = 'demo-milvayo-spark';
  const email = 'moc-recipient@example.test';
  const owner = 'moc-owner';
@@ -169,6 +170,13 @@ async function invitationScenarios(env, sdk, samples) {
   await measure(recipient, 'invite-accept-duplicate', () => recipient.pilot.acceptInvitation(p, request.invitationId));
   await issuer.pilot.sendInvitation(cancel);
   await measure(issuer, 'invite-revoke', () => issuer.pilot.revokeInvitation(p, cancel.invitationId));
+  const comment = makeCommentIntent(p, 'task', owner, 'comment-1', 'Demo comment');
+  await measure(issuer, 'comment-create', () => issuer.pilot.addComment(comment));
+  await measure(issuer, 'comment-create-duplicate', () => issuer.pilot.addComment(comment));
+  await measure(recipient, 'comment-list-page', () => recipient.pilot.listComments(p, 'task', {pageLimit:1}));
+  const remove = makeCommentRemoval(p, 'task', owner, 'remove-comment-1', 'comment-1');
+  await measure(issuer, 'comment-remove', () => issuer.pilot.removeComment(remove));
+  await measure(issuer, 'comment-remove-duplicate', () => issuer.pilot.removeComment(remove));
   await measure(issuer, 'member-revoke', () => issuer.pilot.grant(p, uid, null));
  }
  return rows;

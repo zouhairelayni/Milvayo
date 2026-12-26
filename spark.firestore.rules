@@ -22,7 +22,7 @@ service cloud.firestore {
       return p.roles is map && p.memberUids is list && p.memberUids.size() <= 32 &&
         p.memberUids.size() == p.memberUids.toSet().size() &&
         !(p.ownerUid in p.roles) &&
-        p.roles.values().hasOnly(['manager', 'contributor', 'viewer']) &&
+        p.roles.values().hasOnly(['manager', 'contributor', 'commenter', 'viewer']) &&
         p.memberUids.toSet() == p.roles.keys().toSet().union([p.ownerUid].toSet());
     }
     function projectShape(p, pid) {
@@ -47,7 +47,7 @@ service cloud.firestore {
       return i.keys().hasOnly(['email', 'role', 'state', 'epoch', 'expiresAt', 'acceptedBy']) &&
         i.keys().hasAll(['email', 'role', 'state', 'epoch', 'expiresAt', 'acceptedBy']) &&
         i.email is string && i.email.size() <= 254 && i.email.matches('^[^@ ]+@[^@ ]+$') &&
-        i.email == i.email.lower() && i.role in ['viewer', 'contributor', 'manager'] &&
+        i.email == i.email.lower() && i.role in ['viewer', 'commenter', 'contributor', 'manager'] &&
         i.state in ['pending', 'accepted', 'revoked'] && i.epoch is int && i.epoch >= 0 &&
         i.expiresAt is timestamp &&
         (i.state == 'accepted' ? validId(i.acceptedBy) : i.acceptedBy == '');
@@ -89,6 +89,24 @@ service cloud.firestore {
         claim.keys().hasOnly(['inviteId', 'claimedAt']) && claim.keys().hasAll(['inviteId', 'claimedAt']) &&
         claim.inviteId is string && inviteId(claim.inviteId) &&
         claim.claimedAt == request.time && consumesInvitation(pid, claim.inviteId);
+    }
+    function canComment(p) {
+      return activeMember(p) &&
+        (owner(p) || p.roles.get(request.auth.uid, 'none') in ['manager', 'contributor', 'commenter']);
+    }
+    function canRemoveNote(p, note) {
+      return canComment(p) &&
+        (note.actorUid == request.auth.uid || owner(p) || p.roles.get(request.auth.uid, 'none') == 'manager');
+    }
+    function noteShape(note, nid) {
+      return note.keys().hasAll(['id', 'actorUid', 'body', 'removed', 'createdAt']) &&
+        note.keys().hasOnly(['id', 'actorUid', 'body', 'removed', 'createdAt']) &&
+        validId(nid) && note.id == nid && validId(note.actorUid) &&
+        note.createdAt is timestamp && note.removed is bool && note.body is string &&
+        (note.removed ? note.body == '' : note.body.size() > 0 && note.body.size() <= 4000);
+    }
+    function taskPath(pid, tid) {
+      return /databases/$(database)/documents/sparkProjects/$(pid)/tasks/$(tid);
     }
     function mutationShape(m) {
       return m is map && m.keys().hasOnly(['id', 'actor', 'patch']) &&
@@ -150,6 +168,17 @@ service cloud.firestore {
           request.resource.data.revision == 1 && request.resource.data.lastMutation.patch.keys().hasAll(['title', 'priority']);
         allow update: if editor(project(pid)) && taskEdit(request.resource.data, resource.data, pid, tid);
         allow delete: if false;
+        match /notes/{nid} {
+          allow get: if activeMember(project(pid));
+          allow list: if request.query.limit <= 100 && activeMember(project(pid)) && resource.data.removed == false;
+          allow create: if canComment(project(pid)) && exists(taskPath(pid, tid)) &&
+            noteShape(request.resource.data, nid) && request.resource.data.actorUid == request.auth.uid &&
+            request.resource.data.createdAt == request.time && request.resource.data.removed == false;
+          allow update: if canRemoveNote(project(pid), resource.data) && noteShape(request.resource.data, nid) &&
+            resource.data.removed == false && request.resource.data.removed &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'removed']);
+          allow delete: if false;
+        }
       }
     }
     match /{path=**} { allow read, write: if false; }

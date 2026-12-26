@@ -1,3 +1,8 @@
+## Unreleased — Spark task comments and moderation
+
+- Added independently paged task comments with a commenter role, verified authorship, author and moderator permissions, and replay-safe removal. Comment operations use the scoped offline journal and leave task and project metadata untouched.
+- Added separate cost budgets for comments while preserving every existing budget. Legacy task-note code still supports time entries and unmigrated workflows.
+
 ## Unreleased — Spark offline creation and conflict recovery
 
 - Added bounded membership discovery and durable offline task creation in the Spark emulator workflow.

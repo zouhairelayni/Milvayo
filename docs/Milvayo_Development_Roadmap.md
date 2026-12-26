@@ -91,13 +91,15 @@ Stages are planning units, not version numbers. Measure cost first and pass expl
 - Zero mandatory Firestore operations for account flows: no user profile docs, no startup membership read, no duplicate token store. Account scope is project+UID and stale handles invalidate on sign-out/account change. Existing local workspaces stay device-owned and are never uploaded on sign-in; actual account-scoped project cache/journal wiring remains pending with collaboration.
 - Spark rules require a verified email token; rule/emulator E2E checks still unexecuted in the current environment. Live Firebase config/authorized domains, real email delivery, Expo runtime and Google device tests await owner setup.
 - The legacy emulator collaboration engine is still in use and separate. Remove it, its test-only sign-in, obsolete providers/configs and functions only after equivalent supported Spark workflows pass acceptance; do not retain replaced dead code.
-- Stage 3 overall remains open. Focused Auth tests 8/8; full suite 915 pass / 233 fail / 17 skipped (same 233 as reported foundation baseline). No production cloud operations or deployment; no paid services.
+- Historical source-candidate results were 8 focused Auth passes and 915 passes, 233 failures and 17 skips in the app suite. Current Termux results are in the verification checkpoints below. Stage 3 remains open for full collaboration parity and device acceptance.
 
 **Stage B Termux checkpoint.** The online Expo dependency check passes with the installed SDK 58 updates. The Auth emulator verifies Google provider credentials, SDK reinitialization using React Native persistence, durable logout and separate account scopes. Real Google popup, email delivery and physical-device acceptance remain open. [Stage B QA](qa/spark-auth/QA.md)
 
 **Stage C emulator slice.** Verified demo accounts can issue and accept single-use email-bound invitations, manage membership and synchronize a bounded page of task records. Account-scoped title edits queue locally and replay through per-task transactions. The pilot leaves existing local projects and the legacy emulator workflow available. Full data projection, device acceptance and legacy parity remain open. [Collaboration checkpoint](qa/spark-foundation/COLLABORATION-CHECKPOINT.md)
 
 **Stage C recovery checkpoint.** The demo adds scoped project discovery, queued task creation, explicit stale-edit recovery and a same-origin Web writer lease. The 73-action inventory stays open for complete legacy scope. [Recovery QA](qa/spark-foundation/RECOVERY-CHECKPOINT.md)
+
+**Stage C task comments.** The demo adds independently paged task comments, commenter membership, verified authorship, offline comment operations and a replay-safe removal record. The legacy task-note action also handles time entries. That branch, project projection and linked-record deletion remain open. [Task comment QA](qa/spark-foundation/TASK-COMMENTS-CHECKPOINT.md)
 
 **Priority:** P0 | **Dependencies:** Stages 1–2
 

@@ -68,6 +68,13 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
           check();
           return response;
         },
+        async comment(intent) {
+          check();
+          const method = intent.kind === 'comment-add' ? transport.addComment : transport.removeComment;
+          const response = await method(intent);
+          check();
+          return response;
+        },
         async patch(intent, options) {
           check();
           const response = await transport.patch(intent, options);
@@ -84,10 +91,18 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
       enqueue: intent => run(() => queue.enqueue(intent)),
       flushOne: () => run(() => queue.flushOne()),
       journal() { check(); return queue.snapshot(); },
+      listComments: (taskId, options) => run(async () => {
+        const result = await transport.listComments(pid, taskId, options);
+        check();
+        return result;
+      }),
       previewReview: () => run(async () => {
         preview = null;
         const row = queue.snapshot()[0];
         if (row?.state !== 'review') throw Error('No queued edit needs review');
+        if (row.intent.kind === 'comment-add' || row.intent.kind === 'comment-remove') {
+          throw Error('A comment operation cannot be reapplied as a task edit');
+        }
         const current = await transport.getTask(pid, row.intent.taskId);
         check();
         if (queue.snapshot()[0]?.intent.mutationId !== row.intent.mutationId) throw Error('The queued review changed');
@@ -102,7 +117,7 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
             preview?.mutationId !== mutationId || !preview.current) {
           throw Error('Review the current shared task before retrying');
         }
-        if (row.intent.kind === 'create' || row.error === 'permission-denied' || row.error === 'invalid-argument') {
+        if (row.intent.kind !== undefined || row.error === 'permission-denied' || row.error === 'invalid-argument') {
           throw Error('This edit cannot be reapplied from conflict review');
         }
         const replacement = makeIntent(preview.current, scope.uid, id(nextId), row.intent.desired);

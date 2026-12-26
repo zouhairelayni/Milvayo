@@ -174,3 +174,24 @@ test('queued task creation replays the same identity and payload after a lost ac
   assert.deepEqual(observed, [intent, intent]);
   assert.deepEqual(recovered.snapshot(), []);
 });
+
+
+test('the outbox preserves exact offline comment operations across reopening', async () => {
+  const { openOutbox } = require('../../src/cloud/spark/outbox.cjs');
+  const { makeCommentIntent, makeCommentRemoval } = require('../../src/cloud/spark/taskNotes.cjs');
+  const add = makeCommentIntent('p', 't', 'a', 'comment', ' Retained message ');
+  const remove = makeCommentRemoval('p', 't', 'a', 'remove-comment', 'comment');
+  let stored;
+  const sent = [];
+  const storage = { getItem: async () => stored ?? null, setItem: async (_key, raw) => { stored = raw; } };
+  const transport = { comment: async intent => { sent.push(intent); return { outcome: 'write' }; } };
+  const args = { storage, uid: 'a', projectId: 'p', transport };
+  const first = await openOutbox(args);
+  await first.enqueue(add);
+  await first.enqueue(remove);
+  const restored = await openOutbox(args);
+  await restored.flushOne();
+  await restored.flushOne();
+  assert.deepEqual(sent, [add, remove]);
+  assert.deepEqual(restored.snapshot(), []);
+});
