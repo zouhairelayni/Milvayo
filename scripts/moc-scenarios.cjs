@@ -137,6 +137,7 @@ async function authScenarios(samples){
  return rows;
 }
 async function invitationScenarios(env, sdk, samples) {
+ const { makeTimeIntent } = require('../src/cloud/spark/taskTime.cjs');
  const { prepareInvitation } = require('../src/cloud/spark/invitations.cjs');
  const { makeCommentIntent, makeCommentRemoval } = require('../src/cloud/spark/taskNotes.cjs');
  const projectId = 'demo-milvayo-spark';
@@ -178,6 +179,11 @@ async function invitationScenarios(env, sdk, samples) {
   const remove = makeCommentRemoval(p, 'task', owner, 'remove-comment-1', 'comment-1');
   await measure(issuer, 'comment-remove', () => issuer.pilot.removeComment(remove));
   await measure(issuer, 'comment-remove-duplicate', () => issuer.pilot.removeComment(remove));
+  const time = makeTimeIntent(p, 'task', owner, 'time-1', { day: 20100, hundredths: 125, note: 'Planning' });
+  await measure(issuer, 'time-rate-update', () => issuer.pilot.setTimeRate(p, owner, 1250, 0));
+  await measure(issuer, 'time-entry-create', () => issuer.pilot.addTime(time));
+  await measure(issuer, 'time-entry-duplicate', () => issuer.pilot.addTime(time));
+  await measure(recipient, 'time-entry-page', () => recipient.pilot.listTime(p, 'task', { pageLimit: 1 }));
   await measure(issuer, 'member-revoke', () => issuer.pilot.grant(p, uid, null));
  }
  return rows;

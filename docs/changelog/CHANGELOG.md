@@ -1,3 +1,9 @@
+## Unreleased — Spark shared time-entry pilot
+
+- Added append-only task time entries, scoped member rates, immutable rate snapshots, pagination and replay through the existing account-isolated offline journal. Ordinary time entry writes leave the task and project documents untouched.
+- Added four cost budgets for the time-entry pilot. Retained the prior budgets and legacy time logging pending application and migration parity. Released the validated Firestore rules and field exemptions to Milvayo with billing disabled and App Check unenforced.
+- Documented Android artifact signing and attestation requirements. Real device tests and provider consent remain pending.
+
 ## Unreleased — App Check preparation, Apple sign-in and owner invitations
 
 - Added opt-in Web App Check and a native Android Play Integrity bridge candidate with separate runtime-only debug credentials. Native build and real attestation acceptance remain pending.

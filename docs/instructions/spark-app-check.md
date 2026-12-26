@@ -23,7 +23,9 @@ In a disposable checkout, opt into the candidate module and regenerate the nativ
 ```bash
 npm pkg set 'expo.autolinking.nativeModulesDir=./src/platform/modules'
 npx expo prebuild --platform android --no-install
-``` Native build and install require an Android SDK toolchain or the existing Android workflow. Check the signing certificate against the Firebase Android registration before testing Play Integrity. Expo Go lacks the custom native module. [Expo native modules](https://docs.expo.dev/workflow/customizing/) · [Firebase Play Integrity](https://firebase.google.com/docs/app-check/android/play-integrity-provider/)
+```
+
+Native build and install require an Android SDK toolchain or the existing Android workflow. Check the signing certificate against the Firebase Android registration before testing Play Integrity. Expo Go lacks the custom native module. [Expo native modules](https://docs.expo.dev/workflow/customizing/) · [Firebase Play Integrity](https://firebase.google.com/docs/app-check/android/play-integrity-provider/)
 
 For a debuggable custom build, place the separately registered **Android** debug credential in the app's private `no_backup/milvayo-app-check-debug` file. On an authorized ADB connection the credential can be entered with terminal echo disabled. Run this in Bash without shell tracing.
 
@@ -36,6 +38,14 @@ unset milvayo_debug_credential
 ```
 
 The app never ships this file. The native release source set excludes the debug exchange code. Keep test credentials out of Expo environment variables, CI build settings, source, screenshots, logs and support reports. Remove the private file when finished.
+
+### Signing requirements
+
+The existing GitHub Android APK workflow checks the original Milvayo certificate before and after signing an ARM64 release. It uses the default Expo module discovery configuration. For an App Check acceptance artifact, use the opt-in autolinking step above before Expo prebuild in a separate build checkout with the appropriate public SDK configuration. The standard APK workflow has not been dispatched for this checkpoint.
+
+- Keep the application ID `com.milvayo.projects` for the existing Firebase Android registration. Identify the certificate actually signing the installed build. Use `apksigner verify --print-certs path/to/milvayo.apk` from Android SDK Build Tools, or the Play Console App Integrity page for the Play-distributed artifact. Keep keystores and signing passwords outside the repository. [Expo app signing](https://docs.expo.dev/app-signing/app-credentials/)
+- For Play Integrity, use the installed artifact's signing certificate SHA-256. A Play-distributed artifact uses the Play app-signing certificate. A directly installed artifact uses the local signing certificate. Linking the Play project and selecting verdicts for the actual distribution channel require separate live configuration. Default Play recognition is unavailable to apps unpublished on Play. [Firebase Play Integrity setup](https://firebase.google.com/docs/app-check/android/play-integrity-provider)
+- Future native Google sign-in needs a custom build and an Android OAuth registration matching the package and signing certificate SHA-1, plus the Web OAuth client for the ID token audience. Native Google OAuth integration and device consent are pending. [Expo Google authentication](https://docs.expo.dev/guides/google-authentication/)
 
 ## Acceptance
 

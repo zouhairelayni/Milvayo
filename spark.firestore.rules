@@ -108,6 +108,24 @@ service cloud.firestore {
     function taskPath(pid, tid) {
       return /databases/$(database)/documents/sparkProjects/$(pid)/tasks/$(tid);
     }
+    function ratePath(pid, uid) {
+      return /databases/$(database)/documents/sparkProjects/$(pid)/timeRates/$(uid);
+    }
+    function rateManager(p) {
+      return activeMember(p) && (owner(p) || p.roles.get(request.auth.uid, 'none') == 'manager');
+    }
+    function rateMatches(pid, entry) {
+      let path = ratePath(pid, request.auth.uid);
+      return entry.rateCents == (existsAfter(path) ? getAfter(path).data.cents : 0);
+    }
+    function timeShape(entry) {
+      return entry.keys().hasAll(['actorUid', 'day', 'hundredths', 'note', 'rateCents', 'createdAt']) &&
+        entry.keys().hasOnly(['actorUid', 'day', 'hundredths', 'note', 'rateCents', 'createdAt']) &&
+        entry.actorUid == request.auth.uid && entry.day is int && entry.day >= 0 && entry.day <= 2932896 &&
+        entry.hundredths is int && entry.hundredths >= 1 && entry.hundredths <= 2400 &&
+        entry.note is string && entry.note.size() <= 1000 &&
+        entry.rateCents is int && entry.createdAt == request.time;
+    }
     function mutationShape(m) {
       return m is map && m.keys().hasOnly(['id', 'actor', 'patch']) &&
         m.keys().hasAll(['id', 'actor', 'patch']) && validId(m.id) &&
@@ -161,6 +179,13 @@ service cloud.firestore {
         allow create, update: if validClaim(pid, uid, request.resource.data);
         allow read, delete: if false;
       }
+      match /timeRates/{uid} {
+        allow get: if activeMember(project(pid)) && (uid == request.auth.uid || rateManager(project(pid)));
+        allow create, update: if rateManager(project(pid)) && validId(uid) &&
+          uid in project(pid).memberUids &&
+          request.resource.data.keys().hasOnly(['cents']) && request.resource.data.cents is int &&
+          request.resource.data.cents >= 0 && request.resource.data.cents <= 10000000;
+      }
       match /tasks/{tid} {
         allow get: if activeMember(project(pid));
         allow list: if request.query.limit <= 100 && activeMember(project(pid));
@@ -168,6 +193,12 @@ service cloud.firestore {
           request.resource.data.revision == 1 && request.resource.data.lastMutation.patch.keys().hasAll(['title', 'priority']);
         allow update: if editor(project(pid)) && taskEdit(request.resource.data, resource.data, pid, tid);
         allow delete: if false;
+        match /timeEntries/{eid} {
+          allow get: if activeMember(project(pid));
+          allow list: if request.query.limit <= 100 && activeMember(project(pid));
+          allow create: if editor(project(pid)) && validId(eid) && exists(taskPath(pid, tid)) &&
+            timeShape(request.resource.data) && rateMatches(pid, request.resource.data);
+        }
         match /notes/{nid} {
           allow get: if activeMember(project(pid));
           allow list: if request.query.limit <= 100 && activeMember(project(pid)) && resource.data.removed == false;

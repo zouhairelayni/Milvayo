@@ -2,6 +2,7 @@
 'use strict';
 const M = require('./model.cjs');
 const { makeCommentIntent, makeCommentRemoval } = require('./taskNotes.cjs');
+const { makeTimeIntent } = require('./taskTime.cjs');
 // Pilot-only serial writer; caller must acquire an exclusive local lease before
 // opening a second instance for the same account/project.
 async function openOutbox({ storage, uid, projectId, transport }) {
@@ -31,6 +32,8 @@ async function openOutbox({ storage, uid, projectId, transport }) {
       intent.mutationId, intent.desired?.body);
     if (intent.kind === 'comment-remove') return makeCommentRemoval(intent.projectId, intent.taskId, intent.actor,
       intent.mutationId, intent.desired?.commentId);
+    if (intent.kind === 'time-add') return makeTimeIntent(intent.projectId, intent.taskId, intent.actor,
+      intent.mutationId, intent.desired);
     if (intent.kind !== undefined) throw Error('Unsupported outbox operation');
     return clone(intent);
   }
@@ -53,11 +56,13 @@ async function openOutbox({ storage, uid, projectId, transport }) {
         let result;
         try {
           const intent = normalizeIntent(row.intent);
-          result = intent.kind === 'create'
-            ? await transport.create(intent)
-            : intent.kind === 'comment-add' || intent.kind === 'comment-remove'
-              ? await transport.comment(intent)
-              : await transport.patch(intent, { uncertain });
+          switch (intent.kind) {
+            case 'create': result = await transport.create(intent); break;
+            case 'comment-add':
+            case 'comment-remove': result = await transport.comment(intent); break;
+            case 'time-add': result = await transport.addTime(intent); break;
+            default: result = await transport.patch(intent, { uncertain });
+          }
         } catch (error) {
           if (['conflict', 'needs-review', 'permission-denied', 'invalid-argument'].includes(error.code)) {
             await save([{ ...row, state: 'review', error: String(error.code) }, ...queue.slice(1)]);

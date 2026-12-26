@@ -86,10 +86,13 @@ Stages are planning units, not version numbers. Measure cost first and pass expl
 
 ### Stage 3 — Spark client, Auth, membership, rules and core collaboration
 
+The shared time-entry pilot extends the scoped task journal with append-only records and a historical rate snapshot. The existing project model's named-resource time logging and imports still need a migration mapping. Canvas, governance, and linked-record lifecycle are still open. [Shared time checkpoint](qa/spark-foundation/TASK-TIME-CHECKPOINT.md)
+
+
 **Authentication checkpoint — 26 December 2026 (source candidate):**
 - Implemented standalone Firebase Auth email/password signup and login, Auth display name, verification/resend/token refresh, reset, logout, guest access, and persistent SDK sessions on native/web. Web Google provider implemented; native Google integration and real device tests remain blocked.
 - Zero mandatory Firestore operations for account flows: no user profile docs, no startup membership read, no duplicate token store. Account scope is project+UID and stale handles invalidate on sign-out/account change. Existing local workspaces stay device-owned and are never uploaded on sign-in; actual account-scoped project cache/journal wiring remains pending with collaboration.
-- Spark rules require a verified email token; rule/emulator E2E checks still unexecuted in the current environment. Live Firebase config/authorized domains, real email delivery, Expo runtime and Google device tests await owner setup.
+- Spark rules require a verified email token. The dedicated Termux emulator suites cover Auth and the supported collaboration operations. Firebase app registration and initial Firestore deployment are recorded. Real email delivery, OAuth consent, attestation and device acceptance remain open.
 - The legacy emulator collaboration engine is still in use and separate. Remove it, its test-only sign-in, obsolete providers/configs and functions only after equivalent supported Spark workflows pass acceptance; do not retain replaced dead code.
 - Historical source-candidate results were 8 focused Auth passes and 915 passes, 233 failures and 17 skips in the app suite. Current Termux results are in the verification checkpoints below. Stage 3 remains open for full collaboration parity and device acceptance.
 
@@ -147,7 +150,7 @@ This is a cross-stage prerequisite, not a renumbering of the twelve product stag
 
 **Reported patch QA (26 December 2026):** runner self-tests and folder structure 12/12; full app phase 921 passed / 233 failed / 17 skipped (previous candidate 915/233/17); offline MOCTEST 17 scenarios / 170 samples passed provisional budgets; deliberately stricter budget failed as expected. Legacy and Spark emulator phases and optional emulator cost run blocked by unavailable CLI/dependencies. Evidence generation and syntax checks passed. These are recorded patch results, not fresh tests of the owner's checkout.
 
-**Measurement boundary:** offline SDK doubles and application payload bytes are not billed operations or TCP/TLS bandwidth. Emulator SDK calls and local latency do not establish production capacity. Rule-dependent reads, index reads, actual egress and live quota use need separate evidence. Canvas, deletion, invitation acceptance and full synchronization remain unsupported by the current cost pilot; extend scenarios as each feature lands.
+**Measurement boundary:** offline SDK doubles and application payload bytes are not billed operations or TCP/TLS bandwidth. Emulator SDK calls and local latency do not establish production capacity. Rule-dependent reads, index reads, actual egress and live quota use need separate evidence. Canvas, deletion and full synchronization remain outside the cost pilot. Invitation acceptance, comments and shared time have dedicated emulator scenarios.
 
 **Termux gate:** the historical 233 failures did not reproduce with installed dependencies. The two current app failures were fixed and both emulator phases and MOCTEST emulator mode ran. Cost budgets remain provisional. Production acceptance still depends on the security and device gates.
 

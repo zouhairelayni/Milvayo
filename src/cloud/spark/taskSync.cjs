@@ -75,6 +75,12 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
           check();
           return response;
         },
+        async addTime(intent) {
+          check();
+          const response = await transport.addTime(intent);
+          check();
+          return response;
+        },
         async patch(intent, options) {
           check();
           const response = await transport.patch(intent, options);
@@ -96,12 +102,21 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
         check();
         return result;
       }),
+      listTime: (taskId, options) => run(async () => {
+        const result = await transport.listTime(pid, taskId, options);
+        check();
+        return result;
+      }),
       previewReview: () => run(async () => {
         preview = null;
         const row = queue.snapshot()[0];
         if (row?.state !== 'review') throw Error('No queued edit needs review');
         if (row.intent.kind === 'comment-add' || row.intent.kind === 'comment-remove') {
           throw Error('A comment operation cannot be reapplied as a task edit');
+        }
+        if (row.intent.kind === 'time-add') {
+          return { mutationId: row.intent.mutationId, kind: row.intent.kind, desired: row.intent.desired,
+            error: row.error, shared: null };
         }
         const current = await transport.getTask(pid, row.intent.taskId);
         check();

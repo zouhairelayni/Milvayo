@@ -20,6 +20,12 @@
     { "collectionGroup": "invitations", "fieldPath": "acceptedBy", "indexes": [] },
     { "collectionGroup": "inviteClaims", "fieldPath": "claimedAt", "indexes": [] },
     { "collectionGroup": "notes", "fieldPath": "body", "indexes": [] },
-    { "collectionGroup": "notes", "fieldPath": "actorUid", "indexes": [] }
+    { "collectionGroup": "notes", "fieldPath": "actorUid", "indexes": [] },
+    { "collectionGroup": "timeEntries", "fieldPath": "actorUid", "indexes": [] },
+    { "collectionGroup": "timeEntries", "fieldPath": "day", "indexes": [] },
+    { "collectionGroup": "timeEntries", "fieldPath": "hundredths", "indexes": [] },
+    { "collectionGroup": "timeEntries", "fieldPath": "note", "indexes": [] },
+    { "collectionGroup": "timeEntries", "fieldPath": "rateCents", "indexes": [] },
+    { "collectionGroup": "timeRates", "fieldPath": "cents", "indexes": [] }
   ]
 }

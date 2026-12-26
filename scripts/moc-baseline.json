@@ -288,6 +288,10 @@
     "emulator:comment-list-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
     "emulator:comment-remove": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 },
     "emulator:comment-remove-duplicate": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
-    "emulator:invite-owner-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 }
+    "emulator:invite-owner-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
+    "emulator:time-rate-update": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0, "transactionAttempts": 1, "writeAttempts": 1 },
+    "emulator:time-entry-create": { "reads": 2, "writes": 1, "deletes": 0, "retries": 0, "transactionAttempts": 1, "writeAttempts": 1 },
+    "emulator:time-entry-duplicate": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0, "transactionAttempts": 1, "writeAttempts": 0 },
+    "emulator:time-entry-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0, "transactionAttempts": 0, "writeAttempts": 0 }
   }
 }

@@ -2,6 +2,7 @@
 'use strict';
 const M = require('./model.cjs');
 const { createInvitations } = require('./invitations.cjs');
+const { createTaskTime } = require('./taskTime.cjs');
 const { createTaskNotes } = require('./taskNotes.cjs');
 // Explicit SDK injection makes the transaction logic testable offline. This pilot
 // is NOT wired into the production UI. The caller supplies a verified emulator db.
@@ -87,6 +88,6 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
     }, onError);
   }
   return { createProject, grant, createTask, patch, getTask, listProjects, listenTasks, ...createInvitations({ db, sdk, uid, root, pageConstraints }),
-    ...createTaskNotes({ db, sdk, uid }) };
+    ...createTaskNotes({ db, sdk, uid }), ...createTaskTime({ db, sdk, uid }) };
 }
 module.exports = { createSparkPilot };
