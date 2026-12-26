@@ -29,3 +29,5 @@ A task mutation targets its task document and any explicitly required bounded re
 ## Shared-screen candidate (after 19fb08f)
 
 Tasks and Team capacity now share the emulator-only task editor. Title/priority, comments and self-logged time use the same scoped journal; project and time pages remain independent and local projects are unchanged. This is source-level screen access, not a lossless projection of the full legacy project. No legacy dispatcher action is retired. The roadmap C1–C9 exit gates require full migration, richer task/time/Canvas/governance semantics, linked-record lifecycle, device acceptance, caller audit and a verified rollback before removal.
+
+- `importBegin`, `importChunk`, `importExtras`, `importFinalize`: C3's private local staging covers canonical backup validation, bounded chunks, verified restart and export, and scoped abort. Shared publication, permissions mapping and local projection remain open. [C3 staging checkpoint](MIGRATION-STAGING-CHECKPOINT.md)

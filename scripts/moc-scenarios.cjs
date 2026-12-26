@@ -5,10 +5,10 @@ const {createSparkPilot}=require('../src/cloud/spark/transport.cjs');
 const M=require('../src/cloud/spark/model.cjs');
 const {createAccountController}=require('../src/cloud/auth/controller.cjs');
 const bytes=v=>v==null?0:Buffer.byteLength(JSON.stringify(v));
-const fields=['reads','writeAttempts','writes','deletes','transactionAttempts','retries','listenerEvents','listenerDocs','listenerChanges','uploadPayloadBytes','downloadPayloadBytes','authCalls'];
+const fields=['reads','writeAttempts','writes','deletes','transactionAttempts','retries','listenerStarts','listenerStops','peakListeners','listenerEvents','listenerDocs','listenerChanges','uploadPayloadBytes','downloadPayloadBytes','authCalls'];
 const blank=()=>Object.fromEntries(fields.map(k=>[k,0]));
 function meter(sdk){
- let counters=blank();
+ let counters=blank(), activeListeners=0;
  // Fail closed if the pilot starts using an unmetered SDK operation.
  const proxy=Object.fromEntries(['doc','collection','documentId','orderBy','limit','query','serverTimestamp','Timestamp','arrayUnion','increment','startAfter','where'].map(k=>[k,sdk[k]]));
  const upload=v=>{counters.uploadPayloadBytes+=bytes(v);};
@@ -34,13 +34,21 @@ function meter(sdk){
   counters.writes+=lastWrites;counters.deletes+=lastDeletes;
   return result;
  };
- proxy.onSnapshot=(q,opts,next,error)=>sdk.onSnapshot(q,opts,s=>{
-  counters.listenerEvents++;counters.listenerDocs+=s.docs.length;
-  const changes=s.docChanges();counters.listenerChanges+=changes.length;
-  // Count app-delivered JSON for every callback, not wire bytes or billable reads.
-  counters.downloadPayloadBytes+=bytes(s.docs.map(d=>d.data()));next(s);
- },error);
- return {sdk:proxy,reset(){counters=blank();},snapshot(){return {...counters};}};
+ proxy.onSnapshot=(q,opts,next,error)=>{
+  counters.listenerStarts++;
+  counters.peakListeners=Math.max(counters.peakListeners,++activeListeners);
+  const stop=sdk.onSnapshot(q,opts,s=>{
+   counters.listenerEvents++;counters.listenerDocs+=s.docs.length;
+   const changes=s.docChanges();counters.listenerChanges+=changes.length;
+   counters.downloadPayloadBytes+=bytes(s.docs.map(d=>d.data()));next(s);
+  },error);
+  return ()=>{
+   activeListeners--;
+   counters.listenerStops++;
+   stop();
+  };
+ };
+ return {sdk:proxy,reset(){counters=blank();counters.peakListeners=activeListeners;},snapshot(){return {...counters};}};
 }
 function offlineSdk(){
  const docs=new Map(),listeners=new Set();

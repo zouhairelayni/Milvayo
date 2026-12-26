@@ -6,6 +6,7 @@ import {getSparkAccount} from '../auth/client';
 import {acquireLocalWriter} from '../localWriter';
 const {createSparkPilot}=require('./transport.cjs');
 const {openTaskSync}=require('./taskSync.cjs');
+const {openMigrationStage}=require('./migrationStage.cjs');
 const {prepareInvitation,invitationFromLink,invitationLink}=require('./invitations.cjs');
 
 let db;
@@ -46,4 +47,11 @@ export function openSparkCollaboration(expectedUid) {
     invitationFromLink,
     invitationLink,
   };
+}
+
+// Explicit callers can verify a local staging archive without opening Firestore.
+export function openSparkMigrationStage(id) {
+  const {controller}=getSparkAccount();
+  if(!controller) throw Error('A verified Milvayo account is required');
+  return openMigrationStage({controller,storage:AsyncStorage,acquireWriter:acquireLocalWriter,id});
 }

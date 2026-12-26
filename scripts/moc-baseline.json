@@ -292,6 +292,11 @@
     "emulator:time-rate-update": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0, "transactionAttempts": 1, "writeAttempts": 1 },
     "emulator:time-entry-create": { "reads": 2, "writes": 1, "deletes": 0, "retries": 0, "transactionAttempts": 1, "writeAttempts": 1 },
     "emulator:time-entry-duplicate": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0, "transactionAttempts": 1, "writeAttempts": 0 },
-    "emulator:time-entry-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0, "transactionAttempts": 0, "writeAttempts": 0 }
+    "emulator:time-entry-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0, "transactionAttempts": 0, "writeAttempts": 0 },
+    "emulator:shared-screen-open-and-edit": { "reads": 6, "writes": 4, "deletes": 0, "retries": 0, "listenerStarts": 1, "listenerStops": 0, "peakListeners": 1 },
+    "emulator:shared-screen-pagination": { "reads": 4, "writes": 0, "deletes": 0, "retries": 0, "listenerStarts": 1, "listenerStops": 1, "peakListeners": 1 },
+    "emulator:shared-screen-navigation": { "reads": 0, "writes": 0, "deletes": 0, "retries": 0, "listenerStarts": 1, "listenerStops": 1, "peakListeners": 1 },
+    "emulator:shared-screen-reconnect": { "reads": 2, "writes": 1, "deletes": 0, "retries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 1 },
+    "emulator:shared-screen-account-switch": { "reads": 0, "writes": 0, "deletes": 0, "retries": 0, "listenerStarts": 1, "listenerStops": 2, "peakListeners": 1 }
   }
 }

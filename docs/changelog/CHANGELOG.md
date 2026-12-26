@@ -1,3 +1,8 @@
+## Unreleased — C3 private migration staging and shared-screen cost checks
+
+- Added private resumable staging for canonical project records and existing collaboration backups. The staged export keeps historical records, identities, relationships, rates and currencies in their original formats and rejects invalid checksums or lossy workspace projections.
+- Added emulator cost budgets for the shared-screen session, including listener duplication, navigation, paging, reconnect and account switching. Device acceptance and shared publication remain open.
+
 ## Unreleased — C2 shared task and time screen candidate
 
 - Moved the Spark demo workflow from account settings into the normal Tasks and Team capacity screens, using one shared editor. The existing task journal now accepts screen-entered decimal hours and calendar dates; task priority and comments use the same queue. Pages are opt-in and no project totals are inferred from partial data.
