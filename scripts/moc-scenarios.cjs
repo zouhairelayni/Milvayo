@@ -164,6 +164,7 @@ async function invitationScenarios(env, sdk, samples) {
   const request = prepareInvitation(p, email, 'viewer');
   const cancel = prepareInvitation(p, email, 'viewer');
   await measure(issuer, 'invite-send', () => issuer.pilot.sendInvitation(request));
+  await measure(issuer, 'invite-owner-page', () => issuer.pilot.listInvitations(p, {pageLimit:1}));
   await measure(recipient, 'invite-accept', () => recipient.pilot.acceptInvitation(p, request.invitationId));
   await measure(recipient, 'project-directory-page', () => recipient.pilot.listProjects({pageLimit:1}));
   await measure(recipient, 'task-review-read', () => recipient.pilot.getTask(p, 'task'));

@@ -86,7 +86,7 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
         boundedPage: true, nextCursor: rows.length === pageLimit ? rows.at(-1).id : null });
     }, onError);
   }
-  return { createProject, grant, createTask, patch, getTask, listProjects, listenTasks, ...createInvitations({ db, sdk, uid, root }),
+  return { createProject, grant, createTask, patch, getTask, listProjects, listenTasks, ...createInvitations({ db, sdk, uid, root, pageConstraints }),
     ...createTaskNotes({ db, sdk, uid }) };
 }
 module.exports = { createSparkPilot };

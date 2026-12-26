@@ -21,3 +21,5 @@ A task mutation targets its task document and any explicitly required bounded re
 - No legacy handler qualifies for deletion solely on the basis of this slice. Keep the complete caller and parity inventory until each replacement supports the same authorized workflow.
 
 - `addComment` and the comment branch of `deleteTaskNote`: independently paged demo comments, verified commenter permissions, queued creation/removal and tombstone replay have emulator evidence. Shared time entries, legacy projection and linked-task deletion remain open.
+
+- `invite` and the invitation portion of `admin`: the demo owner can reopen and revoke earlier invitations through authorized pages. Legacy organization administration and unrelated organization-wide records remain pending.

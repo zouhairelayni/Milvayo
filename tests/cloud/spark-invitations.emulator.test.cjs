@@ -45,6 +45,13 @@ test('Spark invitations bind access to a verified recipient with atomic, single-
   await owner.pilot.createTask(pid, 'one', 'Initial title', 'Medium', 'create-1');
   const prepared = await send('guest@example.test');
   const token = prepared.invitationId;
+  owner.measured.reset();
+  const ownerPage = await owner.pilot.listInvitations(pid, { pageLimit: 1 });
+  assert.equal(ownerPage.rows[0].id, token);
+  assert.equal(ownerPage.rows[0].email, 'guest@example.test');
+  assert.equal(owner.measured.snapshot().reads, 1);
+  assert.deepEqual(await owner.pilot.listInvitations(pid, { after: ownerPage.nextCursor }), { rows: [], nextCursor: null });
+  await assertFails(candidate.pilot.listInvitations(pid));
   assert.deepEqual(invitationFromLink(invitationLink('https://milvayo.example/', pid, token), 'https://milvayo.example/'),
     { projectId: pid, invitationId: token });
   assert.deepEqual(await owner.pilot.sendInvitation(prepared), { outcome: 'duplicate' });

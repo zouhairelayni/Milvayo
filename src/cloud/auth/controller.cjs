@@ -8,8 +8,8 @@ function scopeKey(projectId, uid) {
   if (!projectId || !uid || typeof projectId !== 'string' || typeof uid !== 'string') throw Error('Account scope required');
   return 'milvayo-spark-account-v1:' + encodeURIComponent(projectId) + ':' + encodeURIComponent(uid);
 }
-function createAccountController({auth, sdk, googleSignIn, googleAvailable, projectId}) {
-  let state = { status: 'restoring', account: null, busy: false, googleAvailable, projectId };
+function createAccountController({auth, sdk, googleSignIn, googleAvailable, appleSignIn, appleAvailable = false, projectId}) {
+  let state = { status: 'restoring', account: null, busy: false, googleAvailable, appleAvailable, projectId };
   let generation = 0, activeUid = null, restoring = true, closed = false;
   const listeners = new Set();
   const publish = next => { if(closed) return; state = {...state,...next}; for(const fn of listeners) fn(state); };
@@ -41,6 +41,13 @@ function createAccountController({auth, sdk, googleSignIn, googleAvailable, proj
     if (!value || !value.includes('@')) throw error('auth/invalid-email','Enter a valid email address');
     return value;
   };
+  async function federatedSignIn(signIn, available, unavailable) {
+    requireGuest();
+    if(!available || typeof signIn!=='function') throw unavailable;
+    const result=await signIn(auth);
+    if(auth.currentUser?.uid!==result.user.uid) throw error('auth/account-changed','Account changed during sign-in');
+    observe(result.user);
+  }
   // No Firestore reads or writes: Firebase Auth is the identity/profile store.
   return {
     getState: () => state,
@@ -69,13 +76,10 @@ function createAccountController({auth, sdk, googleSignIn, googleAvailable, proj
       if(auth.currentUser?.uid!==result.user.uid) throw error('auth/account-changed','Account changed during sign-in');
       observe(result.user);
     }); },
-    google() { return run(async () => {
-      requireGuest();
-      if(!googleAvailable) throw error('auth/native-google-unavailable','Use Milvayo Web/PWA for Google sign-in');
-      const result=await googleSignIn(auth);
-      if(auth.currentUser?.uid!==result.user.uid) throw error('auth/account-changed','Account changed during sign-in');
-      observe(result.user);
-    }); },
+    google() { return run(() => federatedSignIn(googleSignIn,googleAvailable,
+      error('auth/native-google-unavailable','Use Milvayo Web/PWA for Google sign-in'))); },
+    apple() { return run(() => federatedSignIn(appleSignIn,appleAvailable,
+      error('auth/native-apple-unavailable','Use Milvayo Web/PWA for Apple sign-in'))); },
     resetPassword(email) { return run(async () => {
       requireGuest();
       try { await sdk.sendPasswordResetEmail(auth,emailValue(email)); }

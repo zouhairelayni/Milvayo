@@ -287,6 +287,7 @@
     "emulator:comment-create-duplicate": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
     "emulator:comment-list-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
     "emulator:comment-remove": { "reads": 1, "writes": 1, "deletes": 0, "retries": 0 },
-    "emulator:comment-remove-duplicate": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 }
+    "emulator:comment-remove-duplicate": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 },
+    "emulator:invite-owner-page": { "reads": 1, "writes": 0, "deletes": 0, "retries": 0 }
   }
 }

@@ -31,6 +31,7 @@ export function openSparkCollaboration() {
     sendInvitation:bind(pilot.sendInvitation),
     acceptInvitation:bind(pilot.acceptInvitation),
     revokeInvitation:bind(pilot.revokeInvitation),
+    listInvitations:bind(pilot.listInvitations),
     prepareInvitation:(pid,email,role)=>{
       scope.assertCurrent();
       return prepareInvitation(pid,email,role,{crypto:Crypto});

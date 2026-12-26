@@ -22,6 +22,7 @@ export default function SparkCollaboration({uid}) {
   const [target,setTarget]=useState('');
   const [role,setRole]=useState('viewer');
   const [invite,setInvite]=useState(null);
+  const [issued,setIssued]=useState(null);
   const [shareUrl,setShareUrl]=useState('');
   const [task,setTask]=useState(null);
   const [title,setTitle]=useState('');
@@ -83,7 +84,7 @@ export default function SparkCollaboration({uid}) {
   async function open(api,id) {
     if(session.current) await session.current.close();
     session.current=null;
-    setPage(null);setTask(null);setTitle('');setCommentPage(null);setComment('');setCurrent('');setInvite(null);setShareUrl('');setPending(0);setReview(null);setShared(null);
+    setPage(null);setTask(null);setTitle('');setCommentPage(null);setComment('');setCurrent('');setInvite(null);setIssued(null);setShareUrl('');setPending(0);setReview(null);setShared(null);
     const next=await api.openTaskSync(id);
     if(!mounted.current) {await next.close();return;}
     session.current=next;
@@ -148,6 +149,25 @@ export default function SparkCollaboration({uid}) {
       {invite?<Button label="Revoke last invitation" variant="ghost" disabled={busy} onPress={()=>submit(async(api,_active,id)=>{
         await api.revokeInvitation(id,invite.invitationId);setInvite(null);setShareUrl('');
       })}/>:null}
+      <Button label="Read owner invitations" variant="secondary" disabled={busy} onPress={()=>submit(async(api,_active,id)=>{
+        setIssued(null);
+        setIssued(await api.listInvitations(id));
+      })}/>
+      {issued?<View style={{gap:8}}>
+        {issued.rows.length===0?<T muted size={13}>No invitations on this page</T>:null}
+        {issued.rows.map(row=><View key={row.id} style={{gap:4}}>
+          <T>{row.email}</T>
+          <T muted size={12}>{row.role} · {row.state==='pending'&&row.expiryMs<=Date.now()?'expired':row.state}</T>
+          {row.state==='pending'?<Button label={`Revoke invitation for ${row.email}`} variant="ghost" disabled={busy} onPress={()=>submit(async(api,_active,id)=>{
+            await api.revokeInvitation(id,row.id);
+            if(invite?.invitationId===row.id) {setInvite(null);setShareUrl('');}
+            setIssued(page=>({...page,rows:page.rows.map(item=>item.id===row.id?{...item,state:'revoked'}:item)}));
+          })}/>:null}
+        </View>)}
+        {issued.nextCursor?<Button label="Next invitation page" variant="ghost" disabled={busy} onPress={()=>submit(async(api,_active,id)=>{
+          setIssued(await api.listInvitations(id,{after:issued.nextCursor}));
+        })}/>:null}
+      </View>:null}
       <Button label="Set member role" variant="secondary" disabled={busy||!target.trim()} onPress={()=>submit(async(api,_active,id)=>{await api.grant(id,target.trim(),role);setNotice('Member role saved.');})}/>
       <Button label="Remove member" variant="ghost" disabled={busy||!target.trim()} onPress={()=>submit(async(api,_active,id)=>{
         const result=await api.grant(id,target.trim(),null);

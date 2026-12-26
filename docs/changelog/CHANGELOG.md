@@ -1,3 +1,9 @@
+## Unreleased — App Check preparation, Apple sign-in and owner invitations
+
+- Added opt-in Web App Check and a native Android Play Integrity bridge candidate with separate runtime-only debug credentials. Native build and real attestation acceptance remain pending.
+- Added Apple sign-in on Web and emulator coverage of Apple identity and account switching.
+- Added bounded owner invitation discovery and revocation after reopening a project, using the existing Spark security rules.
+
 ## Unreleased — initial Spark Firestore deployment
 
 - Released the verified Spark rules and indexes to the dedicated Milvayo project. Confirmed the active rules hash, index readiness, disabled billing and unchanged App Check enforcement. Application collaboration stays on the demo emulator.

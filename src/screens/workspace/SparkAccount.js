@@ -13,8 +13,8 @@ const messages={
  'auth/user-not-found':'Email or password is incorrect',
  'auth/too-many-requests':'Too many attempts. Try again later.',
  'auth/network-request-failed':'Connection unavailable. Your local work is still available.',
- 'auth/popup-closed-by-user':'Google sign-in was cancelled',
- 'auth/popup-blocked':'Allow the Google sign-in popup in your browser and try again',
+ 'auth/popup-closed-by-user':'Sign-in was cancelled',
+ 'auth/popup-blocked':'Allow the sign-in popup in your browser and try again',
  'auth/account-exists-with-different-credential':'Sign in with your existing account method first',
  'auth/operation-not-allowed':'This sign-in method has not been enabled in Firebase',
  'auth/unauthorized-domain':'This web address is not authorized in Firebase',
@@ -71,7 +71,8 @@ export default function SparkAccount({onContinueLocal}){
    {mode!=='reset'?<Field label="Password"><Input value={password} onChangeText={setPassword} editable={!busy} secure accessibilityLabel="Account password" placeholder={mode==='signup'?'At least 8 characters':'Your password'}/></Field>:null}
    <Button label={busy?'Please wait…':mode==='signup'?'Create account':mode==='reset'?'Send reset email':'Sign in'} disabled={busy||!email.trim()||(mode!=='reset'&&!password)} onPress={submit}/>
    {mode==='signin'?<>
-    {state.googleAvailable?<Button label="Continue with Google" variant="secondary" disabled={busy} onPress={()=>run(()=>controller.google())}/>:<T muted size={12}>Google sign-in is available on Milvayo Web/PWA. Native Google sign-in requires a separate native integration.</T>}
+    {state.googleAvailable?<Button label="Continue with Google" variant="secondary" disabled={busy} onPress={()=>run(()=>controller.google())}/>:<T muted size={12}>Google and Apple sign-in are available on Milvayo Web/PWA.</T>}
+    {state.appleAvailable?<Button label="Continue with Apple" variant="secondary" disabled={busy} onPress={()=>run(()=>controller.apple())}/>:null}
     <Button label="Create account" variant="ghost" disabled={busy} onPress={()=>choose('signup')}/>
     <Button label="Forgot password?" variant="ghost" disabled={busy} onPress={()=>choose('reset')}/>
    </>:<Button label="Back to sign in" variant="ghost" disabled={busy} onPress={()=>choose('signin')}/>}

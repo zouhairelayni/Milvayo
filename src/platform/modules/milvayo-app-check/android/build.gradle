@@ -1,0 +1,12 @@
+// /src/platform/modules/milvayo-app-check/android/build.gradle
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+android {
+  namespace 'expo.modules.milvayoappcheck'
+}
+dependencies {
+  implementation platform('com.google.firebase:firebase-bom:34.14.0')
+  implementation 'com.google.firebase:firebase-appcheck-playintegrity'
+}

@@ -118,3 +118,29 @@ test('Auth emulator: Google identity persists through SDK reinitialization and l
   assert.notEqual(controller.captureVerifiedScope().key, original.key);
   await controller.signOut();
 });
+
+test('Auth emulator: Apple provider signs in under a separate verified account scope', {
+  skip: process.env.MILVAYO_SPARK_EMULATORS !== '1' ? 'Requires Spark Auth emulator' : false,
+  timeout: 60000,
+}, async t => {
+  const { initializeApp, deleteApp } = require('firebase/app');
+  const sdk = require('firebase/auth');
+  const projectId = 'demo-milvayo-spark';
+  const app = initializeApp({ apiKey: 'milvayo-spark-emulator', projectId }, 'apple-' + randomUUID());
+  const auth = sdk.initializeAuth(app,{persistence:sdk.inMemoryPersistence});
+  sdk.connectAuthEmulator(auth,'http://127.0.0.1:9198',{disableWarnings:true});
+  const appleSignIn = current => sdk.signInWithCredential(current,new sdk.OAuthProvider('apple.com').credential({
+    idToken: JSON.stringify({ sub:randomUUID(),email:randomUUID()+'@example.test',email_verified:true }),
+  }));
+  const controller = createAccountController({auth,sdk,projectId,appleAvailable:true,appleSignIn});
+  t.after(async()=>{controller.close();await deleteApp(app);});
+  await auth.authStateReady();
+  assert.equal(controller.getState().appleAvailable,true);
+  await controller.apple();
+  assert.equal((await sdk.getIdTokenResult(auth.currentUser)).signInProvider,'apple.com');
+  const original=controller.captureVerifiedScope();
+  await controller.signOut();
+  assert.throws(()=>original.assertCurrent(),/expired/);
+  await controller.apple();
+  assert.notEqual(controller.captureVerifiedScope().key,original.key);
+});

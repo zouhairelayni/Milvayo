@@ -35,7 +35,7 @@ function invitationFromLink(link, appUrl) {
   return { projectId: id(params.get('project')), invitationId: invitationId(params.get('invite')) };
 }
 
-function createInvitations({ db, sdk, uid, root }) {
+function createInvitations({ db, sdk, uid, root, pageConstraints }) {
   const invite = (projectId, token) =>
     sdk.doc(db, 'sparkProjects', id(projectId), 'invitations', invitationId(token));
 
@@ -99,7 +99,19 @@ function createInvitations({ db, sdk, uid, root }) {
     });
   }
 
-  return { sendInvitation, acceptInvitation, revokeInvitation };
+  async function listInvitations(projectId, { pageLimit = 20, after = null } = {}) {
+    const collection = sdk.collection(db, 'sparkProjects', id(projectId), 'invitations');
+    const query = sdk.query(collection, ...pageConstraints(pageLimit, after));
+    const snapshot = await sdk.getDocsFromServer(query);
+    const rows = snapshot.docs.map(doc => {
+      const invitation = doc.data();
+      return { id: doc.id, email: invitation.email, role: invitation.role, state: invitation.state,
+        expiryMs: invitation.expiresAt.toMillis() };
+    });
+    return { rows, nextCursor: rows.length === pageLimit ? rows.at(-1).id : null };
+  }
+
+  return { sendInvitation, acceptInvitation, revokeInvitation, listInvitations };
 }
 
 module.exports = { prepareInvitation, invitationLink, invitationFromLink, createInvitations };

@@ -101,6 +101,10 @@ Stages are planning units, not version numbers. Measure cost first and pass expl
 
 **Stage C task comments.** The demo adds independently paged task comments, commenter membership, verified authorship, offline comment operations and a replay-safe removal record. The legacy task-note action also handles time entries. That branch, project projection and linked-record deletion remain open. [Task comment QA](qa/spark-foundation/TASK-COMMENTS-CHECKPOINT.md)
 
+**Stage B App Check and Apple candidate.** Web attestation configuration, runtime-only debug credentials, an opt-in Android Play Integrity bridge, and Web Apple sign-in are implemented. Expo autolinking and Auth emulator coverage are separate from real provider and device acceptance. Enforcement remains off. [App Check QA](qa/spark-auth/APP-CHECK-CHECKPOINT.md)
+
+**Stage C invitation administration.** The demo owner can open a server-authorized page of earlier invitations and revoke a selected invitation after restart. Full legacy collaboration parity is still open.
+
 **Priority:** P0 | **Dependencies:** Stages 1–2
 
 1. Emulator-only prototype separate from existing v4: explicit Spark config/approved Firebase project allowlist, real-auth-compatible client interface, persistent native/web sessions, no Function/Storage/RTDB production dependency.

@@ -59,3 +59,7 @@ Use the local Spark emulator command above and two verified emulator accounts. S
 4. Remove the member. Verify access expires and older pending invitations cannot restore it. Issue a fresh link if the member should rejoin. Confirm local project editing and backup still work.
 
 Device results belong in [Stage B Auth QA](../qa/spark-auth/QA.md) and the [collaboration checkpoint](../qa/spark-foundation/COLLABORATION-CHECKPOINT.md). Demo collaboration uses a narrow schema for tasks. Existing device-owned projects remain outside this workflow.
+
+## Apple and App Check
+
+Web accounts also have an Apple popup adapter. Use the same authorized Web origin as for Google and test real Apple consent separately from the Auth emulator. The opt-in App Check modes, private debug setup and Android build preparation are documented in [Milvayo App Check](spark-app-check.md). Expo Go keeps the existing email/password flow and local guest mode. The live enforcement policy remains unchanged.
