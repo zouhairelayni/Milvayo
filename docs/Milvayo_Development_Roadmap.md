@@ -300,7 +300,9 @@ Owner decisions: (1) exact baseline; (2) auxiliary private invite document excep
 
 **A2 verified working tree:** Bounded cleanup, verified duplicate finalization and a mixed project directory passed MTEST and both MOCTEST modes. Candidate writes remain disabled. [A2 QA](qa/spark-foundation/PUBLICATION-COST-A2.md)
 
-**Approval pending:** A0–A2 raw evidence and rollback patches were independently verified. Durable compact attempt mapping and app-level restart recovery still gate protocol-3 activation. C4's initial editable task scope is documented for review. [Checkpoint closure and C4 scope](qa/spark-foundation/PUBLICATION-CLOSURE-A0-A2.md)
+**C3 identity and recovery:** The compact publisher persists distinct source and cloud attempt IDs through staging and recovery. It verifies the original archive and the server-confirmed cursor before resuming. Compact writes stay disabled in the normal app and checked-in Rules. [Identity and recovery QA](qa/spark-foundation/COMPACT-IDENTITY-RECOVERY-C3.md)
+
+**A0–A2 approved:** The verified implementation is on `origin/work` at `60da155`. Protocol-3 activation remains gated. C4’s initial editable task scope is documented for review. [Checkpoint closure and C4 scope](qa/spark-foundation/PUBLICATION-CLOSURE-A0-A2.md)
 
 **Latest committed checkpoint:** C3 atomic publication chunks on the typed snapshot foundation. The shared screens use the existing Spark journal and paged editor. MOCTEST now measures the shared-session workflow and listener lifecycle. C3 can create, resume, verify, export and abort a private staged archive. A bounded typed profile publishes and reopens lossless project snapshots. Compact manifests, publication above 100 records, full archive projection and shared editing remain open. [Chunk publication QA](qa/spark-foundation/CHUNK-PUBLICATION-CHECKPOINT.md) · [Publication QA](qa/spark-foundation/TYPED-PUBLICATION-CHECKPOINT.md) · [C2 QA](qa/spark-foundation/SHARED-SCREENS-CHECKPOINT.md) · [C3 staging QA](qa/spark-foundation/MIGRATION-STAGING-CHECKPOINT.md)
 

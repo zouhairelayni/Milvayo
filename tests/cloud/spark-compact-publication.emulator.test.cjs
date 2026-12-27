@@ -6,8 +6,9 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { randomUUID } = require('node:crypto');
 const { makeProject } = require('../../src/domain/model.cjs');
-const { migrationSourceFromWorkspace } = require('../../src/cloud/spark/migrationStage.cjs');
+const { openMigrationStage, migrationSourceFromWorkspace } = require('../../src/cloud/spark/migrationStage.cjs');
 const { createSparkPilot } = require('../../src/cloud/spark/transport.cjs');
+const { openPublicationSession } = require('../../src/cloud/spark/publicationStage.cjs');
 const { createPublication } = require('../../src/cloud/spark/publication.cjs');
 const { planPublication, compactManifest } = require('../../src/cloud/spark/publicationModel.cjs');
 const { enableCompactDemoRules } = require('../../scripts/compact-demo-rules.cjs');
@@ -55,6 +56,72 @@ test('compact snapshot Rules bind the declared sequence, reject invalid writes a
     assert(response.ok, await response.text());
   };
   await load(enabled);
+  // Exercise the same scoped persistence and reattachment coordinator used by the app.
+  const durableOwner = actor('compact-durable-owner');
+  const files = new Map();
+  const storage = { getItem: async key => files.get(key), setItem: async (key, value) => files.set(key, value) };
+  let sequence = 0;
+  let current = true;
+  let loseReservation = true;
+  const attemptScope = { uid: 'compact-durable-owner', key: 'demo:compact-durable-owner', projectId,
+    assertCurrent() { if (!current) throw Error('Account changed'); } };
+  const attemptApi = createPublication({ db: durableOwner.db, scope: attemptScope, enableCompact: true, sdk: {
+    ...sdk,
+    async setDoc(...args) {
+      await sdk.setDoc(...args);
+      if (loseReservation) {
+        loseReservation = false;
+        throw Object.assign(Error('Lost reservation acknowledgement'), { code: 'unavailable' });
+      }
+    },
+  } });
+  const acquireWriter = async () => () => {};
+  const open = (options = {}) => openPublicationSession({
+    api: attemptApi, scope: attemptScope, storage, acquireWriter, projectId: plan.projectId,
+    source: () => source, openStage: id => openMigrationStage({
+      controller: { captureVerifiedScope: () => attemptScope }, storage, acquireWriter, id,
+    }), compact: { newCloudId: () => { sequence++; return 'p3-' + randomUUID(); } }, ...options,
+  });
+  let durable = await open();
+  const firstId = durable.projectId;
+  assert.equal(durable.sourceId, plan.projectId);
+  await durable.close(); // Stop before reservation.
+  durable = await open({ resume: true });
+  assert.equal(durable.projectId, firstId);
+  assert.equal((await durable.begin()).next, 0);
+  const offset = (await durable.appendChunk(0)).next;
+  await durable.close(); // Stop after commitment without persisting any cloud cursor.
+  current = false;
+  await assert.rejects(open({ resume: true }), /Account changed/);
+  current = true;
+  durable = await open({ resume: true });
+  assert.equal((await durable.progress()).next, offset);
+  await durable.close();
+  const stageChunk = [...files.keys()].find(key => key.endsWith(':chunk:0'));
+  files.set(stageChunk, '{}');
+  await assert.rejects(open({ resume: true }), /checksum mismatch/);
+  files.delete(stageChunk);
+  const wrong = migrationSourceFromWorkspace({ projects: [makeProject({
+    id: plan.projectId, name: 'Wrong source', importedAt: '2026-01-01',
+  })] });
+  await assert.rejects(open({ resume: true, remoteId: firstId, source: () => wrong }), /exact original/);
+  files.clear(); // Reinstall. Cloud inspection and verified original archive are sufficient.
+  durable = await open({ resume: true, remoteId: firstId });
+  assert.equal(durable.projectId, firstId);
+  assert.equal((await durable.progress()).next, offset);
+  await durable.close();
+  assert.equal(sequence, 1);
+  await assert.rejects(open({ compact: { newAttempt: true } }), /Cancel the existing/);
+  while ((await durableOwner.reader.abortById(firstId, plan.migrationId, { chunk: true })).state !== 'aborted') {}
+  durable = await open({ compact: { newAttempt: true, newCloudId: () => {
+    sequence++;
+    return 'p3-' + randomUUID();
+  } } });
+  assert.notEqual(durable.projectId, firstId);
+  assert.equal((await durableOwner.reader.recovery(firstId)).state, 'aborted');
+  assert.equal(sequence, 2);
+  await durable.close();
+
   await assert.rejects((await unverified.api.prepareCompact(stage, 'p3-' + randomUUID())).begin());
   assert.equal((await session.begin()).next, 0);
   await assertFails(sdk.getDocFromServer(ref(peer.db)));

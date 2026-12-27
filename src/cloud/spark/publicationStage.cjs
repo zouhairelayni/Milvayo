@@ -2,15 +2,15 @@
 'use strict';
 
 const { id } = require('./model.cjs');
-const { planPublication } = require('./publicationModel.cjs');
+const { planPublication, compactManifest, compactProfile } = require('./publicationModel.cjs');
 const { planMigration } = require('./migrationStage.cjs');
 
 const digest = /^[a-f0-9]{64}$/;
 const active = new Set();
 
-async function preparePublicationStage({ scope, storage, acquireWriter, openStage, projectId, source, resume, recovery }) {
+async function preparePublicationStage({ scope, storage, acquireWriter, openStage, projectId, source, resume, recovery, compact }) {
   const key = 'milvayo:spark:publication:' + scope.key + ':' + id(projectId);
-  const pointerKey = key + ':v1';
+  const pointerKey = key + (compact ? ':compact:v1' : ':v1');
   scope.assertCurrent();
   if (active.has(key)) throw Error('Publication is already open for this project');
   active.add(key);
@@ -42,6 +42,60 @@ async function preparePublicationStage({ scope, storage, acquireWriter, openStag
   try {
     release = await acquireWriter(key);
     scope.assertCurrent();
+    if (compact) {
+      const raw = await read(pointerKey);
+      let binding = raw == null ? null : JSON.parse(raw);
+      if (binding && (binding.version !== 1 || binding.protocol !== compactProfile ||
+          binding.sourceId !== projectId || !digest.test(binding.stageId) ||
+          !digest.test(binding.archiveDigest) || !digest.test(binding.migrationId) ||
+          !digest.test(binding.commitment) || typeof binding.ready !== 'boolean')) {
+        throw Error('Compact publication binding is invalid');
+      }
+      if (compact.newAttempt && (recovery || resume)) throw Error('Choose one publication action');
+      if (!binding && resume && !recovery) throw Error('No compact publication binding');
+      if (binding && !resume && !recovery && !compact.newAttempt) throw Error('Resume the existing compact publication');
+      if (binding && recovery && binding.cloudId !== recovery.projectId) throw Error('A different compact attempt is already bound');
+      if (binding && compact.newAttempt) {
+        const previous = await compact.inspect(binding.cloudId);
+        scope.assertCurrent();
+        if (previous.state !== 'aborted' || previous.migrationId !== binding.migrationId ||
+            previous.sourceId !== binding.sourceId || previous.commitment !== binding.commitment) {
+          throw Error('Cancel the existing compact publication before starting another');
+        }
+        binding = null;
+      }
+
+      const archive = binding?.ready && !recovery
+        ? await openStage(binding.stageId).exportVerified() : source();
+      scope.assertCurrent();
+      const plan = planPublication(archive, { compact: true });
+      checkPlan(plan, recovery?.migrationId ?? binding?.migrationId);
+      const local = planMigration(archive);
+      const cloudId = binding?.cloudId ?? recovery?.projectId ?? compact.newCloudId();
+      const manifest = compactManifest(cloudId, plan);
+      if ((binding && (binding.stageId !== local.id || binding.archiveDigest !== archive.checksum ||
+          binding.commitment !== manifest.commitment)) ||
+          (recovery && (recovery.protocol !== compactProfile || recovery.sourceId !== projectId ||
+          recovery.commitment !== manifest.commitment || recovery.total !== plan.rows.length ||
+          !['importing', 'published'].includes(recovery.state)))) {
+        throw Error('Choose the exact original archive for this publication');
+      }
+      if (!binding?.ready || recovery) {
+        const next = { version: 1, protocol: compactProfile, sourceId: projectId, cloudId, stageId: local.id,
+          archiveDigest: archive.checksum, migrationId: plan.migrationId, commitment: manifest.commitment };
+        await write(pointerKey, JSON.stringify({ ...next, ready: false }));
+        const stage = openStage(local.id);
+        await stage.stage(local, { repair: Boolean(recovery) });
+        scope.assertCurrent();
+        const verified = await stage.exportVerified();
+        scope.assertCurrent();
+        if (verified.checksum !== archive.checksum) throw Error('Local archive verification failed');
+        await write(pointerKey, JSON.stringify({ ...next, ready: true }));
+      }
+      handedOff = true;
+      return { plan: { ...plan, cloudId, compact: manifest }, close };
+    }
+
     const raw = await read(pointerKey);
     const legacy = await read(key);
     let pointer = raw === null || raw === undefined ? null : JSON.parse(raw);
@@ -95,4 +149,20 @@ async function preparePublicationStage({ scope, storage, acquireWriter, openStag
   }
 }
 
-module.exports = { preparePublicationStage };
+async function openPublicationSession({ api, remoteId, compact, ...options }) {
+  const recovery = remoteId ? await api.recovery(remoteId) : options.recovery;
+  if (recovery?.protocol === compactProfile && !compact) throw Error('Compact publication is disabled');
+  const draft = await preparePublicationStage({
+    ...options, recovery,
+    compact: compact && { ...compact, inspect: api.recovery },
+    projectId: compact ? options.projectId : recovery?.projectId ?? options.projectId,
+  });
+  try {
+    return { ...api.preparePlan(draft.plan), close: draft.close };
+  } catch (error) {
+    await draft.close();
+    throw error;
+  }
+}
+
+module.exports = { preparePublicationStage, openPublicationSession };

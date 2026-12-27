@@ -74,25 +74,18 @@ export function inspectSparkPublication(project) {
   return planPublication(migrationSourceFromWorkspace({projects:[project]})).rows.length;
 }
 
-const {preparePublicationStage}=require('./publicationStage.cjs');
+const {openPublicationSession}=require('./publicationStage.cjs');
 
 export async function prepareSparkPublication(project, expectedUid, {resume=false,recovery,archive}={}) {
   const {controller,emulator}=getSparkAccount();
   if(!controller||!emulator) throw Error('Shared publication requires the Spark demo emulators');
   const scope=controller.captureVerifiedScope();
   if(scope.uid!==expectedUid) throw Error('Account changed');
-  const draft=await preparePublicationStage({
-    scope, storage:AsyncStorage, acquireWriter:acquireLocalWriter,
+  const api=createPublication({db:getDemoFirestore(emulator),sdk,scope});
+  return openPublicationSession({
+    api, scope, storage:AsyncStorage, acquireWriter:acquireLocalWriter,
     openStage:id=>openMigrationStage({controller,storage:AsyncStorage,acquireWriter:acquireLocalWriter,id}),
-    projectId:recovery?.projectId??project.id, resume, recovery,
+    projectId:project?.id??recovery?.projectId, resume, recovery,
     source:()=>archive??migrationSourceFromWorkspace({projects:[project]}),
   });
-  try {
-    scope.assertCurrent();
-    const api=createPublication({db:getDemoFirestore(emulator),sdk,scope});
-    return {...api.preparePlan(draft.plan),close:draft.close};
-  } catch(error) {
-    await draft.close();
-    throw error;
-  }
 }

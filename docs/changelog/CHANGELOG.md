@@ -1,3 +1,9 @@
+## Unreleased — C3 durable compact publication recovery
+
+- Persist a versioned account-scoped binding before compact reservation. Rebuild the exact commitment during reconnect and original-archive reattachment, and verify authoritative cloud progress before resuming.
+- Keep compact writes confined to disposable emulator tests. Preserve protocol-2 recovery, remote-ID inspection, source-free cancellation and immutable exports.
+- Record restart, acknowledgement-loss and isolated emulator verification while preserving all 89 operation-cost ceilings.
+
 ## Unreleased — C3 bounded cleanup and snapshot discovery
 
 - Cancel up to three accepted snapshot rows per checkpoint. Keep one-row clients compatible and support owner cleanup with compact writes disabled.

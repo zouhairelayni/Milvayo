@@ -33,6 +33,10 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
       if (!sameManifest || state.ownerUid !== uid || state.migrationId !== plan.migrationId) {
         throw Error('Project or import identity changed');
       }
+      if (plan.compact && ['importing', 'published'].includes(state.state)) {
+        const expected = state.next === plan.rows.length ? terminalCommitment : plan.compact.segments.get(state.next)?.head;
+        if (!expected || state.cursor !== expected) throw Error('Compact import progress differs from the verified archive');
+      }
       return operation(tx, ref, state);
     });
     scope.assertCurrent();
@@ -186,7 +190,9 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
     const state = ownerState((await sdk.getDocFromServer(root(projectId))).data());
     scope.assertCurrent();
     return { projectId, migrationId: state.migrationId, next: state.next,
-      total: recordTotal(state), state: state.state };
+      total: recordTotal(state), state: state.state,
+      ...(state.protocol === compactProfile ? { protocol: compactProfile, sourceId: state.sourceId,
+        commitment: state.head } : {}) };
   }
 
   async function abortById(projectId, migrationId, { chunk = false } = {}) {
@@ -270,6 +276,7 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
     const offsets = new Map(plan.rows.map((entry, index) => [entry.key, index]));
     return {
       projectId: targetId(plan), total: plan.rows.length, migrationId: plan.migrationId,
+      ...(plan.compact ? { sourceId: plan.projectId } : {}),
       begin: () => begin(plan), progress: () => currentProgress(plan), append: index => append(plan, index),
       appendChunk: index => append(plan, index, plan.compact
         ? plan.compact.segments.get(index)?.keys.length ?? 0 : chunkLength(plan.rows, offsets, index)),
