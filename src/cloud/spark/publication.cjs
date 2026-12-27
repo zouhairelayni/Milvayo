@@ -3,9 +3,10 @@
 
 const S = require('../schema.cjs');
 const { id } = require('./model.cjs');
-const { profile, digest, planPublication, decodeProject } = require('./publicationModel.cjs');
+const { profile, compactProfile, terminalCommitment, digest, planPublication, decodeProject,
+  chunkLength, compactManifest } = require('./publicationModel.cjs');
 
-function createPublication({ db, sdk, scope }) {
+function createPublication({ db, sdk, scope, enableCompact = false }) {
   if (scope.projectId !== 'demo-milvayo-spark' || db.app?.options?.projectId !== scope.projectId) {
     throw Error('Shared publication requires the Spark demo emulators');
   }
@@ -13,14 +14,25 @@ function createPublication({ db, sdk, scope }) {
   const root = p => sdk.doc(db, 'sparkProjects', id(p));
   const row = (p, key) => sdk.doc(db, 'sparkProjects', id(p), 'projectRecords', key);
 
+  const targetId = plan => plan.cloudId ?? plan.projectId;
+  const recordTotal = state => state.protocol === compactProfile ? state.total : state.manifest.length;
+  const publicationProfile = state => [profile, compactProfile].includes(state?.protocol);
+  const recordsAt = p => sdk.collection(db, 'sparkProjects', id(p), 'projectRecords');
+
   async function checkpoint(plan, operation) {
     scope.assertCurrent();
     const result = await sdk.runTransaction(db, async tx => {
       scope.assertCurrent();
-      const ref = root(plan.projectId);
+      const ref = root(targetId(plan));
       const state = (await tx.get(ref)).data();
-      if (state?.ownerUid !== uid || state.migrationId !== plan.migrationId ||
-          !S.equal(state.manifest, plan.rows.map(record => record.key))) throw Error('Project or import identity changed');
+      scope.assertCurrent();
+      const sameManifest = plan.compact
+        ? state?.protocol === compactProfile && state.sourceId === plan.projectId &&
+          state.head === plan.compact.commitment && state.total === plan.rows.length
+        : state?.protocol === profile && S.equal(state.manifest, plan.rows.map(record => record.key));
+      if (!sameManifest || state.ownerUid !== uid || state.migrationId !== plan.migrationId) {
+        throw Error('Project or import identity changed');
+      }
       return operation(tx, ref, state);
     });
     scope.assertCurrent();
@@ -29,102 +41,197 @@ function createPublication({ db, sdk, scope }) {
 
   function currentProgress(plan) {
     return checkpoint(plan, (_tx, _ref, state) => ({
-      projectId: plan.projectId, migrationId: plan.migrationId, next: state.next, state: state.state,
+      projectId: targetId(plan), migrationId: plan.migrationId, next: state.next, state: state.state,
     }));
   }
 
   async function begin(plan) {
     scope.assertCurrent();
-    const manifest = plan.rows.map(record => record.key);
-    const initial = { protocol: profile, id: plan.projectId, ownerUid: uid, memberUids: [uid], roles: {},
-      name: plan.name, state: 'importing', migrationId: plan.migrationId, manifest, next: 0 };
-    const ref = root(plan.projectId);
+    const manifest = plan.compact ? {
+      protocol: compactProfile, sourceId: plan.projectId, total: plan.rows.length,
+      head: plan.compact.commitment, cursor: plan.compact.commitment, keys: [],
+    } : { protocol: profile, manifest: plan.rows.map(record => record.key) };
+    const initial = { ...manifest, id: targetId(plan), ownerUid: uid, memberUids: [uid], roles: {},
+      name: plan.name, state: 'importing', migrationId: plan.migrationId, next: 0 };
+    const ref = root(targetId(plan));
     // A denied create may be a lost acknowledgement. Only recover the same immutable import.
     try { await sdk.setDoc(ref, initial); }
     catch (error) {
       if (!['permission-denied', 'unavailable', 'deadline-exceeded'].includes(error.code)) throw error;
       return checkpoint(plan, (_tx, _ref, current) => {
         if (!['importing', 'published'].includes(current.state)) throw Error('Import is no longer available');
-        return { projectId: plan.projectId, migrationId: plan.migrationId, next: current.next, state: current.state };
+        return { projectId: targetId(plan), migrationId: plan.migrationId, next: current.next, state: current.state };
       });
     }
     scope.assertCurrent();
-    return { projectId: plan.projectId, migrationId: plan.migrationId, next: 0, state: 'importing' };
+    return { projectId: targetId(plan), migrationId: plan.migrationId, next: 0, state: 'importing' };
   }
 
   async function append(plan, index, count = 1) {
-    const entries = plan.rows.slice(index, index + count);
+    const segment = plan.compact?.segments.get(index);
+    if (plan.compact && (!segment || count !== segment.keys.length)) throw Error('Invalid compact import checkpoint');
+    const entries = plan.rows.slice(index, index + count).map((entry, offset) =>
+      segment ? { ...entry, ordinal: index + offset } : entry);
+    const projectId = targetId(plan);
     if (!Number.isSafeInteger(index) || index < 0 || !Number.isSafeInteger(count) ||
         count < 1 || count > 3 || entries.length !== count) throw Error('Invalid import checkpoint');
     const next = index + count;
     return checkpoint(plan, async (tx, ref, state) => {
       if (state.state !== 'importing' && state.state !== 'published') throw Error('Import is unavailable');
       if (next <= state.next) {
-        const saved = await Promise.all(entries.map(entry => tx.get(row(plan.projectId, entry.key))));
+        const saved = await Promise.all(entries.map(entry => tx.get(row(projectId, entry.key))));
+        scope.assertCurrent();
         if (!saved.every((snapshot, offset) => S.equal(snapshot.data(), entries[offset]))) {
           throw Error('Import record differs from the staged source');
         }
         return { outcome: 'duplicate', next: state.next };
       }
       if (state.state !== 'importing' || index !== state.next) throw Error('Earlier import checkpoints are required');
-      for (const entry of entries) tx.set(row(plan.projectId, entry.key), entry);
-      tx.update(ref, { next });
+      if (segment && state.cursor !== segment.head) throw Error('Compact import proof changed');
+      for (const entry of entries) tx.set(row(projectId, entry.key), entry);
+      tx.update(ref, segment ? { next, keys: segment.keys, cursor: segment.tail } : { next });
       return { outcome: 'write', next };
     });
   }
 
   const backupFor = records => ({ format: 'milvayo.cloud.backup.v1', schema: S.SCHEMA, records, checksum: digest(records) });
 
-  async function readProject(projectId, allowStaging = false) {
+  async function readOrdered(projectId, state) {
+    if (state.protocol === profile) {
+      const result = await sdk.getDocsFromServer(sdk.query(recordsAt(projectId), sdk.limit(100)));
+      scope.assertCurrent();
+      const records = new Map(result.docs.map(doc => [doc.id, doc.data()]));
+      if (records.size !== state.manifest.length) throw Error('Shared project failed archive verification');
+      return state.manifest.map(key => records.get(key));
+    }
+
+    if (state.next !== state.total || state.cursor !== terminalCommitment) throw Error('Compact import is incomplete');
+    const rows = [];
+    const pageSize = 20;
+    while (true) {
+      scope.assertCurrent();
+      const cursor = rows.length ? [sdk.startAfter(rows.length - 1)] : [];
+      const result = await sdk.getDocsFromServer(sdk.query(recordsAt(projectId),
+        sdk.orderBy('ordinal'), ...cursor, sdk.limit(pageSize)));
+      scope.assertCurrent();
+      for (const doc of result.docs) {
+        const { ordinal, ...entry } = doc.data();
+        if (ordinal !== rows.length || doc.id !== entry.key || rows.length >= state.total) {
+          throw Error('Compact archive has missing or extra records');
+        }
+        rows.push(entry);
+      }
+      if (result.size < pageSize) break;
+    }
+    if (rows.length !== state.total) throw Error('Compact archive has missing records');
+    return rows;
+  }
+
+  async function readProject(projectId, allowStaging = false, finalizing = false) {
     scope.assertCurrent();
     const state = (await sdk.getDocFromServer(root(projectId))).data();
-    if (state?.protocol !== profile || (state.state !== 'published' &&
-        !(allowStaging && state.state === 'importing' && state.ownerUid === uid))) throw Error('Shared project is unavailable');
-    const collection = sdk.collection(db, 'sparkProjects', id(projectId), 'projectRecords');
-    const result = await sdk.getDocsFromServer(sdk.query(collection, sdk.limit(100)));
     scope.assertCurrent();
-    const records = new Map(result.docs.map(doc => [doc.id, doc.data()]));
-    const ordered = state.manifest.map(key => records.get(key));
-    if (records.size !== ordered.length || ordered.some(entry => !entry) ||
-        digest(ordered) !== state.migrationId) throw Error('Shared project failed archive verification');
-    const project = decodeProject(projectId, ordered);
-    // Validate canonical hierarchy and scheduling before a caller can display or export it.
+    if (!publicationProfile(state) || (state.state !== 'published' &&
+        !(allowStaging && state.state === 'importing' && state.ownerUid === uid))) throw Error('Shared project is unavailable');
+    const compact = state.protocol === compactProfile;
+    const ordered = await readOrdered(projectId, state);
+    if (ordered.some(entry => !entry) || digest(ordered) !== state.migrationId) {
+      throw Error('Shared project failed archive verification');
+    }
+    const project = decodeProject(compact ? state.sourceId : projectId, ordered);
     const canonical = S.pack({ projects: [project] });
-    if (planPublication(backupFor(canonical)).migrationId !== state.migrationId) {
+    const verified = planPublication(backupFor(canonical), { historical: !compact, compact });
+    if (verified.migrationId !== state.migrationId ||
+        (compact && compactManifest(projectId, verified).commitment !== state.head)) {
       throw Error('Shared project contains noncanonical typed records');
+    }
+    // Publication reauthorizes in the final transaction. Standalone exports
+    // and reopens reauthorize after paging, including a revoke during readback.
+    if (compact && !finalizing) {
+      scope.assertCurrent();
+      const current = (await sdk.getDocFromServer(root(projectId))).data();
+      scope.assertCurrent();
+      if (current?.state !== state.state || current.head !== state.head ||
+          current.migrationId !== state.migrationId || !current.memberUids.includes(uid)) {
+        throw Error('Shared project changed during verification');
+      }
     }
     return { state, project, records: canonical };
   }
 
   async function publish(plan) {
-    const readback = await readProject(plan.projectId, true);
+    const readback = await readProject(targetId(plan), true, true);
     if (readback.state.migrationId !== plan.migrationId || readback.state.ownerUid !== uid) {
       throw Error('Import verification differs from the local stage');
     }
+    if (readback.state.state === 'published') return { outcome: 'duplicate' };
     return checkpoint(plan, (tx, ref, state) => {
       if (state.state === 'published') return { outcome: 'duplicate' };
-      if (state.state !== 'importing' || state.next !== state.manifest.length) throw Error('Import is incomplete');
+      if (state.state !== 'importing' || state.next !== recordTotal(state)) throw Error('Import is incomplete');
       tx.update(ref, { state: 'published' });
       return { outcome: 'write' };
     });
   }
 
-  async function abort(plan) {
-    return checkpoint(plan, (tx, ref, state) => {
-      if (state.state === 'aborted') return { outcome: 'duplicate', next: 0, state: 'aborted' };
-      if (state.state !== 'importing' && state.state !== 'aborting') throw Error('Published projects cannot be aborted');
-      if (state.state === 'importing') {
-        tx.update(ref, { state: 'aborting' });
-        return { outcome: 'write', next: state.next, state: 'aborting' };
-      }
-      if (state.next > 0) {
-        tx.delete(row(plan.projectId, state.manifest[state.next - 1]));
-        tx.update(ref, { next: state.next - 1 });
-        return { outcome: 'write', next: state.next - 1, state: 'aborting' };
-      }
-      tx.update(ref, { state: 'aborted' });
-      return { outcome: 'write', next: 0, state: 'aborted' };
+  function ownerState(state, migrationId) {
+    if (!publicationProfile(state) || state.ownerUid !== uid ||
+        (migrationId !== undefined && state.migrationId !== migrationId)) {
+      throw Error('Publication owner or import identity changed');
+    }
+    return state;
+  }
+
+  async function recovery(projectId) {
+    scope.assertCurrent();
+    const state = ownerState((await sdk.getDocFromServer(root(projectId))).data());
+    scope.assertCurrent();
+    return { projectId, migrationId: state.migrationId, next: state.next,
+      total: recordTotal(state), state: state.state };
+  }
+
+  async function abortById(projectId, migrationId, { chunk = false } = {}) {
+    scope.assertCurrent();
+    if (typeof migrationId !== 'string' || !/^[a-f0-9]{64}$/.test(migrationId)) throw Error('Import identity required');
+    const result = await sdk.runTransaction(db, async tx => {
+      scope.assertCurrent();
+      const ref = root(projectId);
+      const state = ownerState((await tx.get(ref)).data(), migrationId);
+      scope.assertCurrent();
+      return abortStep(tx, ref, state, projectId, chunk ? 3 : 1);
     });
+    scope.assertCurrent();
+    return result;
+  }
+
+  async function abortStep(tx, ref, state, projectId, maximum = 1) {
+    if (state.state === 'aborted') return { outcome: 'duplicate', next: 0, state: 'aborted' };
+    if (state.state !== 'importing' && state.state !== 'aborting') throw Error('Published projects cannot be aborted');
+    if (state.state === 'importing') {
+      tx.update(ref, { state: 'aborting' });
+      return { outcome: 'write', next: state.next, state: 'aborting' };
+    }
+    if (state.next > 0) {
+      const count = Math.min(maximum, state.next);
+      const next = state.next - count;
+      let keys;
+      if (state.protocol === compactProfile) {
+        const result = await sdk.getDocsFromServer(sdk.query(recordsAt(projectId),
+          sdk.orderBy('ordinal'), sdk.startAt(next), sdk.limit(count)));
+        scope.assertCurrent();
+        if (result.docs.length !== count || result.docs.some((doc, index) => doc.data().ordinal !== next + index)) {
+          throw Error('Compact cancellation could not find the accepted records');
+        }
+        keys = result.docs.map(doc => doc.id);
+        tx.update(ref, { next, keys });
+      } else {
+        keys = state.manifest.slice(next, state.next);
+        tx.update(ref, { next });
+      }
+      for (const key of keys) tx.delete(row(projectId, key));
+      return { outcome: 'write', next, state: 'aborting' };
+    }
+    tx.update(ref, { state: 'aborted' });
+    return { outcome: 'write', next: 0, state: 'aborted' };
   }
 
   async function grantViewer(projectId, recipient, enabled) {
@@ -146,31 +253,37 @@ function createPublication({ db, sdk, scope }) {
 
   async function prepare(stage) {
     scope.assertCurrent();
-    const plan = planPublication(await stage.exportVerified());
+    return preparePlan(planPublication(await stage.exportVerified()));
+  }
+
+  async function prepareCompact(stage, cloudId) {
     scope.assertCurrent();
+    if (!enableCompact) throw Error('Compact publication is disabled');
+    const plan = planPublication(await stage.exportVerified(), { compact: true });
+    scope.assertCurrent();
+    return preparePlan({ ...plan, cloudId, compact: compactManifest(cloudId, plan) });
+  }
+
+  function preparePlan(plan) {
+    scope.assertCurrent();
+    if (plan.compact && !enableCompact) throw Error('Compact publication is disabled');
     const offsets = new Map(plan.rows.map((entry, index) => [entry.key, index]));
-    function appendChunk(index) {
-      let count = 1;
-      for (const entry of plan.rows.slice(index + 1, index + 3)) {
-        if (entry.kind === 'task' && (offsets.get('board-' + entry.data.boardId) >= index ||
-            (entry.data.parentId && offsets.get('task-' + entry.data.parentId) >= index))) break;
-        count++;
-      }
-      return append(plan, index, count);
-    }
     return {
-      projectId: plan.projectId, total: plan.rows.length, migrationId: plan.migrationId,
-      begin: () => begin(plan), progress: () => currentProgress(plan), append: index => append(plan, index), appendChunk,
-      publish: () => publish(plan), abort: () => abort(plan),
+      projectId: targetId(plan), total: plan.rows.length, migrationId: plan.migrationId,
+      begin: () => begin(plan), progress: () => currentProgress(plan), append: index => append(plan, index),
+      appendChunk: index => append(plan, index, plan.compact
+        ? plan.compact.segments.get(index)?.keys.length ?? 0 : chunkLength(plan.rows, offsets, index)),
+      publish: () => publish(plan),
+      abort: () => checkpoint(plan, (tx, ref, state) => abortStep(tx, ref, state, targetId(plan))),
     };
   }
 
-  async function exportProject(projectId) {
-    const { records } = await readProject(projectId);
+  async function exportProject(projectId, { recover = false } = {}) {
+    const { records } = await readProject(projectId, recover);
     return backupFor(records);
   }
 
-  return { prepare, readProject: projectId => readProject(projectId), exportProject, grantViewer };
+  return { prepare, prepareCompact, preparePlan, recovery, abortById, readProject: projectId => readProject(projectId), exportProject, grantViewer };
 }
 
 module.exports = { createPublication };

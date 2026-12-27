@@ -71,6 +71,7 @@ test('project publication preflight makes no upload and explicit resume advances
   };
   const project={id:'supported',name:'Example'};
   const h=screenHarness('src/screens/workspace/ProjectPublication.js',{}, {mocks:{
+    '../../store/importFiles.cjs':require('../../src/store/importFiles.cjs'),
     '../../cloud/spark/client':{
       inspectSparkPublication:value=>{assert.equal(value,project);calls.push('preflight');return 4;},
       prepareSparkPublication:async(value,uid,options)=>{
@@ -87,4 +88,24 @@ test('project publication preflight makes no upload and explicit resume advances
   assert.ok(control(render(),'Publish verified copy'));
   await control(render(),'Resume staged publication').props.onPress();
   assert.deepEqual(calls,['preflight','prepare','progress',1,3,'publish']);
+});
+
+test('directory snapshots use the recovery selection without opening an editable session', {skip:unavailable},async()=>{
+  const {screenHarness,control}=harness;
+  const calls=[];
+  const snapshot={id:'snapshot',name:'Archive',state:'published',role:'viewer'};
+  const h=screenHarness('src/screens/workspace/SparkCollaboration.js',{}, {globals:{process:{env:{}}},mocks:{
+    'expo-crypto':{},'expo-clipboard':{},
+    '../../cloud/spark/client':{openSparkCollaboration:()=>({
+      listProjects:async()=>({rows:[],snapshots:[snapshot],nextCursor:null}),
+      openTaskSync:async()=>{calls.push('editor');throw Error('Unexpected editable session');},
+    })},
+    '../../cloud/spark/model.cjs':require('../../src/cloud/spark/model.cjs'),
+    '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
+    '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs')
+  }});
+  const render=()=>h.render('default',{uid:'alice',onSnapshot:value=>calls.push(value)});
+  await control(render(),'Find my demo projects').props.onPress();
+  control(render(),'Archive · Snapshot').props.onPress();
+  assert.deepEqual(calls,[snapshot]);
 });

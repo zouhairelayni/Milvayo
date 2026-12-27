@@ -13,7 +13,7 @@ const {localDay}=require('../../utils/localDay.cjs');
 const roles=['viewer','commenter','contributor','manager'];
 const inviteUrl=process.env.EXPO_PUBLIC_MILVAYO_INVITE_URL;
 
-export default function SparkCollaboration({uid,timeOnly=false}) {
+export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
   const [project,setProject]=useState('');
   const [name,setName]=useState('');
   const [projects,setProjects]=useState(null);
@@ -142,10 +142,13 @@ export default function SparkCollaboration({uid,timeOnly=false}) {
       setProjects(await api.listProjects());
     })}/>
     {projects?.rows.map(row=><Button key={row.id} label={row.name} variant="ghost" disabled={busy} onPress={()=>run(api=>open(api,row.id,row.role))}/>)}
+    {onSnapshot?projects?.snapshots?.map(row=><Button key={row.id}
+      label={`${row.name} · ${{published:'Snapshot',importing:'Pending',aborting:'Cancelling',aborted:'Cancelled'}[row.state]}`}
+      variant="ghost" disabled={busy} onPress={()=>onSnapshot(row)}/>):null}
     {projects?.nextCursor?<Button label="Next project page" variant="ghost" disabled={busy} onPress={()=>run(async api=>{
       setProjects(await api.listProjects({after:projects.nextCursor}));
     })}/>:null}
-    {projects?.rows.length===0?<T muted size={13}>No projects on this page</T>:null}
+    {projects?.rows.length===0&&(!onSnapshot||!projects.snapshots?.length)?<T muted size={13}>No projects on this page</T>:null}
     <Input accessibilityLabel="Demo project ID" placeholder="Demo project ID" value={project} onChangeText={setProject} editable={!busy}/>
     <Button label="Open demo project" variant="secondary" disabled={busy||!project.trim()} onPress={()=>run(api=>open(api,project.trim()))}/>
     {!timeOnly&&inviteUrl?<View style={{gap:8}}>

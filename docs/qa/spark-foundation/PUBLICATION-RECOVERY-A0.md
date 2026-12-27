@@ -1,0 +1,28 @@
+# A0 publication preflight and recovery
+
+Specification and audit baseline [892c191 source audit and Codex plan](../../MILVAYO_892c191_SOURCE_AUDIT_AND_CODEX_PLAN.md). Development is in the working tree on `work`. The audit copy matches the Downloads file byte for byte. The baseline raw evidence is available in this checkout.
+
+## Compatibility and recovery
+
+- New publication plans use one typed preflight for the compatibility check and the source selected for preparation. It checks safe IDs, envelope projection, default board, field limits, finite numbers, calendar dates, row ordering and prior references before reservation. The full canonical archive must still round-trip. Already published protocol-2 snapshots retain the historical decoder and digest verification contract.
+- The account and project scoped pointer is stored before local chunk writes. It identifies the exact source and is marked ready only after a verified stage export. The old stage ID pointer is retained for rollback once ready. A pending pointer can resume with the exact same local source. Ready archives continue to use the original staged data when the workspace changes.
+- The existing local writer lease spans preparation and the UI publication action. AsyncStorage stays scoped to the captured account. An in-flight operation drains before its lease is released, and the scope is checked again across asynchronous boundaries. Firestore transactions still arbitrate independent devices.
+- Owners can check a protocol-2 attempt by shared project ID and finish cancellation with no private stage. Cancellation binds the freshly read migration digest and deletes the existing manifest prefix in reverse order, one row per transaction. A tombstone remains. An owner can export a complete private copy only after verifying the canonical archive and can reattach the exact original archive to an importing root. The Tasks sheet currently accepts the archive as JSON text with the existing 5 MB limit.
+- Rules still prove address and typed structural completeness. The digest comes from the importer. A direct authorized client can commit a structurally accepted but incorrectly attested archive. Readers reject that archive. Imported actor labels convey no access.
+- Protocol 2 retains the original project ID, its 100-record bound and the existing Rules and indexes. Compact commitments, a separate cloud attempt ID and rolled-back candidate recovery are A1 prerequisites. Batched cleanup and the remaining A2 cost optimizations depend on that checkpoint.
+
+## Rollback
+
+Restore the A0 source paths from `892c191` with the user's approval. Ready stages expose the legacy pointer and preserve their archive bytes. Pending versioned pointers and incomplete local chunks should be retained on the device so the A0 reader can resume them later. A downgrade may display an incomplete A0 attempt as unstaged. Returning to A0 retains the versioned pointer and detects conflicting older writes. Cloud cancellation progress and tombstones use the same shape as the baseline, and no Rules or index downgrade is required. Keep local workspaces, backup files, project data, and all prior commits.
+
+## Verification
+
+Focused local tests cover invalid preflight, pointer-first interruption, wrong-source rejection, account change during storage, the held lease, previous pointer strings and recovery after a corrupted chunk. The emulator suite additionally exercises source-free owner cleanup, stale identity and outsider denial, and a structurally accepted archive with a false digest. The operation-cost suite measures owner recovery as a new scenario. Expo Go, provider consent, signed builds, real attestation, on-device export and Fast Refresh require separate acceptance.
+
+Expo dependency alignment, JS/JSX parsing and Metro bundles for Web and Android passed. Headless Chromium rendered the guest workspace, dismissed the first-run tour and navigated to Tasks with cloud environment variables excluded. The existing onboarding SVG console error and Termux ARM64 DevTools warning reproduced. The shared recovery UI was exercised by the screen harness, with interactive shared-device acceptance still open.
+
+Offline MOCTEST passed 170 samples. Emulator MOCTEST passed 540 emulator samples and 170 offline samples across 71 scenarios. All 70 baseline ceilings are identical. The 10 source-free recovery samples used 6 SDK reads, 4 writes and 2 deletes including both explicit status reads. There were no transaction retries or listeners. The measured application JSON maximum was 59 bytes up and 2,065 bytes down. Rules authorize each root operation and couple each reverse delete to the before and after root. These dependent accesses and actual bandwidth were outside the SDK measurements.
+
+Cost evidence ZIPs are `qa-evidence/operation-cost/2026-12-27T00-22-02-425Z-10315-71a523.zip` and `qa-evidence/operation-cost/2026-12-27T00-22-02-156Z-10322-6adc50.zip`, both with source fingerprint `0f2f31088b74e9eb8ce666a39fa6e29d3243ef6ff5b42fb7622e85fcaf5c58c5`. Rules SHA-256 `00536aa690ed942bc99102294dd415ebb22cdb38fcd699eac3abe300514678fc` and index SHA-256 `1beab222c0428823ef3bc5c83db4aed740549bcbc33371eb3758788585216549` match the audit baseline.
+
+Full MTEST passed 1,429 app, 529 legacy emulator and 10 Spark emulator tests with zero failures. The 24 app skips are emulator-only cases and the eight legacy skips are Spark-only cases. Spark had zero skips. Evidence `qa-evidence/functional/2026-12-27T00-21-56-524Z-10010-830b5e.zip` matches the two cost fingerprints. The verified A0 source patch is available beside this functional archive as `A0-source.patch`.

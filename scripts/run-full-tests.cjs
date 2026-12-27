@@ -15,7 +15,9 @@ async function main(){
  const e=Q.evidence('functional'),results=[];
  const onlySpark=options.has('--spark-only'),onlyLegacy=options.has('--legacy-only'),skipCloud=options.has('--skip-cloud');
  fs.writeFileSync(path.join(e.out,'inventory.json'),JSON.stringify({all:inventory,sparkEmulator:spark,legacyCloud:inventory.filter(p=>p.startsWith('tests/cloud/')&&!spark.includes(p))},null,2));
- function add(label,cmd,argv,env){const r=Q.run(e.out,label,cmd,argv,env);r.status=r.code===0&&r.counts.tests>0?'PASS':'FAIL';if(r.code===0&&!(r.counts.tests>0))r.reason='No test count reported';results.push(r);}
+ function add(label,cmd,argv,env){const r=Q.run(e.out,label,cmd,argv,env);const count=r.counts;const clean=count.fail===0&&count.cancelled===0&&count.todo===0;
+  const exercised=label!=='spark-emulator-tests'||(count.pass>=8&&count.skipped===0&&count.pass===count.tests);
+  r.status=r.code===0&&count.pass>0&&clean&&exercised?'PASS':'FAIL';if(r.code===0&&!(r.counts.tests>0))r.reason='No test count reported';results.push(r);}
  function blocked(label,reason){results.push({label,status:'BLOCKED',reason});}
  if(!onlySpark&&!onlyLegacy)add('app-tests','npm',['test']);
  else results.push({label:'app-tests',status:'SKIPPED',reason:'Explicit suite selection'});

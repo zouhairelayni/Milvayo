@@ -178,6 +178,13 @@ service cloud.firestore {
         (count < 2 || newImportRecord(pid, before.manifest[before.next + 1])) &&
         (count < 3 || newImportRecord(pid, before.manifest[before.next + 2]));
     }
+    function legacyCleanup(pid, before, after) {
+      let count = before.next - after.next;
+      return after.next is int && after.next >= 0 && count >= 1 && count <= 3 &&
+        !existsAfter(importedRecordPath(pid, before.manifest[after.next])) &&
+        (count < 2 || !existsAfter(importedRecordPath(pid, before.manifest[after.next + 1]))) &&
+        (count < 3 || !existsAfter(importedRecordPath(pid, before.manifest[after.next + 2])));
+    }
     function importUpdate(pid, before, after) {
       let diff = after.diff(before).affectedKeys();
       return before.protocol == 2 && owner(before) &&
@@ -187,14 +194,76 @@ service cloud.firestore {
           before.next == before.manifest.size()) ||
          (before.state == 'importing' && after.state == 'aborting' && diff.hasOnly(['state'])) ||
          (before.state == 'aborting' && after.state == 'aborting' && diff.hasOnly(['next']) &&
-          before.next > 0 && after.next is int && after.next == before.next - 1 &&
-          !existsAfter(importedRecordPath(pid, before.manifest[after.next]))) ||
+          legacyCleanup(pid, before, after)) ||
+         (before.state == 'aborting' && after.state == 'aborted' && diff.hasOnly(['state']) && before.next == 0) ||
+         (before.state == 'published' && diff.hasOnly(['roles', 'memberUids']) &&
+          memberShape(after) && after.roles.values().hasOnly(['viewer'])));
+    }
+    // Protocol 3 uses the same projectRecords collection with an immutable
+    // ordinal. The root holds at most one three-key witness. Keep new writes
+    // disabled by default while retaining reads, ACL changes and cleanup.
+    function compactWritesEnabled() { return false; }
+    function compactHash(value) {
+      return value is string && value.matches('^[a-f0-9]{64}$');
+    }
+    function compactStart(p, pid) {
+      return compactWritesEnabled() && signedIn() && p.protocol == 3 && p.id == pid &&
+        pid.matches('^p3-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$') &&
+        p.keys().hasOnly(['protocol', 'id', 'sourceId', 'ownerUid', 'memberUids', 'roles',
+          'name', 'state', 'migrationId', 'total', 'next', 'head', 'cursor', 'keys']) &&
+        validId(p.sourceId) && p.sourceId != pid && validTitle(p.name) &&
+        p.ownerUid == request.auth.uid && p.memberUids == [request.auth.uid] && p.roles == {} &&
+        p.state == 'importing' && p.next is int && p.next == 0 && p.keys == [] &&
+        p.total is int && p.total >= 2 && p.total <= 1000 && compactHash(p.migrationId) &&
+        compactHash(p.head) && p.cursor == p.head;
+    }
+    function compactProof(before, after, count) {
+      let encoded = 'milvayo:v3|' + before.id + '|' + before.sourceId + '|' + before.migrationId +
+        '|' + string(before.total) + '|' + string(before.next) + '|' + string(count) +
+        '|' + after.keys.join(',') + '|' + after.cursor;
+      return hashing.sha256(encoded).toHexString().lower() == before.cursor;
+    }
+    function compactAdvance(pid, before, after) {
+      let count = after.next - before.next;
+      return compactWritesEnabled() && after.next is int && count >= 1 && count <= 3 &&
+        after.next <= before.total && compactHash(before.cursor) &&
+        after.keys is list && after.keys.size() == count && after.keys.toSet().size() == count &&
+        after.keys.join(',').matches('^(settings|(task|board)-[A-Za-z0-9_-]{1,128})(,(settings|(task|board)-[A-Za-z0-9_-]{1,128}))*$') &&
+        (after.next == before.total ? after.cursor == 'end' : compactHash(after.cursor)) &&
+        compactProof(before, after, count) &&
+        newImportRecord(pid, after.keys[0]) &&
+        (count < 2 || newImportRecord(pid, after.keys[1])) &&
+        (count < 3 || newImportRecord(pid, after.keys[2]));
+    }
+    function compactRemoved(pid, key, ordinal) {
+      let path = importedRecordPath(pid, key);
+      return get(path).data.ordinal == ordinal && !existsAfter(path);
+    }
+    function compactCleanup(pid, before, after) {
+      let count = before.next - after.next;
+      return after.next is int && after.next >= 0 && count >= 1 && count <= 3 &&
+        after.keys is list && after.keys.size() == count && after.keys.toSet().size() == count &&
+        after.keys.join(',').matches('^(settings|(task|board)-[A-Za-z0-9_-]{1,128})(,(settings|(task|board)-[A-Za-z0-9_-]{1,128}))*$') &&
+        compactRemoved(pid, after.keys[0], after.next) &&
+        (count < 2 || compactRemoved(pid, after.keys[1], after.next + 1)) &&
+        (count < 3 || compactRemoved(pid, after.keys[2], after.next + 2));
+    }
+    function compactUpdate(pid, before, after) {
+      let diff = after.diff(before).affectedKeys();
+      return before.protocol == 3 && owner(before) &&
+        ((before.state == 'importing' && after.state == 'importing' &&
+          diff.hasOnly(['next', 'keys', 'cursor']) && compactAdvance(pid, before, after)) ||
+         (before.state == 'importing' && after.state == 'published' && compactWritesEnabled() &&
+          diff.hasOnly(['state']) && before.next == before.total && before.cursor == 'end') ||
+         (before.state == 'importing' && after.state == 'aborting' && diff.hasOnly(['state'])) ||
+         (before.state == 'aborting' && after.state == 'aborting' && diff.hasOnly(['next', 'keys']) &&
+          compactCleanup(pid, before, after)) ||
          (before.state == 'aborting' && after.state == 'aborted' && diff.hasOnly(['state']) && before.next == 0) ||
          (before.state == 'published' && diff.hasOnly(['roles', 'memberUids']) &&
           memberShape(after) && after.roles.values().hasOnly(['viewer'])));
     }
     function importRead(p) {
-      return p.protocol == 2 &&
+      return p.protocol in [2, 3] &&
         ((p.state in ['importing', 'aborting'] && owner(p)) || (p.state == 'published' && isMember(p)));
     }
     function textAtMost(value, max) { return value is string && value.size() <= max; }
@@ -226,30 +295,44 @@ service cloud.firestore {
         validId(data.boardId) && priorRecord(pid, 'board-' + data.boardId, 'board') &&
         (data.parentId == '' || (validId(data.parentId) && priorRecord(pid, 'task-' + data.parentId, 'task')));
     }
-    function importPayload(pid, key, record, projectName) {
+    function importPayload(pid, key, record, projectName, maximum) {
       let data = record.data;
-      return record.keys().hasOnly(['key', 'kind', 'order', 'data']) && record.key == key &&
-        record.order is int && record.order >= 0 && record.order < 100 && data is map &&
+      return record.keys().hasOnly(['key', 'kind', 'order', 'data', 'ordinal']) && record.key == key &&
+        record.order is int && record.order >= 0 && record.order < maximum && data is map &&
         ((key == 'settings' && record.kind == 'settings' && record.order == 0 && importSettings(data, projectName)) ||
          (record.kind == 'board' && data.keys().hasOnly(['id', 'name']) &&
           validId(data.id) && key == 'board-' + data.id && textAtMost(data.name, 80) && data.name.size() > 0 &&
           (data.id != 'board-default' || (record.order == 0 && data.name == 'Main board'))) ||
          (record.kind == 'task' && importTask(pid, key, data)));
     }
+    function compactRow(before, after, key, record) {
+      let ordinal = record.ordinal;
+      return compactWritesEnabled() && ordinal is int && ordinal >= before.next && ordinal < after.next &&
+        after.keys[ordinal - before.next] == key &&
+        (ordinal == 0 ? key == 'settings' : ordinal == 1 ? key == 'board-board-default' :
+          !(key in ['settings', 'board-board-default'])) &&
+        (record.kind != 'board' || record.order == ordinal - 1);
+    }
     function appendImportRecord(pid, key) {
       let before = project(pid);
       let after = getAfter(projectPath(pid)).data;
-      return before.protocol == 2 && owner(before) && before.state == 'importing' &&
-        after.state == 'importing' && after.next is int && after.next > before.next &&
-        after.next <= before.next + 3 && after.next <= before.manifest.size() &&
-        key in before.manifest[before.next:after.next] &&
-        importPayload(pid, key, request.resource.data, before.name);
+      let record = request.resource.data;
+      return owner(before) && before.state == 'importing' && after.state == 'importing' &&
+        after.next is int && after.next > before.next && after.next <= before.next + 3 &&
+        ((before.protocol == 2 && after.next <= before.manifest.size() && !('ordinal' in record) &&
+          key in before.manifest[before.next:after.next] && importPayload(pid, key, record, before.name, 100)) ||
+         (before.protocol == 3 && compactRow(before, after, key, record) &&
+          importPayload(pid, key, record, before.name, before.total)));
     }
     function removeImportRecord(pid, key) {
       let before = project(pid);
       let after = getAfter(projectPath(pid)).data;
-      return before.protocol == 2 && owner(before) && before.state == 'aborting' && before.next > 0 &&
-        after.state == 'aborting' && after.next == before.next - 1 && key == before.manifest[after.next];
+      return owner(before) && before.state == 'aborting' && before.next > 0 &&
+        after.state == 'aborting' && after.next is int && after.next >= 0 &&
+        after.next < before.next && after.next >= before.next - 3 &&
+        ((before.protocol == 2 && key in before.manifest[after.next:before.next]) ||
+         (before.protocol == 3 && resource.data.ordinal >= after.next && resource.data.ordinal < before.next &&
+          key == after.keys[resource.data.ordinal - after.next]));
     }
     match /sparkProjects/{pid} {
       // Query discovery must include array-contains(request.auth.uid).
@@ -258,12 +341,13 @@ service cloud.firestore {
       allow create: if signedIn() && projectShape(request.resource.data, pid) &&
         request.resource.data.ownerUid == request.auth.uid && request.resource.data.roles.size() == 0 &&
         request.resource.data.revision == 1 && inviteEpoch(request.resource.data) == 0;
-      allow create: if importStart(request.resource.data, pid);
+      allow create: if importStart(request.resource.data, pid) || compactStart(request.resource.data, pid);
       allow update: if signedIn() && projectShape(request.resource.data, pid) &&
         request.resource.data.revision == resource.data.revision + 1 &&
         (ownerUpdate(request.resource.data, resource.data) ||
          acceptsMembership(pid, request.resource.data, resource.data));
-      allow update: if importUpdate(pid, resource.data, request.resource.data);
+      allow update: if importUpdate(pid, resource.data, request.resource.data) ||
+        compactUpdate(pid, resource.data, request.resource.data);
       allow delete: if false;
       match /projectRecords/{key} {
         allow get: if importRead(project(pid));

@@ -5,24 +5,36 @@ const {createSparkPilot}=require('../src/cloud/spark/transport.cjs');
 const M=require('../src/cloud/spark/model.cjs');
 const {createAccountController}=require('../src/cloud/auth/controller.cjs');
 const bytes=v=>v==null?0:Buffer.byteLength(JSON.stringify(v));
-const fields=['reads','writeAttempts','writes','deletes','transactionAttempts','retries','listenerStarts','listenerStops','peakListeners','listenerEvents','listenerDocs','listenerChanges','uploadPayloadBytes','downloadPayloadBytes','authCalls'];
+const fields=['reads','writeAttempts','writes','deletes','transactionAttempts','retries','listenerStarts','listenerStops','peakListeners','listenerEvents','listenerDocs','listenerChanges','uploadPayloadBytes','downloadPayloadBytes','authCalls','queryRequests','queryResultDocs','emptyQueries','deniedRequests','rootPayloadBytes'];
 const blank=()=>Object.fromEntries(fields.map(k=>[k,0]));
 function meter(sdk){
  let counters=blank(), activeListeners=0;
+ async function request(run){
+  try{return await run();}
+  catch(error){if(error.code==='permission-denied')counters.deniedRequests++;throw error;}
+ }
+ function rootBytes(data){
+  if([2,3].includes(data?.protocol)&&data.ownerUid) {
+   counters.rootPayloadBytes=Math.max(counters.rootPayloadBytes,bytes(data));
+  }
+ }
  // Fail closed if the pilot starts using an unmetered SDK operation.
- const proxy=Object.fromEntries(['doc','collection','documentId','orderBy','limit','query','serverTimestamp','Timestamp','arrayUnion','increment','startAfter','where'].map(k=>[k,sdk[k]]));
- const upload=v=>{counters.uploadPayloadBytes+=bytes(v);};
- const read=s=>{counters.reads++;if(s.exists())counters.downloadPayloadBytes+=bytes(s.data());return s;};
- proxy.getDocFromServer=async ref=>read(await sdk.getDocFromServer(ref));
+ const proxy=Object.fromEntries(['doc','collection','documentId','orderBy','limit','query','serverTimestamp','Timestamp','arrayUnion','increment','startAt','startAfter','where'].map(k=>[k,sdk[k]]));
+ const upload=v=>{counters.uploadPayloadBytes+=bytes(v);rootBytes(v);};
+ const read=s=>{counters.reads++;if(s.exists()){const data=s.data();counters.downloadPayloadBytes+=bytes(data);rootBytes(data);}return s;};
+ proxy.getDocFromServer=async ref=>read(await request(()=>sdk.getDocFromServer(ref)));
  proxy.getDocsFromServer=async query=>{
-  const result=await sdk.getDocsFromServer(query);
+  counters.queryRequests++;
+  const result=await request(()=>sdk.getDocsFromServer(query));
+  counters.queryResultDocs+=result.docs.length;
+  if(!result.docs.length)counters.emptyQueries++;
   for(const doc of result.docs)read(doc);
   return result;
  };
- proxy.setDoc=async(ref,data)=>{counters.writeAttempts++;upload(data);await sdk.setDoc(ref,data);counters.writes++;};
+ proxy.setDoc=async(ref,data)=>{counters.writeAttempts++;upload(data);await request(()=>sdk.setDoc(ref,data));counters.writes++;};
  proxy.runTransaction=async(db,fn)=>{
   let attempts=0,lastWrites=0,lastDeletes=0;
-  const result=await sdk.runTransaction(db,async tx=>{
+  const result=await request(()=>sdk.runTransaction(db,async tx=>{
    counters.transactionAttempts++;if(attempts++)counters.retries++;
    lastWrites=0;lastDeletes=0;
    const wrap={get:async ref=>read(await tx.get(ref)),
@@ -30,7 +42,7 @@ function meter(sdk){
     update(ref,data){counters.writeAttempts++;lastWrites++;upload(data);return tx.update(ref,data);},
     delete(ref){lastDeletes++;return tx.delete(ref);}};
    return fn(wrap);
-  });
+  }));
   counters.writes+=lastWrites;counters.deletes+=lastDeletes;
   return result;
  };

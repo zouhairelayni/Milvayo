@@ -40,6 +40,23 @@ function fingerprint(out){
  };
  for(const p of ['src','scripts','tests','package.json','package-lock.json','app.json','firebase.json','firebase.spark.json','firestore.rules','spark.firestore.rules','spark.firestore.indexes.json','mtest.sh','moctest.sh'])if(fs.existsSync(path.join(root,p)))walk(p);
  fs.writeFileSync(path.join(out,'project-files.txt'),files.join('\n')+'\n');
+ const expanded=[...files];
+ const append=input=>{
+  const full=path.join(root,input);
+  if(!fs.existsSync(full))return;
+  const stat=fs.lstatSync(full);
+  if(stat.isSymbolicLink())return;
+  if(stat.isDirectory()){
+   for(const name of fs.readdirSync(full).sort()) if(!name.startsWith('.'))append(path.join(input,name));
+  }else if(stat.isFile()){
+   expanded.push(input+'  '+stat.size+'  '+crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex'));
+  }
+ };
+ for(const file of ['App.js','metro.config.js','firestore.indexes.json','storage.rules','database.rules.json',
+  'assets','docs/MILVAYO_892c191_SOURCE_AUDIT_AND_CODEX_PLAN.md'])append(file);
+ const inventory=expanded.join('\n');
+ fs.writeFileSync(path.join(out,'project-files-v2.txt'),inventory+'\n');
+ fs.writeFileSync(path.join(out,'source-fingerprint-v2.txt'),crypto.createHash('sha256').update(inventory).digest('hex')+'\n');
  return crypto.createHash('sha256').update(files.join('\n')).digest('hex');
 }
 function run(out,label,cmd,argv,env=safeEnv()){

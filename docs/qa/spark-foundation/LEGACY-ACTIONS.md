@@ -15,6 +15,8 @@ A task mutation targets its task document and any explicitly required bounded re
 
 Publication chunking extends the existing C3 candidate for `importChunk` and `importFinalize`. The supported archive families and retirement eligibility are unchanged. The legacy bulk import still has active callers and must remain until lossless editable migration parity. [Chunk publication QA](CHUNK-PUBLICATION-CHECKPOINT.md)
 
+A0–A2 cover preflight, source-free owner recovery, disabled compact publication and measured cleanup for the existing bounded typed profile. These are migration and recovery capabilities. The archive families supported by the active app have not expanded, and legacy retirement remains gated. [A0 QA](PUBLICATION-RECOVERY-A0.md) · [A1 QA](COMPACT-PUBLICATION-A1.md) · [A2 QA](PUBLICATION-COST-A2.md)
+
 ## Verified demo coverage added after the baseline
 
 - `directoryV4`: bounded project membership discovery has emulator evidence. Legacy organization-wide directories and summaries still need their scoped equivalents.

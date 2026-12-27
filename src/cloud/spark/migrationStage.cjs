@@ -97,7 +97,7 @@ function openMigrationStage({ controller, storage, acquireWriter, id }) {
   }
 
   return {
-    stage(plan) {
+    stage(plan, { repair = false } = {}) {
       if (plan.id !== id) throw Error('Migration source changed');
       const expected = validateManifest(plan.manifest);
       if (plan.chunks.length !== expected.chunks.length) throw Error('Incomplete migration plan');
@@ -111,12 +111,22 @@ function openMigrationStage({ controller, storage, acquireWriter, id }) {
         else await io.put(manifestKey, manifest);
         let written = 0;
         for (let index = 0; index < chunks.length; index++) {
-          const priorChunk = await io.get(chunkKey(index));
-          if (priorChunk !== null) validateChunk(priorChunk, manifest.chunks[index]);
-          else {
-            await io.put(chunkKey(index), chunks[index]);
-            written++;
+          let priorChunk;
+          try { priorChunk = await io.get(chunkKey(index)); }
+          catch (error) {
+            if (!repair || !(error instanceof SyntaxError)) throw error;
+            priorChunk = null;
           }
+          if (priorChunk !== null) {
+            try {
+              validateChunk(priorChunk, manifest.chunks[index]);
+              continue;
+            } catch (error) {
+              if (!repair) throw error;
+            }
+          }
+          await io.put(chunkKey(index), chunks[index]);
+          written++;
         }
         return { written, total: chunks.length };
       });

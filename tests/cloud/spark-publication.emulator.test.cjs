@@ -139,4 +139,59 @@ test('Spark typed migration verifies stage, advances atomically, publishes and r
   await abandoned.abort();
   assert.equal((await abandoned.abort()).outcome, 'duplicate');
   await assert.rejects(abandoned.begin(), /no longer available/);
+
+  await t.test('owner cancels a lost-stage import by ID with stale and outsider requests denied', async () => {
+    const projectId = 'lost-' + randomUUID();
+    const source = migrationSourceFromWorkspace(canonical(projectId));
+    const session = await owner.client.prepare(await stage(source));
+    await session.begin();
+    await session.appendChunk(0);
+    files.clear();
+    const recovery = await owner.client.recovery(projectId);
+    assert.equal(recovery.next, 2);
+    await assert.rejects(peer.client.recovery(projectId), {code:'permission-denied'});
+    await assert.rejects(peer.client.abortById(projectId, recovery.migrationId), {code:'permission-denied'});
+    await assert.rejects(owner.client.abortById(projectId, '0'.repeat(64)), /identity changed/);
+    assert.deepEqual(await owner.client.recovery(projectId), recovery);
+    await assert.rejects(owner.client.exportProject(projectId, {recover:true}), /verification/);
+    await owner.client.abortById(projectId, recovery.migrationId);
+    await assert.rejects(session.appendChunk(2), /unavailable/);
+    for (let step = 0; step < 3; step++) await owner.client.abortById(projectId, recovery.migrationId);
+    assert.equal((await owner.client.recovery(projectId)).state, 'aborted');
+  });
+
+  await t.test('legacy Rules accept address completeness but do not certify the importer digest', async () => {
+    const projectId = 'attested-' + randomUUID();
+    const root = sdk.doc(owner.db,'sparkProjects',projectId);
+    const plan = planPublication(migrationSourceFromWorkspace(canonical(projectId)));
+    await sdk.setDoc(root, {protocol:2,id:projectId,ownerUid:'publisher',name:plan.name,
+      memberUids:['publisher'],roles:{},state:'importing',migrationId:'0'.repeat(64),
+      manifest:plan.rows.map(row=>row.key),next:0});
+    for (const [index, entry] of plan.rows.entries()) {
+      const batch = sdk.writeBatch(owner.db);
+      batch.set(sdk.doc(root,'projectRecords',entry.key),entry);
+      batch.update(root,{next:index+1});
+      await batch.commit();
+    }
+    await sdk.updateDoc(root,{state:'published'});
+    await assert.rejects(owner.client.exportProject(projectId), /verification/);
+  });
+
+  await t.test('bounded legacy cleanup couples every named delete to its progress range', async () => {
+    const projectId = 'abort-chunks-' + randomUUID();
+    const session = await owner.client.prepare(await stage(migrationSourceFromWorkspace(canonical(projectId))));
+    await session.begin();
+    for (let next = 0; next < session.total;) next = (await session.appendChunk(next)).next;
+    const root = sdk.doc(owner.db, 'sparkProjects', projectId);
+    await owner.client.abortById(projectId, session.migrationId, { chunk: true });
+    const incomplete = sdk.writeBatch(owner.db);
+    incomplete.update(root, { next: 1 });
+    incomplete.delete(sdk.doc(root, 'projectRecords', 'task-child'));
+    await assertFails(incomplete.commit());
+    assert.equal((await owner.client.recovery(projectId)).next, 4);
+    assert.equal((await sdk.getDocFromServer(sdk.doc(root, 'projectRecords', 'task-child'))).exists(), true);
+    assert.equal((await owner.client.abortById(projectId, session.migrationId, { chunk: true })).next, 1);
+    assert.equal((await owner.client.abortById(projectId, session.migrationId)).next, 0);
+    assert.equal((await owner.client.abortById(projectId, session.migrationId)).state, 'aborted');
+  });
 });

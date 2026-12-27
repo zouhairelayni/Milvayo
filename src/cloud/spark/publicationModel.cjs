@@ -6,9 +6,13 @@ const S = require('../schema.cjs');
 const { verifyBackup } = require('../recovery.cjs');
 const { makeProject } = require('../../domain/model.cjs');
 const { id } = require('./model.cjs');
+const { utf8Bytes, tooBig } = require('../../store/importFiles.cjs');
 
 const profile = 2;
 const maximumRecords = 100;
+const compactMaximum = 1000;
+const compactProfile = 3;
+const terminalCommitment = 'end';
 const projectFields = ['name', 'code', 'description', 'version', 'color', 'importedAt'];
 const taskFields = ['id', 'title', 'description', 'parentId', 'boardId', 'status', 'priority', 'owner',
   'position', 'start', 'due', 'progress', 'estimateHours', 'createdAt', 'updatedAt'];
@@ -22,7 +26,79 @@ function decodeProject(projectId, rows) {
   return makeProject({ id: projectId, ...metadata, boards: ofKind('board'), tasks: ofKind('task') });
 }
 
-function planPublication(backup) {
+function check(condition, field) {
+  if (!condition) throw Error('Cannot publish: invalid ' + field);
+}
+
+function address(value, field) {
+  try { return id(value); }
+  catch { throw Error('Cannot publish: invalid ' + field); }
+}
+
+function text(value, max, field, required = false) {
+  check(typeof value === 'string' && value.length <= max && utf8Bytes(value) <= max * 4 &&
+    !/[\uD800-\uDFFF]/u.test(value) && (!required || value.trim().length > 0), field);
+}
+
+function number(value, max, field) {
+  check(Number.isFinite(value) && value >= 0 && value <= max, field);
+}
+
+function calendar(value, field, timestamp = false) {
+  const match = typeof value === 'string' && /^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/.exec(value);
+  check(match && (timestamp || value === match[1]), field);
+  const day = new Date(match[1] + 'T00:00:00Z');
+  check(Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === match[1] &&
+    (!timestamp || Number.isFinite(Date.parse(value))), field);
+}
+
+function validatePublication(projectId, name, rows, maximum) {
+  address(projectId, 'project.id');
+  const seen = new Map();
+  const positions = new Set();
+  for (const { key, kind, order, data } of rows) {
+    const field = kind + ' ' + key;
+    check(!seen.has(key) && !positions.has(kind + ':' + order), field + '.order');
+    number(order, maximum - 1, field + '.order');
+    check(Number.isInteger(order), field + '.order');
+    if (kind === 'settings') {
+      check(key === 'settings' && order === 0 && name === data.name, field);
+      text(data.name, 180, 'project.name', true);
+      for (const [key, max] of Object.entries({ code: 30, description: 2000, color: 24, version: 50, importedAt: 60 })) {
+        text(data[key], max, 'project.' + key);
+      }
+      calendar(data.importedAt, 'project.importedAt', true);
+      check(typeof data.budget.currency === 'string' && /^[A-Z]{3}$/.test(data.budget.currency), 'project.budget.currency');
+      number(data.budget.amount, 10000000000, 'project.budget.amount');
+    } else if (kind === 'board') {
+      check(key === 'board-' + address(data.id, field + '.id'), field + '.id');
+      text(data.name, 80, field + '.name', true);
+      if (order === 0) check(data.id === 'board-default' && data.name === 'Main board', field);
+    } else {
+      check(key === 'task-' + address(data.id, field + '.id'), field + '.id');
+      for (const [key, max] of Object.entries({ title: 240, description: 12000, owner: 120, createdAt: 50, updatedAt: 50 })) {
+        text(data[key], max, field + '.' + key, key === 'title');
+      }
+      check(['Backlog', 'In progress', 'Validation', 'Done'].includes(data.status), field + '.status');
+      check(['Low', 'Medium', 'High', 'Critical'].includes(data.priority), field + '.priority');
+      for (const [key, max] of Object.entries({ position: Number.MAX_SAFE_INTEGER, progress: 100, estimateHours: 100000 })) {
+        number(data[key], max, field + '.' + key);
+      }
+      for (const key of ['createdAt', 'updatedAt']) calendar(data[key], field + '.' + key, true);
+      for (const key of ['start', 'due']) if (data[key] !== '') calendar(data[key], field + '.' + key);
+      check(seen.get('board-' + address(data.boardId, field + '.boardId')) === 'board', field + '.boardId');
+      if (data.parentId !== '') {
+        check(seen.get('task-' + address(data.parentId, field + '.parentId')) === 'task', field + '.parentId');
+      }
+    }
+    seen.set(key, kind);
+    positions.add(kind + ':' + order);
+  }
+}
+
+function planPublication(backup, { historical = false, compact = false } = {}) {
+  const maximum = compact ? compactMaximum : maximumRecords;
+  if (compact && tooBig(S.stable(backup))) throw Error('Publication archive exceeds the 5 MB local limit');
   verifyBackup(backup);
   if (backup.format !== 'milvayo.cloud.backup.v1' ||
       Object.keys(backup).some(key => !['format', 'schema', 'records', 'checksum'].includes(key)) || backup.records.some(row => row.deleted ||
@@ -33,27 +109,31 @@ function planPublication(backup) {
   const project = S.unpack(backup.records).projects;
   if (project.length !== 1) throw Error('Select one project for shared publication');
   const source = project[0];
-  const projectId = id(source.id);
-  if (!/^[A-Z]{3}$/.test(source.budget.currency) || source.tasks.some(task => task.position > Number.MAX_SAFE_INTEGER)) {
-    throw Error('This publication profile cannot preserve the currency or task position');
-  }
+  const projectId = address(source.id, 'project.id');
   const rows = [{ key: 'settings', kind: 'settings', order: 0,
     data: { ...pick(source, projectFields), budget: source.budget } }];
   source.boards.forEach((board, order) => rows.push({
-    key: 'board-' + id(board.id), kind: 'board', order, data: pick(board, ['id', 'name']),
+    key: 'board-' + address(board.id, 'board.id ' + board.id), kind: 'board', order, data: pick(board, ['id', 'name']),
   }));
   if (rows.length < 2 || rows[1].key !== 'board-board-default') throw Error('Publication requires the default main board');
   const tasks = new Map(source.tasks.map((task, order) => [task.id, { task, order }]));
   const emitted = new Set();
-  function addTask(taskId) {
-    if (emitted.has(taskId)) return;
-    const { task, order } = tasks.get(taskId);
-    if (task.parentId) addTask(task.parentId);
-    rows.push({ key: 'task-' + id(task.id), kind: 'task', order, data: pick(task, taskFields) });
-    emitted.add(taskId);
+  if (rows.length + tasks.size > maximum) throw Error('This publication profile supports at most ' + maximum + ' records');
+  for (const taskId of tasks.keys()) {
+    const ancestry = new Set();
+    let current = taskId;
+    while (current && !emitted.has(current)) {
+      check(tasks.has(current) && !ancestry.has(current), 'task ' + taskId + '.parentId');
+      ancestry.add(current);
+      current = tasks.get(current).task.parentId;
+    }
+    for (const key of [...ancestry].reverse()) {
+      const { task, order } = tasks.get(key);
+      rows.push({ key: 'task-' + address(task.id, 'task.id ' + task.id), kind: 'task', order, data: pick(task, taskFields) });
+      emitted.add(key);
+    }
   }
-  if (rows.length + tasks.size > maximumRecords) throw Error('This publication profile supports at most 100 records');
-  for (const taskId of tasks.keys()) addTask(taskId);
+  if (!historical) validatePublication(projectId, source.name, rows, maximum);
   // Compare the original ordered canonical records as well as their decoded project.
   const decoded = decodeProject(projectId, rows);
   const rebuilt = S.pack({ projects: [decoded] });
@@ -64,4 +144,40 @@ function planPublication(backup) {
   return S.clone({ projectId, name: source.name, migrationId: digest(rows), rows });
 }
 
-module.exports = { profile, maximumRecords, digest, planPublication, decodeProject };
+function chunkLength(rows, offsets, index) {
+  let count = 1;
+  for (const entry of rows.slice(index + 1, index + 3)) {
+    if (entry.kind === 'task' && (offsets.get('board-' + entry.data.boardId) >= index ||
+        (entry.data.parentId && offsets.get('task-' + entry.data.parentId) >= index))) break;
+    count++;
+  }
+  return count;
+}
+
+function commitSegment(cloudId, plan, offset, keys, tail) {
+  return sha256(['milvayo:v3', cloudId, plan.projectId, plan.migrationId, plan.rows.length,
+    offset, keys.length, keys.join(','), tail].join('|'));
+}
+
+function compactManifest(cloudId, plan) {
+  check(/^p3-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(cloudId),
+    'cloud project ID');
+  check(cloudId !== plan.projectId, 'distinct cloud project ID');
+  const offsets = new Map(plan.rows.map((entry, index) => [entry.key, index]));
+  const segments = new Map();
+  for (let offset = 0; offset < plan.rows.length;) {
+    const count = chunkLength(plan.rows, offsets, offset);
+    segments.set(offset, { keys: plan.rows.slice(offset, offset + count).map(row => row.key) });
+    offset += count;
+  }
+  let commitment = terminalCommitment;
+  for (const [offset, segment] of [...segments].reverse()) {
+    segment.tail = commitment;
+    commitment = commitSegment(cloudId, plan, offset, segment.keys, segment.tail);
+    segment.head = commitment;
+  }
+  return { commitment, segments };
+}
+
+module.exports = { profile, maximumRecords, compactProfile, compactMaximum, terminalCommitment,
+  digest, planPublication, decodeProject, chunkLength, compactManifest };

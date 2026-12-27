@@ -1,3 +1,19 @@
+## Unreleased — C3 bounded cleanup and snapshot discovery
+
+- Cancel up to three accepted snapshot rows per checkpoint. Keep one-row clients compatible and support owner cleanup with compact writes disabled.
+- Skip the extra transaction when a repeated publication has already passed the fresh archive and owner checks. Show editable projects and snapshot states in one paged directory.
+- Passed the A0–A2 emulator gates. Added operation evidence and reversible patches while preserving the 70 original ceilings.
+
+## Unreleased — C3 compact publication prototype
+
+- Added an additive compact snapshot profile for disposable demo verification, with independent cloud IDs, bounded address proofs, ordinal paging and owner cleanup. Kept candidate writes disabled in the app and checked-in Rules.
+- Verified complete round trips for 100-, 500- and 1,000-record fixtures and preserved the existing cost ceilings.
+
+## Unreleased — C3 publication preflight and owner recovery
+
+- Validate the selected protocol-2 archive before reservation and resume only the same source after interrupted local staging. Keep the publisher lease through the action and preserve verified legacy stages.
+- Inspect and cancel interrupted imports by shared project ID, reattach the original archive, and export a complete verified private copy. Add a separate owner recovery cost scenario and keep all 70 baseline ceilings.
+
 ## Unreleased — C3 atomic publication chunks
 
 - Publish up to three independently addressed typed records per checkpoint. Verify prior references, exact retries and canonical readback through the existing Tasks shared sheet. Existing private stages and published protocol-2 snapshots remain compatible.

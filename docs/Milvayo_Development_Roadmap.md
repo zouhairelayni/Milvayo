@@ -294,7 +294,15 @@ Owner decisions: (1) exact baseline; (2) auxiliary private invite document excep
 
 ## 5. Immediate work package
 
-**Latest source checkpoint:** C3 atomic publication chunks on the typed snapshot foundation. The shared screens use the existing Spark journal and paged editor. MOCTEST now measures the shared-session workflow and listener lifecycle. C3 can create, resume, verify, export and abort a private staged archive. A bounded typed profile publishes and reopens lossless project snapshots. Compact manifests, publication above 100 records, full archive projection and shared editing remain open. [Chunk publication QA](qa/spark-foundation/CHUNK-PUBLICATION-CHECKPOINT.md) · [Publication QA](qa/spark-foundation/TYPED-PUBLICATION-CHECKPOINT.md) · [C2 QA](qa/spark-foundation/SHARED-SCREENS-CHECKPOINT.md) · [C3 staging QA](qa/spark-foundation/MIGRATION-STAGING-CHECKPOINT.md)
+**A0 verified working tree:** Strict publication preflight, durable source selection and owner recovery by shared project ID passed full MTEST and both MOCTEST modes. A1 compact proof publication precedes A2 cost changes. [A0 QA](qa/spark-foundation/PUBLICATION-RECOVERY-A0.md) · [Source audit and plan](MILVAYO_892c191_SOURCE_AUDIT_AND_CODEX_PLAN.md)
+
+**A1 verified emulator candidate:** Compact commitments, independent cloud attempt IDs, paged verified export and owner cleanup are implemented in the disposable demo emulator. New candidate writes are disabled in the application and checked-in Rules. Full MTEST and both MOCTEST modes passed. A2 can proceed. [A1 QA](qa/spark-foundation/COMPACT-PUBLICATION-A1.md)
+
+**A2 verified working tree:** Bounded cleanup, verified duplicate finalization and a mixed project directory passed MTEST and both MOCTEST modes. Candidate writes remain disabled. [A2 QA](qa/spark-foundation/PUBLICATION-COST-A2.md)
+
+**Approval pending:** A0–A2 raw evidence and rollback patches were independently verified. Durable compact attempt mapping and app-level restart recovery still gate protocol-3 activation. C4's initial editable task scope is documented for review. [Checkpoint closure and C4 scope](qa/spark-foundation/PUBLICATION-CLOSURE-A0-A2.md)
+
+**Latest committed checkpoint:** C3 atomic publication chunks on the typed snapshot foundation. The shared screens use the existing Spark journal and paged editor. MOCTEST now measures the shared-session workflow and listener lifecycle. C3 can create, resume, verify, export and abort a private staged archive. A bounded typed profile publishes and reopens lossless project snapshots. Compact manifests, publication above 100 records, full archive projection and shared editing remain open. [Chunk publication QA](qa/spark-foundation/CHUNK-PUBLICATION-CHECKPOINT.md) · [Publication QA](qa/spark-foundation/TYPED-PUBLICATION-CHECKPOINT.md) · [C2 QA](qa/spark-foundation/SHARED-SCREENS-CHECKPOINT.md) · [C3 staging QA](qa/spark-foundation/MIGRATION-STAGING-CHECKPOINT.md)
 
 1. Complete C2 device acceptance and compare it with the automated MOCTEST shared-session baseline.
 2. Expand the typed publication profile with independently validated record families. Preserve the original local source and reject any unsupported data before upload.

@@ -6,7 +6,7 @@ import {getSparkAccount} from '../auth/client';
 import {acquireLocalWriter} from '../localWriter';
 const {createSparkPilot}=require('./transport.cjs');
 const {openTaskSync}=require('./taskSync.cjs');
-const {openMigrationStage,planMigration,migrationSourceFromWorkspace}=require('./migrationStage.cjs');
+const {openMigrationStage,migrationSourceFromWorkspace}=require('./migrationStage.cjs');
 const {planPublication}=require('./publicationModel.cjs');
 const {createPublication}=require('./publication.cjs');
 const {prepareInvitation,invitationFromLink,invitationLink}=require('./invitations.cjs');
@@ -74,36 +74,25 @@ export function inspectSparkPublication(project) {
   return planPublication(migrationSourceFromWorkspace({projects:[project]})).rows.length;
 }
 
-const openPublications=new Set();
-export async function prepareSparkPublication(project, expectedUid, {resume=false}={}) {
+const {preparePublicationStage}=require('./publicationStage.cjs');
+
+export async function prepareSparkPublication(project, expectedUid, {resume=false,recovery,archive}={}) {
   const {controller,emulator}=getSparkAccount();
   if(!controller||!emulator) throw Error('Shared publication requires the Spark demo emulators');
   const scope=controller.captureVerifiedScope();
   if(scope.uid!==expectedUid) throw Error('Account changed');
-  const api=createPublication({db:getDemoFirestore(emulator),sdk,scope});
-  const key='milvayo:spark:publication:'+scope.key+':'+require('./model.cjs').id(project.id);
-  if(openPublications.has(key)) throw Error('The publication is already preparing');
-  openPublications.add(key);
-  let release;
+  const draft=await preparePublicationStage({
+    scope, storage:AsyncStorage, acquireWriter:acquireLocalWriter,
+    openStage:id=>openMigrationStage({controller,storage:AsyncStorage,acquireWriter:acquireLocalWriter,id}),
+    projectId:recovery?.projectId??project.id, resume, recovery,
+    source:()=>archive??migrationSourceFromWorkspace({projects:[project]}),
+  });
   try {
-    release=await acquireLocalWriter(key);
     scope.assertCurrent();
-    let saved=await AsyncStorage.getItem(key);
-    scope.assertCurrent();
-    if(saved&&!resume) throw Error('This project already has a staged copy. Use resume to publish that original copy.');
-    if(!saved) {
-      if(resume) throw Error('There is no staged publication to resume');
-      const backup=migrationSourceFromWorkspace({projects:[project]});
-      planPublication(backup);
-      const staged=planMigration(backup);
-      await openSparkMigrationStage(staged.id).stage(staged);
-      scope.assertCurrent();
-      await AsyncStorage.setItem(key,staged.id);
-      saved=staged.id;
-    }
-    scope.assertCurrent();
-    return await api.prepare(openSparkMigrationStage(saved));
-  } finally {
-    try { await release?.(); } finally { openPublications.delete(key); }
+    const api=createPublication({db:getDemoFirestore(emulator),sdk,scope});
+    return {...api.preparePlan(draft.plan),close:draft.close};
+  } catch(error) {
+    await draft.close();
+    throw error;
   }
 }

@@ -1,0 +1,33 @@
+# A0–A2 checkpoint approval
+
+The verified candidate is the uncommitted `work` tree based on `892c191758f6fd669308a1d5dc609055a3e74610`. The closure review checked the existing raw evidence against the current source. Application source, Rules, indexes and budgets were held fixed during this review.
+
+## Evidence
+
+All 70 budget keys and every ceiling value match `git show 892c191:scripts/moc-baseline.json`. The candidate retains 89 entries. Reaggregation of the raw cost samples reproduces the reported summaries with zero budget regressions. The emulator samples also match the runner's embedded raw output. Functional counts were independently parsed from the zipped logs.
+
+| Raw archive | Verified result | SHA-256 |
+| --- | --- | --- |
+| `qa-evidence/functional/2026-12-27T11-15-37-379Z-11930-695d43.zip` | 1,431 app, 530 legacy emulator, 12 Spark emulator passes. Zero failures. | `b99c095caf4f76c598325697f78a0431e2e39b8cd325208e46d73b0d9147a874` |
+| `qa-evidence/operation-cost/2026-12-27T11-11-13-991Z-11938-6788ee.zip` | 170 offline samples | `cd22b1856cf0ed2e841e41122947268f0c0c72d3397334445a5a4206365c9805` |
+| `qa-evidence/operation-cost/2026-12-27T11-11-14-645Z-11971-8835e8.zip` | 170 offline and 612 emulator samples, 89 budgets | `213ff8039777c9da4806ac53e3d29894a8c6b68190f51ea3494f90fa1c211224` |
+
+Both inventories in all archives match regenerated working-tree inventories byte for byte. The original fingerprint is `fc302cdddc7ee28110c4669394c20ff3bc29dac03d694809514c858e8785030d`. The expanded fingerprint is `55a402f7c3f437e5b253e8a65cf34058d7b3afd6f2cab9dd8ea014139655a8a9`. The checked-in Rules SHA-256 is `f3d09578a0f982cc20448cc387614050029029da3a51d749c792a0b48d2a72f6`. The one-flag-enabled demo Rules SHA-256 is `03dc26f514e5ca55a8acbc17679a45c663159f36fdcdd40501c0ad09b1d4801e`. The indexes SHA-256 is `76e1eb68d7264c7b14cd88909d5cf1bb90c2064fad3c9832cd384f6b33795455`. These are local source checks. Live configuration and index readiness were outside this review.
+
+The A0 and A1 source patches apply to `892c191` in a separate Git index. Applying the A1-to-A2 code patch produces the current implementation and reversing it restores the A1 staged diff byte for byte. `git apply -R --check` also succeeds against the working tree. Keep the additive compact-protocol readers, cleanup Rules and ordinal index if compact roots exist in a demo environment. Disabling writes preserves authorized export and abort. Preserve tombstones, private stages, journals and original archives during rollback.
+
+The full approval patch relative to `892c191` is `qa-evidence/functional/2026-12-27T11-15-37-379Z-11930-695d43/A0-A2-approval.patch`. This is a review artifact. The real index is empty and `git diff --check` passes. Interactive shared-device acceptance remains open.
+
+## C3 integration blockers
+
+- **Durable identity.** `prepareCompact(stage, cloudId)` currently receives the attempt ID from its caller. The application pointer stores one project ID, the stage ID, the migration digest and readiness for protocol 2. It does not persist both the source ID and the compact cloud attempt ID. Persist a versioned, account-scoped binding before reservation or row writes. Bind the protocol, source ID, cloud ID, stage ID, archive digest and initial commitment. Create a fresh cloud ID only through an explicit new attempt. Keep previous bindings and tombstones recoverable.
+- **Restart and reattachment.** The emulator restart test constructs a new session with an ID retained by the test caller. The app still needs to load its binding after process death, verify it against a fresh owner root, rebuild the same proof from the exact archive, and reopen at the confirmed segment. The current reattachment route passes the remote project ID into a preflight that compares it to the original source ID. That works for protocol 2 and would reject the distinct IDs in protocol 3. Carry both IDs through recovery. A partial cloud copy cannot supply missing original records. Retain remote-ID inspection, authorized complete export and source-free abort independently of the local pointer.
+- **Acceptance before activation.** Exercise process death before reservation, lost reservation acknowledgement, death after a chunk commit, lost or corrupt local stage, same-source retry versus explicit new attempt, account switch, cancel and reinstall recovery through the real app storage boundary. Verify isolated accounts, preserved source IDs and old protocol-2 compatibility. Keep candidate creation, append and finalization disabled outside the dedicated demo emulator. Device acceptance and any deployment require separate review.
+
+## Proposed narrow C4 scope
+
+Begin only after checkpoint approval and the C3 integration gates required for an editable copy are satisfied. Use a versioned, explicitly opted-in editable copy from a verified source. Existing immutable snapshots and their digest-backed readers keep their semantics. The editable project's typed task record is the sole authoritative shared task, addressed by its stable record ID. Keep import provenance separate from live per-record revisions and require a consistent verified current export before making editable data broadly available.
+
+Start with edits to existing task title, description, status and priority through the existing Tasks experience. Reuse the transport adapter, `taskSync.cjs` session and writer lease, `outbox.cjs` pending/attempted/review lifecycle, and existing exact-field conflict logic. The intent carries the account, project, task, mutation ID, field base and desired values. A single record transaction checks authorization, schema, immutable identity and changed fields. Disjoint changes can merge. Overlapping edits and uncertain acknowledgement after an intervening mutation go to review. Keep one authoritative record, one scoped listener at most and no project-root write per ordinary edit. Keep protocol-1 workflows and local workspaces compatible.
+
+Require emulator enforcement for revoked or downgraded roles, forged actors, altered identity, invalid fields, stale schema, exact replay, concurrent disjoint and overlapping edits, and account changes. Add operation ceilings of one SDK read and one committed task write for an ordinary edit, and one read with zero writes for exact replay. Measure Rules-dependent accesses separately. Defer create/delete, relationship changes, rich scheduling and expanded time accounting. The time scope awaits a decision on rate visibility, currency and precision, draft-time versus sync-time rate versions, correction and delegated logging. Existing time-entry behavior remains covered by its established ceilings.

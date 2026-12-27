@@ -8,7 +8,7 @@ function aggregate(rows){
  for(const r of rows){const k=r.mode+':'+r.name;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);}
  return [...groups].map(([key,rs])=>{
   const sorted=rs.map(r=>r.latencyMs).sort((a,b)=>a-b),q=p=>sorted[Math.max(0,Math.ceil(p*sorted.length)-1)];
-  const metrics=Object.fromEntries(S.fields.map(f=>[f,rs.some(r=>r[f]===null)?null:Math.max(...rs.map(r=>r[f]))]));
+  const metrics=Object.fromEntries(S.fields.map(f=>[f,rs.some(r=>r[f]==null)?null:Math.max(...rs.map(r=>r[f]))]));
   return {key,samples:rs.length,max:metrics,latencyMs:{median:q(.5),p95:q(.95),p99:q(.99)}};
  });
 }
@@ -30,7 +30,8 @@ async function emulatorRows(samples){
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8189'||process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9198')throw Error('Dedicated Spark emulator endpoints required');
  const {initializeTestEnvironment}=require('@firebase/rules-unit-testing');
  const sdk=require('firebase/firestore');
- const env=await initializeTestEnvironment({projectId:'demo-milvayo-spark',firestore:{host:'127.0.0.1',port:8189,rules:fs.readFileSync(path.join(Q.root,'spark.firestore.rules'),'utf8')}});
+ const {enableCompactDemoRules}=require('./compact-demo-rules.cjs');
+ const env=await initializeTestEnvironment({projectId:'demo-milvayo-spark',firestore:{host:'127.0.0.1',port:8189,rules:enableCompactDemoRules(fs.readFileSync(path.join(Q.root,'spark.firestore.rules'),'utf8'))}});
  try{
   const db=env.authenticatedContext('moc-owner',{email_verified:true}).firestore();
   const taskRows=await S.scenarios({db,sdk},samples,'emulator');
@@ -67,7 +68,7 @@ async function main(){
  const status=errors.length?'FAIL':blocked?'BLOCKED':'PASS';
  const report={status,sourceFingerprint:Q.fingerprint(e.out),samples,emulator:options.has('--emulator')?(blocked||'requested; inspect results'):'not requested',errors,summary,workloads,quotaModel:QUOTA,unsupported:['Canvas writes','task deletes','full project synchronization','native Google'],limitations:['SDK-level counts, not invoiced Firestore operations','JSON payload bytes, not wire bandwidth; excludes protocol/auth overhead','Offline latency is local execution only; emulator latency is not production','Auth API call counts are mock-based; Auth network bytes unavailable','Listener callback payloads are not billable reads; Security Rules/index reads estimated only','Shared-screen scenarios drive the session API, with emulator network toggles and a simulated account transition. Browser and native rendering, real provider flows and wire reconnect counts are outside these measurements','Default baseline is a candidate budget, not owner-accepted production baseline']};
  fs.writeFileSync(path.join(e.out,'report.json'),JSON.stringify(report,null,2));fs.writeFileSync(path.join(e.out,'samples.json'),JSON.stringify(rows,null,2));
- const md=['# Milvayo operation-cost report','', 'Result: '+status,'Samples per scenario: '+samples,'Emulator: '+report.emulator,'','| Scenario | Reads | Writes | Deletes | Retries | Listener start/stop/peak (max) | JSON up/down bytes (max) | p95 ms |','|---|---:|---:|---:|---:|---:|---:|---:|',...summary.map(r=>'| '+r.key+' | '+r.max.reads+' | '+r.max.writes+' | '+r.max.deletes+' | '+r.max.retries+' | '+r.max.listenerStarts+'/'+r.max.listenerStops+'/'+r.max.peakListeners+' | '+r.max.uploadPayloadBytes+'/'+r.max.downloadPayloadBytes+' | '+r.latencyMs.p95.toFixed(3)+' |'),'','## Regression findings',...(errors.length?errors:['None against the supplied candidate budget']),'','## Limitations',...report.limitations.map(s=>'- '+s),'','Unsupported: '+report.unsupported.join(', '),'','## Scenario estimates (not measured)',...workloads.map(w=>JSON.stringify(w))];
+ const md=['# Milvayo operation-cost report','', 'Result: '+status,'Requested samples for standard scenarios: '+samples,'Emulator: '+report.emulator,'','| Scenario | Reads | Writes | Deletes | Retries | Listener start/stop/peak (max) | JSON up/down bytes (max) | p95 ms |','|---|---:|---:|---:|---:|---:|---:|---:|',...summary.map(r=>'| '+r.key+' | '+r.max.reads+' | '+r.max.writes+' | '+r.max.deletes+' | '+r.max.retries+' | '+r.max.listenerStarts+'/'+r.max.listenerStops+'/'+r.max.peakListeners+' | '+r.max.uploadPayloadBytes+'/'+r.max.downloadPayloadBytes+' | '+r.latencyMs.p95.toFixed(3)+' |'),'','## Regression findings',...(errors.length?errors:['None against the supplied candidate budget']),'','## Limitations',...report.limitations.map(s=>'- '+s),'','Unsupported: '+report.unsupported.join(', '),'','## Scenario estimates (not measured)',...workloads.map(w=>JSON.stringify(w))];
  fs.writeFileSync(path.join(e.out,'EVIDENCE.md'),md.join('\n')+'\n');console.log(md.join('\n'));
  const zipped=Q.zipEvidence(e);process.exitCode=status==='PASS'&&zipped?0:status==='BLOCKED'?2:1;
 }
