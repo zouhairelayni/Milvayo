@@ -71,10 +71,22 @@ function makeCreateIntent(projectId, taskId, actor, name, prio, mutationId) {
   return { kind: 'create', projectId: record.projectId, taskId: record.id, actor: record.lastMutation.actor,
     mutationId: record.lastMutation.id, desired: record.lastMutation.patch };
 }
+function incarnation(marker) {
+  if (marker === undefined) return { state: 'active', epoch: 0 };
+  if (!marker || !['active', 'tombstoned'].includes(marker.state) ||
+      !Number.isSafeInteger(marker.epoch) || marker.epoch < 1 ||
+      (marker.epoch % 2 === 1) !== (marker.state === 'tombstoned')) {
+    fail('Invalid lifecycle marker', 'conflict');
+  }
+  return { state: marker.state, epoch: marker.epoch };
+}
+
 // Intent is persisted before sending by the existing caller's journal. Once an
 // attempt possibly reached the backend, retry only the original immutable intent.
 function makeIntent(base, actor, mutationId, changes) {
   if (!base || !Number.isSafeInteger(base.revision) || base.revision < 1) fail('Invalid base revision');
+  const lifecycle = incarnation(base.lifecycle);
+  if (lifecycle.state !== 'active') fail('Task is archived', 'conflict');
   const typed = base.editVersion === 1;
   const desired = validPatch(changes, typed), before = {};
   for (const k of Object.keys(desired)) {
@@ -83,13 +95,29 @@ function makeIntent(base, actor, mutationId, changes) {
   }
   if (!Object.keys(desired).length) return null;
   return { projectId: id(base.projectId), taskId: id(base.id), actor: id(actor), mutationId: id(mutationId),
-    baseRevision: base.revision, before, desired, ...(typed ? { editVersion: 1 } : {}) };
+    baseRevision: base.revision, before, desired, ...(typed ? { editVersion: 1 } : {}),
+    ...(lifecycle.epoch ? { taskEpoch: lifecycle.epoch } : {}) };
 }
 const sameMap = (a, b) => plain(a) && plain(b) &&
   Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && a[k] === b[k]);
+function validateEditIntent(intent) {
+  if (!Number.isSafeInteger(intent.baseRevision) || intent.baseRevision < 1 ||
+      ![undefined, 1].includes(intent.editVersion)) fail('Invalid edit intent');
+  const wanted = validPatch(intent.desired, intent.editVersion === 1);
+  const before = validPatch(intent.before, intent.editVersion === 1);
+  if (Object.keys(wanted).some(key => !Object.hasOwn(before, key)) ||
+      Object.keys(wanted).length !== Object.keys(before).length) fail('Invalid edit base');
+  for (const epoch of [intent.projectEpoch, intent.taskEpoch]) {
+    if (epoch !== undefined && (!Number.isSafeInteger(epoch) || epoch < 0)) fail('Invalid edit epoch');
+  }
+}
+
 function planPatch(current, intent, { uncertain = false } = {}) {
   if (!intent || !current || current.id !== intent.taskId || current.projectId !== intent.projectId || current.protocol !== PROTOCOL)
     fail('Task no longer available', 'conflict');
+  const lifecycle = incarnation(current.lifecycle);
+  if (lifecycle.state !== 'active' || (intent.taskEpoch === undefined ? 0 : intent.taskEpoch) !== lifecycle.epoch)
+    fail('Task incarnation changed; review the original edit', 'conflict');
   const typed = current.editVersion === 1;
   if (intent.editVersion !== current.editVersion) fail('Stale edit schema', 'conflict');
   const wanted = validPatch(intent.desired, typed), before = validPatch(intent.before, typed);
@@ -98,8 +126,10 @@ function planPatch(current, intent, { uncertain = false } = {}) {
     fail('Invalid or stale intent', 'conflict');
   id(intent.actor); id(intent.mutationId);
   const last = current.lastMutation;
+  const projectEpoch = intent.projectEpoch ?? 0;
+  if (!Number.isSafeInteger(projectEpoch) || projectEpoch < 0) fail('Invalid project incarnation', 'conflict');
   if (last?.id === intent.mutationId && last.actor === intent.actor) {
-    if (!sameMap(last.patch, wanted) || (typed &&
+    if ((last.projectEpoch ?? 0) !== projectEpoch || (last.taskEpoch ?? 0) !== lifecycle.epoch || !sameMap(last.patch, wanted) || (typed &&
         (last.baseRevision !== intent.baseRevision || !sameMap(last.before, before)))) fail('Mutation ID reused with a different payload', 'conflict');
     return { outcome: 'duplicate' };
   }
@@ -109,6 +139,7 @@ function planPatch(current, intent, { uncertain = false } = {}) {
   if (Object.keys(wanted).some(k => current[k] !== before[k])) fail('Concurrent change to edited field', 'conflict');
   return { outcome: 'write', data: { ...wanted, revision: current.revision + 1,
     lastMutation: { actor: intent.actor, id: intent.mutationId, patch: wanted,
+      ...(projectEpoch ? { projectEpoch } : {}), ...(lifecycle.epoch ? { taskEpoch: lifecycle.epoch } : {}),
       ...(typed ? { version: 1, baseRevision: intent.baseRevision, before } : {}) } } };
 }
-module.exports = { PROTOCOL, MAX_MEMBERS, makeProject, changeMember, makeTask, makeCreateIntent, makeIntent, planPatch, id, memberRole, canonicalText };
+module.exports = { PROTOCOL, MAX_MEMBERS, makeProject, changeMember, makeTask, makeCreateIntent, makeIntent, planPatch, validateEditIntent, id, memberRole, canonicalText, incarnation };

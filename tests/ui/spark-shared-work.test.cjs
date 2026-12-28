@@ -40,6 +40,7 @@ test('time-only screen uses exact journal intent, explicit paging, no automatic 
   const h=screenHarness('src/screens/workspace/SparkCollaboration.js',{}, {globals:{process:{env:{}}},mocks:{
     'expo-crypto':{randomUUID:()=> 'mutation-1'},'expo-clipboard':{},
     '../../cloud/spark/client':{openSparkCollaboration:uid=>{assert.equal(uid,'alice');return api;}},
+    '../../cloud/spark/lifecycle.cjs':require('../../src/cloud/spark/lifecycle.cjs'),
     '../../cloud/spark/model.cjs':require('../../src/cloud/spark/model.cjs'),
     '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
     '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs')
@@ -100,6 +101,7 @@ test('directory snapshots use the recovery selection without opening an editable
       listProjects:async()=>({rows:[],snapshots:[snapshot],nextCursor:null}),
       openTaskSync:async()=>{calls.push('editor');throw Error('Unexpected editable session');},
     })},
+    '../../cloud/spark/lifecycle.cjs':require('../../src/cloud/spark/lifecycle.cjs'),
     '../../cloud/spark/model.cjs':require('../../src/cloud/spark/model.cjs'),
     '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
     '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs')
@@ -152,7 +154,8 @@ test('editable typed copies persist four field bases and reselect confirmed rows
       openProject:()=>assert.fail('Directory selection must not re-read the root'),
       openTaskSync:async(id,version)=>{assert.equal(id,'typed');assert.equal(version,1);return session;}
     })},
-    '../../cloud/spark/model.cjs':{makeIntent:(base,uid,id,changes)=>
+    '../../cloud/spark/lifecycle.cjs':require('../../src/cloud/spark/lifecycle.cjs'),
+    '../../cloud/spark/model.cjs':{...require('../../src/cloud/spark/model.cjs'),makeIntent:(base,uid,id,changes)=>
       require('../../src/cloud/spark/model.cjs').makeIntent(base,uid,id,{...changes})},
     '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
     '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs')
@@ -260,7 +263,8 @@ for (const timing of ['after', 'before', 'denied']) {
         listProjects:async()=>({rows:[{id:'typed',name:'Editable',editVersion:1,role:'contributor'}]}),
         openTaskSync:async()=>session,
       })},
-      '../../cloud/spark/model.cjs':{makeIntent:(row,uid,id,changes)=>
+    '../../cloud/spark/lifecycle.cjs':require('../../src/cloud/spark/lifecycle.cjs'),
+      '../../cloud/spark/model.cjs':{...require('../../src/cloud/spark/model.cjs'),makeIntent:(row,uid,id,changes)=>
         require('../../src/cloud/spark/model.cjs').makeIntent(row,uid,id,{...changes})},
       '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
       '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs'),
@@ -318,3 +322,462 @@ for (const timing of ['after', 'before', 'denied']) {
     assert.deepEqual([listens,reads,flushes],[1,1,1]);
   });
 }
+
+test('archived shared task history stays selectable and restore waits for the open listener', {skip:unavailable}, async()=>{
+  const {screenHarness,control}=harness;
+  const archived={id:'task',projectId:'p',editVersion:1,revision:2,title:'Work',priority:'Low',status:'Backlog',
+    lifecycle:{state:'tombstoned',epoch:1}};
+  const restored={...archived,revision:3,lifecycle:{state:'active',epoch:2}};
+  const queue=[];
+  let deliver, listeners=0, intent;
+  const session={
+    listenPage(next){listeners++;deliver=next;next({rows:[archived]});},
+    close:async()=>{}, journal:()=>queue,
+    async enqueue(value){intent=value;queue.push({intent,state:'pending'});},
+    async flushOne(){queue.shift();return {outcome:'write',confirmedRevision:3};},
+  };
+  const h=screenHarness('src/screens/workspace/SparkCollaboration.js',{}, {globals:{process:{env:{}}},mocks:{
+    'expo-crypto':{randomUUID:()=> 'restore-task'},'expo-clipboard':{},
+    '../../cloud/spark/client':{openSparkCollaboration:()=>({
+      listProjects:async()=>({rows:[{id:'p',name:'Project',role:'owner',editVersion:1}]}),
+      openTaskSync:async()=>session,
+    })},
+    '../../cloud/spark/lifecycle.cjs':require('../../src/cloud/spark/lifecycle.cjs'),
+    '../../cloud/spark/model.cjs':require('../../src/cloud/spark/model.cjs'),
+    '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
+    '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs'),
+  }});
+  const button=label=>control(h.render('default',{uid:'alice'}),label);
+  const press=label=>button(label).props.onPress();
+  await press('Find my demo projects');
+  await press('Project');
+  press('Archived task · Work');
+  assert.equal(button('Save task'),undefined);
+  await press('Restore task');
+  assert.equal(intent.kind,'restore');
+  assert.equal(intent.epoch,1);
+  assert.equal(button('Archived task · Work').props.disabled,true);
+  deliver({rows:[restored],fromCache:true});
+  assert.equal(button('Work'),undefined);
+  deliver({rows:[archived]});
+  assert.equal(button('Archived task · Work').props.disabled,true);
+  deliver({rows:[restored]});
+  press('Work');
+  assert.ok(button('Save task'));
+  assert.equal(listeners,1);
+});
+
+function correctionScreen({project, row, refresh, timeOnly=false, retainDraft, flushOne, grant}) {
+  const {screenHarness,control,nodes}=harness;
+  const observed=[], queue=[], enqueued=[];
+  let opens=0, listens=0, mutations=0, deliver;
+  const active={
+    observeProject: value=>observed.push(value),
+    listenPage(next){listens++;deliver=next;next({rows:row?[row]:[]});},
+    close:async()=>{},journal:()=>queue,
+    async enqueue(intent){enqueued.push(intent);queue.push({intent,state:'pending'});},
+    async flushOne(){
+      const next=queue[0];
+      next.state='attempted';
+      const result=await flushOne?.(next.intent)??{outcome:'write'};
+      queue.shift();
+      return result;
+    },
+    retainDraft, listTime:async()=>({rows:[]}),listComments:async()=>({rows:[]}),
+  };
+  const api={
+    listProjects:async()=>({rows:[project,{id:'other',name:'Other',role:'viewer'}]}),
+    openProject:async()=>{opens++;return refresh?.();},
+    openTaskSync:async()=>active, grant,
+  };
+  const h=screenHarness('src/screens/workspace/SparkCollaboration.js',{}, {globals:{process:{env:{}}},mocks:{
+    'expo-crypto':{randomUUID:()=> 'correction-'+(++mutations)},'expo-clipboard':{setStringAsync:async()=>true},
+    '../../cloud/spark/client':{openSparkCollaboration:()=>api},
+    '../../cloud/spark/lifecycle.cjs':require('../../src/cloud/spark/lifecycle.cjs'),
+    '../../cloud/spark/model.cjs':{...require('../../src/cloud/spark/model.cjs'),makeIntent:(base,uid,id,changes)=>
+      require('../../src/cloud/spark/model.cjs').makeIntent(base,uid,id,{...changes})},
+    '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
+    '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs'),
+  }});
+  const render=(uid='alice')=>h.render('default',{uid,timeOnly});
+  const button=label=>control(render(),label);
+  const press=label=>button(label).props.onPress();
+  const input=label=>nodes(render()).find(node=>node.props.accessibilityLabel===label);
+  return {button,press,input,render,observed,enqueued,deliver:page=>deliver(page),counts:()=>[opens,listens]};
+}
+
+for(const editVersion of [undefined,1]) {
+  test('directory observes the archived root and caches exact restore and archive receipts · '+editVersion,{skip:unavailable},async()=>{
+    const project={id:'p',name:'Fixture',role:'owner',editVersion,lifecycle:{state:'tombstoned',epoch:1,revision:2}};
+    const ui=correctionScreen({project,flushOne:intent=>({outcome:intent.kind==='restore'?'duplicate':'write',confirmedRevision:intent.revision+1})});
+    await ui.press('Find my demo projects');
+    await ui.press('Fixture · Archived');
+    assert.equal(ui.observed[0].lifecycle.epoch,1);
+    assert.equal(ui.button('Create task'),undefined);
+    await ui.press('Restore project');
+    assert.equal(ui.enqueued[0].epoch,1);
+    assert.equal(ui.enqueued[0].revision,2);
+    await ui.press('Fixture');
+    assert.equal(ui.observed.at(-1).lifecycle.epoch,2);
+    await ui.press('Archive project');
+    assert.equal(ui.enqueued[1].epoch,2);
+    assert.equal(ui.enqueued[1].revision,3);
+    assert.ok(ui.button('Other'));
+    assert.deepEqual(ui.counts(),[0,2]);
+  });
+}
+
+for(const group of ['typed','edit','create','comment','time']) {
+  for(const start of [0,2]) {
+    test('draft cannot cross a root generation · '+group+' from '+start,{skip:unavailable},async()=>{
+      const editVersion=group==='typed'?1:undefined;
+      const project={id:'p',name:'Fixture',role:'owner',editVersion,...(start?{lifecycle:{state:'active',epoch:start,revision:start+1}}:{})};
+      const row={protocol:1,id:'task',projectId:'p',revision:1,title:'Base',priority:'Low',status:'Backlog',description:'Base description',editVersion};
+      const saved=[];
+      let epoch=start, rejectSave=true;
+      const ui=correctionScreen({project,row,refresh:async()=>({role:'owner',editVersion,lifecycle:{state:epoch%2?'tombstoned':'active',epoch,revision:epoch+1}}),
+        async retainDraft(items){if(rejectSave)throw Error('Disk full');saved.push(...items);}});
+      const fields={typed:'Task description',edit:'Edit task title',create:'New task title',comment:'Task comment',time:'Time entry note'};
+      const send={typed:'Save task',edit:'Save task',create:'Create task',comment:'Post comment',time:'Log my time'};
+      await ui.press('Find my demo projects');
+      await ui.press('Fixture');
+      if(group!=='create')ui.press('Base');
+      ui.input(fields[group]).props.onChangeText('Original draft');
+      if(group==='typed'){ui.input('Edit task title').props.onChangeText('Edited title');ui.press('High');ui.press('Done');}
+      if(start===0){epoch=1;await ui.press('Refresh project access');}
+      epoch=start+2;
+      await ui.press('Refresh project access');
+      assert.equal(ui.input(fields[group]).props.value,'Original draft');
+      assert.equal(ui.button(send[group]).props.disabled,true);
+      assert.equal(ui.button('Other').props.disabled,true);
+      await ui.press('Save original draft for review');
+      assert.ok(ui.button('Discard original draft'));
+      rejectSave=false;
+      await ui.press('Save original draft for review');
+      assert.equal(saved.length,1);
+      assert.equal(saved[0].projectEpoch??0,start);
+      assert.equal(ui.enqueued.length,0);
+      assert.deepEqual(ui.counts(),[start===0?2:1,1]);
+    });
+  }
+}
+
+test('task-only generation changes block saved draft without using cached frames, and a fresh draft uses restored epoch', {skip:unavailable},async()=>{
+  const row={protocol:1,id:'task',projectId:'p',revision:1,title:'Base',priority:'Low'};
+  const ui=correctionScreen({project:{id:'p',name:'Fixture',role:'owner'},row});
+  await ui.press('Find my demo projects');
+  await ui.press('Fixture');
+  ui.press('Base');
+  ui.input('Edit task title').props.onChangeText('Old draft');
+  const changed={...row,revision:3,lifecycle:{state:'active',epoch:2}};
+  ui.deliver({rows:[changed],fromCache:true});
+  assert.equal(ui.button('Save task').props.disabled,false);
+  ui.deliver({rows:[changed]});
+  assert.equal(ui.button('Save task').props.disabled,true);
+  assert.equal(ui.input('Edit task title').props.value,'Old draft');
+  ui.press('Discard original draft');
+  ui.press('Base');
+  ui.input('Edit task title').props.onChangeText('Fresh draft');
+  await ui.press('Save task');
+  assert.equal(ui.enqueued[0].taskEpoch,2);
+  assert.equal(ui.enqueued[0].desired.title,'Fresh draft');
+});
+
+test('manual cold and cached opens, unknown refresh and account switch preserve project scope', {skip:unavailable},async()=>{
+  let result={role:'owner',lifecycle:{state:'active',epoch:2,revision:3}};
+  const ui=correctionScreen({project:{id:'p',name:'Fixture',...result},refresh:async()=>{
+    if(!result)throw Error('Unavailable');
+    return result;
+  }});
+  ui.input('Demo project ID').props.onChangeText('p');
+  await ui.press('Open demo project');
+  assert.equal(ui.observed.at(-1).lifecycle.epoch,2);
+  assert.deepEqual(ui.counts(),[1,1]);
+  await ui.press('Find my demo projects');
+  await ui.press('Open demo project');
+  assert.deepEqual(ui.counts(),[1,2]);
+  result={role:'owner',lifecycle:{state:'tombstoned',epoch:1,revision:2}};
+  await ui.press('Refresh project access');
+  assert.equal(ui.observed.at(-1).lifecycle.epoch,2);
+  result=null;
+  await ui.press('Refresh project access');
+  assert.equal(ui.button('Archive project'),undefined);
+  assert.equal(ui.button('Create task'),undefined);
+  assert.equal(ui.render('other-owner'),null);
+});
+
+test('membership changes require explicit refresh for the next root transition revision', {skip:unavailable},async()=>{
+  const ui=correctionScreen({
+    project:{id:'p',name:'Fixture',role:'owner',revision:2},
+    grant:async()=>({outcome:'write'}),
+    refresh:async()=>({role:'owner',revision:3}),
+    flushOne:()=>({outcome:'write',confirmedRevision:4}),
+  });
+  await ui.press('Find my demo projects');
+  await ui.press('Fixture');
+  ui.input('Member account ID').props.onChangeText('peer');
+  await ui.press('Set member role');
+  assert.equal(ui.button('Archive project').props.disabled,true);
+  await ui.press('Refresh project access');
+  await ui.press('Archive project');
+  assert.equal(ui.enqueued[0].revision,3);
+  assert.deepEqual(ui.counts(),[1,1]);
+});
+
+test('ambiguous root acknowledgement blocks active commands until exact replay restores projection', {skip:unavailable},async()=>{
+  let first=true;
+  const ui=correctionScreen({
+    project:{id:'p',name:'Fixture',role:'owner'},
+    flushOne(intent){
+      if(first){first=false;throw Error('Acknowledgment unknown');}
+      assert.equal(intent.kind,'tombstone');
+      return {outcome:'duplicate',confirmedRevision:2};
+    },
+  });
+  await ui.press('Find my demo projects');
+  await ui.press('Fixture');
+  await ui.press('Archive project');
+  assert.equal(ui.button('Archive project'),undefined);
+  assert.equal(ui.button('Create task'),undefined);
+  assert.equal(ui.enqueued[0].epoch,0);
+  await ui.press('Retry queued edits (1)');
+  assert.ok(ui.button('Restore project'));
+  assert.equal(ui.observed.at(-1).lifecycle.epoch,1);
+  assert.equal(ui.enqueued.length,1);
+});
+
+async function dismissalScreen({timeOnly=false}={}) {
+  const {screenHarness,control,nodes,text}=harness;
+  const {openTaskSync}=require('../../src/cloud/spark/taskSync.cjs');
+  const {createBackEvents}=require('../../src/app/navigation/backEvents.cjs');
+  const model=require('../../src/cloud/spark/model.cjs');
+  const projectId='demo-milvayo-spark', pid='dismissal-project';
+  const root={id:pid,role:'owner',name:'Shared project'};
+  let auth={status:'verified',account:{uid:'alice'}}, rootRecord=root;
+  const authListeners=new Set(), files=new Map(), copied=[];
+  const calls={reads:0,transactions:0,writes:0,deletes:0,listeners:0,stops:0,rootBack:0,localSaves:0};
+  let saveHook, mutation=0, editorNode, editorTree, tree, backCleanup, sheetClose;
+  const controller={
+    getState:()=>auth,
+    subscribe(fn){authListeners.add(fn);return ()=>authListeners.delete(fn);},
+    captureVerifiedScope(){
+      const uid=auth.account.uid;
+      return {uid,projectId,key:uid,assertCurrent(){
+        if(auth.status!=='verified'||uid!==auth.account?.uid)throw Error('Account changed');
+      }};
+    },
+  };
+  const sdk={
+    doc:(_, ...parts)=>parts.join('/'), collection:(_, ...parts)=>parts.join('/'),
+    documentId:()=> '__name__', orderBy:()=>null, query:()=>null, limit:()=>null,
+    async getDocFromServer(){calls.reads++;return {data:()=>({...rootRecord,protocol:1,ownerUid:auth.account.uid})};},
+    onSnapshot(_query,_opts,next){
+      calls.listeners++;
+      const data=model.makeTask(pid,'task','alice','Original task','Low','created');
+      next({metadata:{fromCache:false,hasPendingWrites:false},docs:[{data:()=>data}]});
+      return ()=>{calls.stops++;};
+    },
+    runTransaction(){calls.transactions++;throw Error('Unexpected transaction');},
+    setDoc(){calls.writes++;throw Error('Unexpected write');},
+    deleteDoc(){calls.deletes++;throw Error('Unexpected delete');},
+  };
+  const db={app:{options:{projectId}}};
+  const storage={
+    getItem:key=>files.get(key),
+    async setItem(key,value){
+      calls.localSaves++;
+      await saveHook?.();
+      files.set(key,value);
+    },
+  };
+  const makePilot=()=>require('../../src/cloud/spark/transport.cjs').createSparkPilot({db,sdk,uid:auth.account.uid,projectId});
+  const api={
+    listProjects:async()=>({rows:[root]}),
+    openProject:pid=>makePilot().openProject(pid),
+    openTaskSync:(pid,editVersion)=>openTaskSync({controller,db,sdk,storage,projectId:pid,editVersion}),
+  };
+  const launcher=screenHarness('src/screens/workspace/SharedWork.js',{}, {trackEffects:true,mocks:{
+    '../../cloud/auth/client':{getSparkAccount:()=>({emulator:true,controller})},
+    './SparkCollaboration':'SparkCollaboration','./ProjectPublication':'ProjectPublication',
+  }});
+  const editor=screenHarness('src/screens/workspace/SparkCollaboration.js',{}, {trackEffects:true,globals:{process:{env:{}}},mocks:{
+    'expo-crypto':{randomUUID:()=> 'dismissal-'+(++mutation)},
+    'expo-clipboard':{setStringAsync:async payload=>{copied.push(JSON.parse(payload));return true;}},
+    '../../cloud/spark/client':{openSparkCollaboration:()=>api},
+    '../../cloud/spark/lifecycle.cjs':require('../../src/cloud/spark/lifecycle.cjs'),
+    '../../cloud/spark/model.cjs':{...model,makeIntent:(base,uid,id,fields)=>model.makeIntent(base,uid,id,{...fields})},
+    '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
+    '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs'),
+  }});
+  const back=createBackEvents();
+  back.setRoot(()=>{calls.rootBack++;return true;});
+  const sheetRenderer=screenHarness('src/ui/uiLayout.js',{}, {mocks:{
+    '../components/notice/InlineNotice':'InlineNotice',
+    '../app/navigation/useBackNavigation':{useBackDismiss(visible,onClose){sheetClose=visible?onClose:null;}},
+  }});
+  function render(){
+    tree=launcher.render('default',{timeOnly});
+    const next=nodes(tree).find(node=>node.type==='SparkCollaboration');
+    if(editorNode&&(!next||next.key!==editorNode.key))editor.unmount();
+    editorNode=next;
+    editorTree=next?editor.render('default',next.props):null;
+    const sheet=nodes(tree).find(node=>node.type==='Sheet');
+    if(sheet){
+      const content=sheetRenderer.render('Sheet',sheet.props);
+      if(!backCleanup)backCleanup=back.add(()=>sheetClose());
+      return {sheet,content};
+    }
+    backCleanup?.();
+    backCleanup=null;
+    return {};
+  }
+  async function press(label){
+    render();
+    return (control(editorTree,label)??control(tree,label)).props.onPress();
+  }
+  function input(label){
+    render();
+    return nodes(editorTree).find(node=>node.props.accessibilityLabel===label);
+  }
+  render();
+  await press(timeOnly?'Shared time entries':'Shared tasks');
+  await press('Find my demo projects');
+  await press('Shared project');
+  return {
+    render,press,input,calls,copied,back,
+    display:()=>{render();return text(tree);},
+    async stale(){
+      rootRecord={...root,revision:3,lifecycle:{state:'active',epoch:2}};
+      await press('Refresh project access');
+    },
+    switchAccount(uid){
+      auth=uid?{status:'verified',account:{uid}}:{status:'guest'};
+      for(const fn of [...authListeners])fn(auth);
+      render();
+    },
+    setSaveHook(fn){saveHook=fn;},
+    journal:()=>[...files.values()].flatMap(value=>JSON.parse(value)),
+    guard:()=>editorNode?.props.dismissalGuard,
+  };
+}
+
+test('shared sheet closes normally and a stale draft blocks every ordinary dismissal path', {skip:unavailable}, async()=>{
+  const ui=await dismissalScreen();
+  await ui.press('Done');
+  assert.equal(ui.render().sheet,undefined);
+  await ui.press('Shared tasks');
+  await ui.press('Find my demo projects');
+  await ui.press('Shared project');
+  await ui.press('Original task');
+  ui.input('Edit task title').props.onChangeText('Unsaved task draft');
+  await ui.stale();
+  const before={...ui.calls};
+  for(let repeat=0;repeat<2;repeat++){
+    await ui.press('Done');
+    const {sheet,content}=ui.render();
+    assert.ok(sheet);
+    sheet.props.onClose();
+    const {nodes,control}=harness;
+    control(content,'Close Shared tasks').props.onPress();
+    control(content,'Dismiss Shared tasks').props.onPress();
+    nodes(content).find(node=>node.type==='Modal').props.onRequestClose();
+    const surface=nodes(content).find(node=>node.props.onAccessibilityEscape);
+    surface.props.onAccessibilityEscape();
+    surface.props.onTouchStart({nativeEvent:{touches:[{pageX:10,pageY:10}]}});
+    surface.props.onTouchEnd({nativeEvent:{changedTouches:[{pageX:10,pageY:150}]}});
+    assert.equal(ui.back.dispatch(),true);
+    assert.equal(ui.input('Edit task title').props.value,'Unsaved task draft');
+  }
+  assert.match(ui.display(),/Save the draft for review or discard it/);
+  assert.deepEqual(ui.calls,before);
+  assert.deepEqual(ui.journal(),[]);
+  await ui.press('Copy original draft');
+  assert.equal(ui.copied[0].task.title,'Unsaved task draft');
+  assert.equal(ui.copied[0].projectEpoch,0);
+  assert.equal(ui.copied[0].taskEpoch,0);
+  assert.equal(ui.copied[0].projectId,"dismissal-project");
+  assert.equal(ui.copied[0].taskId,"task");
+  await ui.press('Done');
+  assert.ok(ui.render().sheet);
+  await ui.press('Discard original draft');
+  ui.render().sheet.props.onClose();
+  assert.equal(ui.render().sheet,undefined);
+});
+
+test('stale retention keeps dismissal blocked during storage and after failure, then releases after exact journal save', {skip:unavailable}, async()=>{
+  const ui=await dismissalScreen();
+  await ui.press('Original task');
+  ui.input('Edit task title').props.onChangeText('Original intent');
+  await ui.stale();
+  const before={...ui.calls};
+  ui.setSaveHook(()=>{throw Error('Disk full');});
+  await ui.press('Save original draft for review');
+  await ui.press('Done');
+  assert.equal(ui.input('Edit task title').props.value,'Original intent');
+  assert.deepEqual(ui.journal(),[]);
+  let release,started;
+  const saving=new Promise(resolve=>{started=resolve;});
+  ui.setSaveHook(()=>new Promise(resolve=>{release=resolve;started();}));
+  const commit=ui.press('Save original draft for review');
+  await saving;
+  ui.render().sheet.props.onClose();
+  assert.ok(ui.render().sheet);
+  assert.deepEqual(ui.journal(),[]);
+  release();
+  await commit;
+  const [row]=ui.journal();
+  assert.deepEqual(row.intent,{projectId:'dismissal-project',taskId:'task',actor:'alice',
+    mutationId:'dismissal-2',baseRevision:1,before:{title:'Original task'},desired:{title:'Original intent'}});
+  assert.equal(row.state,'review');
+  assert.equal(row.error,'stale-lifecycle');
+  assert.deepEqual(ui.calls,{...before,localSaves:before.localSaves+2});
+  await ui.press('Done');
+  assert.equal(ui.render().sheet,undefined);
+});
+
+for(const [label,value,timeOnly] of [
+  ['New task title','Unsaved new task',false],
+  ['Task comment','Unsaved comment',false],
+  ['Time entry note','Unsaved time note',true],
+]) {
+  test('dismissal keeps '+label+' until explicitly discarded', {skip:unavailable}, async()=>{
+    const ui=await dismissalScreen({timeOnly});
+    if(label!=='New task title')await ui.press('Original task');
+    ui.input(label).props.onChangeText(value);
+    await ui.stale();
+    const before={...ui.calls};
+    await ui.press('Done');
+    ui.render().sheet.props.onClose();
+    assert.equal(ui.input(label).props.value,value);
+    assert.deepEqual(ui.calls,before);
+    assert.deepEqual(ui.journal(),[]);
+    await ui.press('Discard original draft');
+    await ui.press('Done');
+    assert.equal(ui.render().sheet,undefined);
+  });
+}
+
+test('account replacement closes the guarded editor and releases its session', {skip:unavailable}, async()=>{
+  const ui=await dismissalScreen();
+  await ui.press('Original task');
+  ui.input('Edit task title').props.onChangeText('Private draft');
+  await ui.stale();
+  const guard=ui.guard();
+  const oldClose=ui.render().sheet.props.onClose;
+  await ui.press('Done');
+  assert.ok(guard.current.blocks());
+  ui.switchAccount('bob');
+  assert.equal(guard.current,null);
+  assert.equal(ui.render().sheet,undefined);
+  await Promise.resolve();
+  assert.equal(ui.calls.stops,1);
+  assert.deepEqual(ui.journal(),[]);
+  await ui.press('Shared tasks');
+  oldClose();
+  assert.ok(ui.render().sheet);
+  assert.equal(ui.input('Edit task title'),undefined);
+  await ui.press('Done');
+  assert.equal(ui.render().sheet,undefined);
+  ui.switchAccount(null);
+  assert.equal(ui.render().sheet,undefined);
+});

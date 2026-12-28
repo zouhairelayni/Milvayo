@@ -3,6 +3,8 @@
 const assert=require('node:assert/strict'),{performance}=require('node:perf_hooks');
 const {createSparkPilot}=require('../src/cloud/spark/transport.cjs');
 const M=require('../src/cloud/spark/model.cjs');
+const {openOutbox}=require('../src/cloud/spark/outbox.cjs');
+const {capturedEpochs,matchesEpochs,referenceState,projectProjection}=require('../src/cloud/spark/lifecycle.cjs');
 const {createAccountController}=require('../src/cloud/auth/controller.cjs');
 const bytes=v=>v==null?0:Buffer.byteLength(JSON.stringify(v));
 const fields=['reads','writeAttempts','writes','deletes','transactionAttempts','retries','listenerStarts','listenerStops','peakListeners','listenerEvents','listenerDocs','listenerChanges','uploadPayloadBytes','downloadPayloadBytes','authCalls','queryRequests','queryResultDocs','emptyQueries','deniedRequests','rootPayloadBytes'];
@@ -128,6 +130,59 @@ async function scenarios({sdk,db,forceRetry},samples,mode){
    });
   }finally{stop?.();}
   await measure('local-intent-no-network',()=>{assert.ok(M.makeIntent(updated,uid,'edit-3',{title:'Local draft'}));});
+  if (mode === 'offline-sdk-double') {
+   const storage=new Map();
+   const queue=await openOutbox({uid,projectId:p,transport:pilot,storage:{
+    getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value),
+   }});
+   await measure('lifecycle-cached-enqueue', async()=>{
+    const restored={...updated,revision:updated.revision+2,lifecycle:{state:'active',epoch:2}};
+    const intent=M.makeIntent(restored,uid,'restored-draft',{title:'Offline draft'});
+    await queue.enqueue(intent);
+    assert.equal(queue.snapshot()[0].intent.taskEpoch,2);
+   });
+   await measure('lifecycle-local-reference-projection',()=>{
+    const root={};
+    const captured=capturedEpochs(root,updated);
+    const archived={...updated,lifecycle:{state:'tombstoned',epoch:1}};
+    const restored={...updated,lifecycle:{state:'active',epoch:2}};
+    assert.equal(referenceState(new Map([[t,archived]]),t),'archived');
+    assert.equal(matchesEpochs(root,restored,captured),false);
+   });
+   await measure('lifecycle-directory-open-metadata',()=>{
+    const row={id:p,role:'owner',name:'Fixture',lifecycle:{state:'tombstoned',epoch:1,revision:2}};
+    const projection=projectProjection(p,row);
+    assert.equal(projection.lifecycle.epoch,1);
+    assert.equal(projection.revision,2);
+   });
+   const {openTaskSync}=require('../src/cloud/spark/taskSync.cjs');
+   const journal=await openTaskSync({
+    controller:{captureVerifiedScope:()=>({uid,key:uid,projectId:pid,assertCurrent(){}}),subscribe:()=>()=>{}},
+    db,sdk:m.sdk,storage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},projectId:p,
+   });
+   try {
+    const stale=M.makeIntent(updated,uid,'stale-draft',{title:'Original draft'});
+    journal.observeProject({id:p,lifecycle:{state:'active',epoch:2}});
+    await measure('lifecycle-stale-draft-review',async()=>{
+     await journal.retainDraft([stale]);
+     assert.deepEqual(journal.journal().at(-1),{intent:stale,state:'review',error:'stale-lifecycle'});
+    });
+   } finally {await journal.close();}
+   const {makeProject}=require('../src/domain/model.cjs');
+   const {migrationSourceFromWorkspace}=require('../src/cloud/spark/migrationStage.cjs');
+   const {digest,verifyLifecycleBackup}=require('../src/cloud/spark/publicationModel.cjs');
+   const backup=migrationSourceFromWorkspace({projects:[makeProject({
+    id:p,importedAt:'2026-01-01',tasks:[{id:t,title:'Archive example'}],
+   })]});
+   const lifecycle={provenance:digest(backup.records),project:null,tasks:{[t]:{
+    state:'tombstoned',epoch:1,revision:2,operationId:'archive',actorUid:uid,
+    changedAt:{seconds:1767225600,nanoseconds:123456000},
+   }}};
+   const envelope={format:'milvayo.spark.lifecycle.v1',backup,lifecycle,checksum:digest({backup,lifecycle})};
+   await measure('lifecycle-envelope-verify',()=>{
+    assert.equal(verifyLifecycleBackup(envelope).lifecycle.tasks[t].epoch,1);
+   });
+  }
  }
  return rows;
 }
@@ -208,4 +263,79 @@ async function invitationScenarios(env, sdk, samples) {
  }
  return rows;
 }
-module.exports={fields,blank,bytes,meter,offlineSdk,scenarios,authScenarios,invitationScenarios};
+async function lifecycleScenarios(env, sdk, samples) {
+ const rows=[], uid='moc-lifecycle-owner', projectId='demo-milvayo-spark';
+ const db=env.authenticatedContext(uid,{email_verified:true}).firestore();
+ const m=meter(sdk), pilot=createSparkPilot({db,sdk:m.sdk,uid,projectId});
+ async function measure(name, fn) {
+  m.reset();
+  const start=performance.now();
+  const result=await fn();
+  rows.push({name,mode:'emulator',latencyMs:performance.now()-start,...m.snapshot()});
+  return result;
+ }
+ for(const history of [1,64,1000]){
+  const p='moc-lifecycle-'+history, taskId='task';
+  await pilot.createProject(p,'Lifecycle costs');
+  await pilot.createTask(p,taskId,'Task','Low','created');
+  await env.withSecurityRulesDisabled(async context=>{
+   const setup=context.firestore();
+   for(let offset=0;offset<history;offset+=400){
+    const batch=sdk.writeBatch(setup);
+    for(let i=offset;i<Math.min(history,offset+400);i++){
+     batch.set(sdk.doc(setup,'sparkProjects',p,'tasks',taskId,'notes','fixture-'+i),
+      {id:'fixture-'+i,actorUid:uid,body:'History',removed:false,createdAt:sdk.serverTimestamp()});
+    }
+    await batch.commit();
+   }
+  });
+  const taskIntent={projectId:p,taskId,actor:uid,projectEpoch:0};
+  const rootIntent={projectId:p,actor:uid};
+  for(let i=0;i<samples;i++){
+   const tombstone={...taskIntent,kind:'tombstone',epoch:i*2,revision:i*2+1,mutationId:'archive-'+i};
+   const restore={...taskIntent,kind:'restore',epoch:i*2+1,revision:i*2+2,mutationId:'restore-'+i};
+   const deleted=await measure('lifecycle-task-archive-'+history,()=>pilot.transition(tombstone));
+   assert.equal(deleted.outcome,'write');
+   const restored=await measure('lifecycle-task-restore-'+history,()=>pilot.transition(restore));
+   assert.equal(restored.outcome,'write');
+   if(history!==1)continue;
+   if(i===0){
+    assert.equal((await measure('lifecycle-cold-project',()=>pilot.openProject(p))).role,'owner');
+    const {openTaskSync}=require('../src/cloud/spark/taskSync.cjs');
+    const files=new Map();
+    const journal=await openTaskSync({
+     controller:{captureVerifiedScope:()=>({uid,key:uid,projectId,assertCurrent(){}}),subscribe:()=>()=>{}},
+     db,sdk:m.sdk,storage:{getItem:key=>files.get(key),setItem:(key,value)=>files.set(key,value)},projectId:p,
+    });
+    try{
+     await journal.enqueue({kind:'comment-add',projectId:p,taskId,actor:uid,mutationId:'offline-stale',desired:{body:'Draft'}});
+     journal.observeProject({lifecycle:{state:'active',epoch:2}});
+     assert.equal((await measure('lifecycle-observed-stale',()=>journal.flushOne())).outcome,'review');
+    }finally{await journal.close();}
+   }
+   assert.equal((await measure('lifecycle-exact-replay',()=>pilot.transition(restore))).outcome,'duplicate');
+   await measure('lifecycle-obsolete-transition',()=>assert.rejects(pilot.transition(tombstone),{code:'conflict'}));
+   await measure('lifecycle-stale-linked-create',()=>assert.rejects(pilot.addComment({
+    kind:'comment-add',projectId:p,taskId,actor:uid,mutationId:'stale-'+i,desired:{body:'Stale'},
+   }),{code:'permission-denied'}));
+  }
+  if(history===1){
+   for(let i=0;i<samples;i++){
+    const archive={...rootIntent,kind:'tombstone',epoch:i*2,revision:i*2+1,mutationId:'root-archive-'+i};
+    const restore={...rootIntent,kind:'restore',epoch:i*2+1,revision:i*2+2,mutationId:'root-restore-'+i};
+    assert.equal((await measure('lifecycle-root-archive',()=>pilot.transition(archive))).outcome,'write');
+    assert.equal((await measure('lifecycle-root-restore',()=>pilot.transition(restore))).outcome,'write');
+   }
+   const contenders={...taskIntent,projectEpoch:samples*2,kind:'tombstone',epoch:samples*2,revision:samples*2+1};
+   const race=await measure('lifecycle-contention',()=>Promise.allSettled([
+    pilot.transition({...contenders,mutationId:'competing-first'}),
+    pilot.transition({...contenders,mutationId:'competing-second'}),
+   ]));
+   assert.equal(race.filter(item=>item.status==='fulfilled').length,1);
+   const archived=await measure('lifecycle-archived-comment-page',()=>pilot.listComments(p,taskId,{pageLimit:1}));
+   assert.equal(archived.rows.length,1);
+  }
+ }
+ return rows;
+}
+module.exports={fields,blank,bytes,meter,offlineSdk,scenarios,authScenarios,invitationScenarios,lifecycleScenarios};

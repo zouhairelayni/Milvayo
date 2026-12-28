@@ -1,6 +1,7 @@
 // /src/cloud/spark/outbox.cjs
 'use strict';
 const M = require('./model.cjs');
+const { transitionIntent, epochFields } = require('./lifecycle.cjs');
 const { makeCommentIntent, makeCommentRemoval } = require('./taskNotes.cjs');
 const { makeTimeIntent } = require('./taskTime.cjs');
 // Pilot-only serial writer; caller must acquire an exclusive local lease before
@@ -26,37 +27,55 @@ async function openOutbox({ storage, uid, projectId, transport }) {
   }
   const clone = x => JSON.parse(JSON.stringify(x));
   function normalizeIntent(intent) {
-    if (intent.kind === 'create') return M.makeCreateIntent(intent.projectId, intent.taskId, intent.actor,
-      intent.desired?.title, intent.desired?.priority, intent.mutationId);
+    if (['tombstone', 'restore'].includes(intent.kind)) return transitionIntent(intent);
+    if (intent.kind === 'create') return { ...M.makeCreateIntent(intent.projectId, intent.taskId, intent.actor,
+      intent.desired?.title, intent.desired?.priority, intent.mutationId), ...epochFields(intent, ['projectEpoch']) };
     if (intent.kind === 'comment-add') return makeCommentIntent(intent.projectId, intent.taskId, intent.actor,
-      intent.mutationId, intent.desired?.body);
+      intent.mutationId, intent.desired?.body, intent);
     if (intent.kind === 'comment-remove') return makeCommentRemoval(intent.projectId, intent.taskId, intent.actor,
-      intent.mutationId, intent.desired?.commentId);
+      intent.mutationId, intent.desired?.commentId, intent);
     if (intent.kind === 'time-add') return makeTimeIntent(intent.projectId, intent.taskId, intent.actor,
-      intent.mutationId, intent.desired);
+      intent.mutationId, intent.desired, intent);
     if (intent.kind !== undefined) throw Error('Unsupported outbox operation');
     return clone(intent);
   }
-  return {
-    enqueue(intent) {
-      return serial(async () => {
+  function append(intents, review = false) {
+    return serial(async () => {
+      const ids = new Set(queue.map(row => row.intent.mutationId));
+      const rows = intents.map(intent => {
         if (!intent || intent.actor !== uid || intent.projectId !== projectId) throw Error('Intent scope mismatch');
-        M.id(intent.mutationId); M.id(intent.taskId);
-        if (queue.some(row => row.intent.mutationId === intent.mutationId)) throw Error('Mutation already queued');
-        await save([...queue, { intent: normalizeIntent(intent), state: 'pending' }]);
+        M.id(intent.mutationId);
+        if (intent.taskId !== undefined || !['tombstone', 'restore'].includes(intent.kind)) M.id(intent.taskId);
+        if (ids.has(intent.mutationId)) throw Error('Mutation already queued');
+        ids.add(intent.mutationId);
+        const clean = normalizeIntent(intent);
+        if (review && clean.kind === undefined) M.validateEditIntent(clean);
+        return review ? { intent: clean, state: 'review', error: 'stale-lifecycle' } : { intent: clean, state: 'pending' };
       });
-    },
+      if (rows.length) await save([...queue, ...rows]);
+    });
+  }
+
+  return {
+    enqueue: intent => append([intent]),
+    retainDraft: intents => append(intents, true),
     flushOne() {
       return serial(async () => {
         // Keep ordering conservative: a conflict blocks later intents until reviewed.
         const row = queue[0];
         if (!row || row.state === 'review') return { outcome: row ? 'review' : 'empty' };
         const uncertain = row.state === 'attempted';
+        if (!uncertain && transport.stale?.(row.intent)) {
+          await save([{ ...row, state: 'review', error: 'stale-lifecycle' }, ...queue.slice(1)]);
+          return { outcome: 'review' };
+        }
         if (!uncertain) await save([{ ...row, state: 'attempted' }, ...queue.slice(1)]);
         let result;
         try {
           const intent = normalizeIntent(row.intent);
           switch (intent.kind) {
+            case 'tombstone':
+            case 'restore': result = await transport.transition(intent); break;
             case 'create': result = await transport.create(intent); break;
             case 'comment-add':
             case 'comment-remove': result = await transport.comment(intent); break;

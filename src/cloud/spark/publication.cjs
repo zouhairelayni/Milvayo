@@ -4,7 +4,7 @@
 const S = require('../schema.cjs');
 const { id } = require('./model.cjs');
 const { profile, compactProfile, terminalCommitment, digest, planPublication, decodeProject,
-  chunkLength, compactManifest } = require('./publicationModel.cjs');
+  chunkLength, compactManifest, verifyLifecycleBackup } = require('./publicationModel.cjs');
 
 function createPublication({ db, sdk, scope, enableCompact = false }) {
   if (scope.projectId !== 'demo-milvayo-spark' || db.app?.options?.projectId !== scope.projectId) {
@@ -140,19 +140,30 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
     const compact = state.protocol === compactProfile;
     const rows = await readOrdered(projectId, state);
     const editable = state.editVersion === 1 && state.state === 'published' && !finalizing;
+    let lifecycle;
     if (editable) {
       // Protocol 2 fits in one bounded query. Recheck the same root after the
       // query to confirm membership before releasing the consistent snapshot.
       const current = (await sdk.getDocFromServer(root(projectId))).data();
       scope.assertCurrent();
       if (current?.editVersion !== 1 || current.state !== 'published' ||
-          current.migrationId !== state.migrationId || !current.memberUids.includes(uid)) {
+          current.migrationId !== state.migrationId || !S.equal(current.lifecycle ?? null, state.lifecycle ?? null) || !current.memberUids.includes(uid)) {
         throw Error('Shared project changed during verification');
       }
     }
+    const tasks = {};
+    const portable = marker => ({
+      ...marker,
+      changedAt: { seconds: marker.changedAt.seconds, nanoseconds: marker.changedAt.nanoseconds },
+    });
     const ordered = editable ? rows.map(row => {
       if (!row) return row;
-      const { edit, ...record } = row;
+      const { edit, lifecycle: marker, projectEpoch, ...record } = row;
+      if (projectEpoch !== undefined && (!marker || !Number.isSafeInteger(projectEpoch) || projectEpoch < 0)) throw Error('Invalid lifecycle project epoch');
+      if (marker !== undefined) {
+        if (record.kind !== 'task') throw Error('Unexpected lifecycle record');
+        tasks[id(record.data.id)] = portable(marker);
+      }
       if (edit && (record.kind !== 'task' || edit.version !== 1 ||
           !Number.isSafeInteger(edit.revision) || edit.revision < 2)) {
         throw Error('Editable record schema does not match');
@@ -180,7 +191,12 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
         throw Error('Shared project changed during verification');
       }
     }
-    return { state, project, records: canonical };
+    if (editable && (state.lifecycle || Object.keys(tasks).length)) {
+      lifecycle = { provenance: state.migrationId, project: state.lifecycle ? portable(state.lifecycle) : null, tasks };
+      const backup = backupFor(canonical);
+      verifyLifecycleBackup({ format: 'milvayo.spark.lifecycle.v1', backup, lifecycle, checksum: digest({ backup, lifecycle }) });
+    }
+    return { state, project, records: canonical, lifecycle };
   }
 
   async function publish(plan) {
@@ -308,8 +324,9 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
   }
 
   async function exportProject(projectId, { recover = false } = {}) {
-    const { records } = await readProject(projectId, recover);
-    return backupFor(records);
+    const { records, lifecycle } = await readProject(projectId, recover);
+    const backup = backupFor(records);
+    return lifecycle ? { format: 'milvayo.spark.lifecycle.v1', backup, lifecycle, checksum: digest({ backup, lifecycle }) } : backup;
   }
 
   return { prepare, prepareCompact, preparePlan, recovery, abortById, readProject: projectId => readProject(projectId), exportProject, grantViewer };

@@ -26,7 +26,7 @@ service cloud.firestore {
         p.memberUids.toSet() == p.roles.keys().toSet().union([p.ownerUid].toSet());
     }
     function projectShape(p, pid) {
-      return p.keys().hasOnly(['protocol', 'id', 'ownerUid', 'name', 'state', 'revision', 'memberUids', 'roles', 'inviteEpoch']) &&
+      return p.keys().hasOnly(['protocol', 'id', 'ownerUid', 'name', 'state', 'revision', 'memberUids', 'roles', 'inviteEpoch', 'lifecycle']) &&
         p.keys().hasAll(['protocol', 'id', 'ownerUid', 'name', 'state', 'revision', 'memberUids', 'roles']) &&
         inviteEpoch(p) is int && inviteEpoch(p) >= 0 && inviteEpoch(p) <= 9007199254740991 &&
         p.protocol == 1 && validId(pid) && p.id == pid && validId(p.ownerUid) &&
@@ -41,6 +41,64 @@ service cloud.firestore {
     }
     function projectPath(pid) {
       return /databases/$(database)/documents/sparkProjects/$(pid);
+    }
+    function lifecycleEpoch(data) { return data.get('lifecycle', {'epoch': 0}).epoch; }
+    function live(data) { return lifecycleEpoch(data) % 2 == 0; }
+    function fence(data, key, value) {
+      return data.get(key, 0) is int && data.get(key, 0) == value;
+    }
+    function projectFence(pid, before, mutation) {
+      return live(before) && fence(mutation, 'projectEpoch', lifecycleEpoch(before)) &&
+        getAfter(projectPath(pid)).data == before;
+    }
+    function childFence(pid, tid, before, mutation) {
+      let parent = get(taskPath(pid, tid)).data;
+      let after = getAfter(taskPath(pid, tid)).data;
+      return before.protocol == 1 && projectFence(pid, before, mutation) &&
+        parent.protocol == 1 && parent.projectId == pid && parent.id == tid &&
+        live(parent) && live(after) && lifecycleEpoch(parent) == lifecycleEpoch(after) &&
+        fence(mutation, 'parentEpoch', lifecycleEpoch(parent));
+    }
+    function lifecycleChange(old, next, revision) {
+      let mark = next.lifecycle;
+      return mark is map && mark.keys().hasOnly(['state','epoch','operationId','actorUid','changedAt','revision']) &&
+        mark.epoch is int && mark.epoch == lifecycleEpoch(old) + 1 && mark.epoch <= 9007199254740991 &&
+        mark.state == (live(old) ? 'tombstoned' : 'active') &&
+        validId(mark.operationId) && mark.operationId != old.get('lifecycle', {'operationId': ''}).operationId &&
+        mark.actorUid == request.auth.uid && mark.changedAt == request.time &&
+        mark.revision is int && mark.revision == revision + 1 && mark.revision <= 9007199254740991;
+    }
+    function editableRoot(p) {
+      return p.protocol == 2 && p.get('editVersion', 0) == 1 && p.state == 'published';
+    }
+    function taskModerator(p) {
+      return owner(p) || (isMember(p) && p.roles.get(request.auth.uid, '') == 'manager');
+    }
+    function rootLifecycle(old, next) {
+      return owner(old) &&
+        ((old.protocol == 1 && old.state == 'active' &&
+          next.diff(old).affectedKeys().hasOnly(['lifecycle','revision','inviteEpoch']) &&
+          next.revision == old.revision + 1 && inviteEpoch(next) == inviteEpoch(old) + 1 &&
+          inviteEpoch(next) <= 9007199254740991 && lifecycleChange(old, next, old.revision)) ||
+         (editableRoot(old) && next.diff(old).affectedKeys().hasOnly(['lifecycle']) &&
+          lifecycleChange(old, next, old.get('lifecycle', {'revision': 1}).revision)));
+    }
+    function typedRevision(row) {
+      let edited = row.get('edit', {'revision': 1}).revision;
+      let lifecycle = row.get('lifecycle', {'revision': 1}).revision;
+      return edited > lifecycle ? edited : lifecycle;
+    }
+    function typedLifecycle(pid, key, p, old, next) {
+      return editableRoot(p) && taskModerator(p) && old.kind == 'task' && old.key == key &&
+        key == 'task-' + old.data.id && projectFence(pid, p, next) &&
+        next.diff(old).affectedKeys().hasOnly(['lifecycle','projectEpoch']) &&
+        lifecycleChange(old, next, typedRevision(old));
+    }
+    function taskLifecycle(pid, p, old, next) {
+      return p.protocol == 1 && p.state == 'active' && taskModerator(p) &&
+        projectFence(pid, p, next) &&
+        next.diff(old).affectedKeys().hasOnly(['lifecycle','projectEpoch','revision']) &&
+        next.revision == old.revision + 1 && lifecycleChange(old, next, old.revision);
     }
     function inviteId(iid) { return iid.matches('^[a-f0-9]{64}$'); }
     function validInvitation(i) {
@@ -81,7 +139,7 @@ service cloud.firestore {
     function acceptsInvitation(pid, i, n) {
       let before = project(pid);
       let after = getAfter(projectPath(pid)).data;
-      return recipient(i) && i.expiresAt > request.time && i.epoch == inviteEpoch(before) &&
+      return live(before) && live(after) && recipient(i) && i.expiresAt > request.time && i.epoch == inviteEpoch(before) &&
         n.state == 'accepted' && n.acceptedBy == request.auth.uid && onlyAddsRecipient(after, before, i.role);
     }
     function validClaim(pid, uid, claim) {
@@ -100,7 +158,7 @@ service cloud.firestore {
     }
     function noteShape(note, nid) {
       return note.keys().hasAll(['id', 'actorUid', 'body', 'removed', 'createdAt']) &&
-        note.keys().hasOnly(['id', 'actorUid', 'body', 'removed', 'createdAt']) &&
+        note.keys().hasOnly(['id', 'actorUid', 'body', 'removed', 'createdAt', 'projectEpoch', 'parentEpoch', 'removalFence']) &&
         validId(nid) && note.id == nid && validId(note.actorUid) &&
         note.createdAt is timestamp && note.removed is bool && note.body is string &&
         (note.removed ? note.body == '' : note.body.size() > 0 && note.body.size() <= 4000);
@@ -120,20 +178,20 @@ service cloud.firestore {
     }
     function timeShape(entry) {
       return entry.keys().hasAll(['actorUid', 'day', 'hundredths', 'note', 'rateCents', 'createdAt']) &&
-        entry.keys().hasOnly(['actorUid', 'day', 'hundredths', 'note', 'rateCents', 'createdAt']) &&
+        entry.keys().hasOnly(['actorUid', 'day', 'hundredths', 'note', 'rateCents', 'createdAt', 'projectEpoch', 'parentEpoch']) &&
         entry.actorUid == request.auth.uid && entry.day is int && entry.day >= 0 && entry.day <= 2932896 &&
         entry.hundredths is int && entry.hundredths >= 1 && entry.hundredths <= 2400 &&
         entry.note is string && entry.note.size() <= 1000 &&
         entry.rateCents is int && entry.createdAt == request.time;
     }
     function mutationShape(m) {
-      return m is map && m.keys().hasOnly(['id', 'actor', 'patch']) &&
+      return m is map && m.keys().hasOnly(['id', 'actor', 'patch', 'projectEpoch', 'taskEpoch']) &&
         m.keys().hasAll(['id', 'actor', 'patch']) && validId(m.id) &&
         m.actor == request.auth.uid && m.patch is map &&
         m.patch.keys().hasOnly(['title', 'priority']) && m.patch.size() > 0;
     }
     function taskShape(t, pid, tid) {
-      return t.keys().hasOnly(['protocol', 'projectId', 'id', 'title', 'priority', 'revision', 'lastMutation', 'updatedAt']) &&
+      return t.keys().hasOnly(['protocol', 'projectId', 'id', 'title', 'priority', 'revision', 'lastMutation', 'updatedAt', 'lifecycle', 'projectEpoch']) &&
         t.keys().hasAll(['protocol', 'projectId', 'id', 'title', 'priority', 'revision', 'lastMutation', 'updatedAt']) &&
         t.protocol == 1 && t.projectId == pid && t.id == tid && validId(tid) &&
         validTitle(t.title) && validPriority(t.priority) && t.revision is int &&
@@ -146,6 +204,7 @@ service cloud.firestore {
       let changed = n.diff(o).affectedKeys();
       return taskShape(n, pid, tid) &&
         n.revision == o.revision + 1 && n.lastMutation.id != o.lastMutation.id &&
+        live(o) && fence(n.lastMutation, 'taskEpoch', lifecycleEpoch(o)) &&
         changed.hasOnly(['title', 'priority', 'revision', 'lastMutation', 'updatedAt']) &&
         changed.intersection(['title', 'priority'].toSet()) == n.lastMutation.patch.keys().toSet();
     }
@@ -358,14 +417,15 @@ service cloud.firestore {
       return signedIn() && p.protocol == 2 && p.get('editVersion', 0) == 1 && p.state == 'published' &&
         (owner(p) || (isMember(p) && p.roles.get(request.auth.uid, '') in ['contributor', 'manager'])) &&
         old.kind == 'task' && old.key == key && key == 'task-' + old.data.id &&
+        live(old) && fence(edit, 'taskEpoch', lifecycleEpoch(old)) &&
         next.diff(old).affectedKeys().hasOnly(['data', 'edit']) &&
         fields.size() > 0 && fields.hasOnly(['title', 'description', 'status', 'priority']) &&
         typedTitle(next.data.title) && typedText(next.data.description, 12000) &&
         next.data.status in ['Backlog', 'In progress', 'Validation', 'Done'] && validPriority(next.data.priority) &&
-        edit is map && edit.keys().hasOnly(['version', 'revision', 'actor', 'id', 'baseRevision', 'before', 'patch']) &&
+        edit is map && edit.keys().hasOnly(['version', 'revision', 'actor', 'id', 'baseRevision', 'before', 'patch', 'projectEpoch', 'taskEpoch']) &&
         edit.version is int && edit.version == 1 && edit.revision is int &&
-        edit.revision == previous.revision + 1 && edit.revision <= 9007199254740991 &&
-        edit.baseRevision is int && edit.baseRevision >= 1 && edit.baseRevision <= previous.revision &&
+        edit.revision == typedRevision(old) + 1 && edit.revision <= 9007199254740991 &&
+        edit.baseRevision is int && edit.baseRevision >= 1 && edit.baseRevision <= typedRevision(old) &&
         edit.actor == request.auth.uid && validId(edit.id) && edit.id != previous.id &&
         edit.before is map && edit.patch is map &&
         edit.before.keys().toSet() == fields && edit.patch.keys().toSet() == fields &&
@@ -380,27 +440,31 @@ service cloud.firestore {
       allow list: if request.query.limit <= 100 && isMember(resource.data);
       allow create: if signedIn() && projectShape(request.resource.data, pid) &&
         request.resource.data.ownerUid == request.auth.uid && request.resource.data.roles.size() == 0 &&
-        request.resource.data.revision == 1 && inviteEpoch(request.resource.data) == 0;
+        request.resource.data.revision == 1 && !('lifecycle' in request.resource.data) && inviteEpoch(request.resource.data) == 0;
       allow create: if importStart(request.resource.data, pid) || compactStart(request.resource.data, pid);
-      allow update: if signedIn() && projectShape(request.resource.data, pid) &&
+      allow update: if resource.data.protocol == 1 && signedIn() && projectShape(request.resource.data, pid) &&
         request.resource.data.revision == resource.data.revision + 1 &&
         (ownerUpdate(request.resource.data, resource.data) ||
-         acceptsMembership(pid, request.resource.data, resource.data));
-      allow update: if importUpdate(pid, resource.data, request.resource.data) ||
-        compactUpdate(pid, resource.data, request.resource.data);
+         (live(resource.data) && acceptsMembership(pid, request.resource.data, resource.data)));
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasAny(['lifecycle']) &&
+        rootLifecycle(resource.data, request.resource.data);
+      allow update: if resource.data.protocol == 2 && importUpdate(pid, resource.data, request.resource.data);
+      allow update: if resource.data.protocol == 3 && compactUpdate(pid, resource.data, request.resource.data);
       allow delete: if false;
       match /projectRecords/{key} {
         allow get: if importRead(project(pid));
         allow list: if request.query.limit <= 100 && importRead(project(pid));
         allow create: if appendImportRecord(pid, key);
-        allow update: if typedTaskEdit(project(pid), key, resource.data, request.resource.data);
+        allow update: if projectFence(pid, project(pid), request.resource.data.edit) &&
+          typedTaskEdit(project(pid), key, resource.data, request.resource.data);
+        allow update: if typedLifecycle(pid, key, project(pid), resource.data, request.resource.data);
         allow delete: if removeImportRecord(pid, key);
       }
       match /invitations/{iid} {
         allow get: if (resource != null && recipient(resource.data)) || owner(project(pid));
         allow list: if request.query.limit <= 100 && owner(project(pid));
         allow create: if inviteId(iid) && validInvitation(request.resource.data) &&
-          owner(project(pid)) && project(pid).protocol == 1 && request.resource.data.state == 'pending' &&
+          owner(project(pid)) && live(project(pid)) && getAfter(projectPath(pid)).data == project(pid) && project(pid).protocol == 1 && request.resource.data.state == 'pending' &&
           request.resource.data.epoch == inviteEpoch(project(pid)) &&
           request.resource.data.expiresAt > request.time &&
           request.resource.data.expiresAt <= request.time + duration.value(7, 'd');
@@ -416,33 +480,39 @@ service cloud.firestore {
       }
       match /timeRates/{uid} {
         allow get: if activeMember(project(pid)) && (uid == request.auth.uid || rateManager(project(pid)));
-        allow create, update: if rateManager(project(pid)) && validId(uid) &&
+        allow create, update: if rateManager(project(pid)) && projectFence(pid, project(pid), request.resource.data) && validId(uid) &&
           uid in project(pid).memberUids &&
-          request.resource.data.keys().hasOnly(['cents']) && request.resource.data.cents is int &&
+          request.resource.data.keys().hasOnly(['cents','projectEpoch']) && request.resource.data.cents is int &&
           request.resource.data.cents >= 0 && request.resource.data.cents <= 10000000;
       }
       match /tasks/{tid} {
         allow get: if activeMember(project(pid));
         allow list: if request.query.limit <= 100 && activeMember(project(pid));
-        allow create: if editor(project(pid)) && taskShape(request.resource.data, pid, tid) &&
+        allow create: if editor(project(pid)) && projectFence(pid, project(pid), request.resource.data) &&
+          !request.resource.data.keys().hasAny(['lifecycle','taskEpoch']) && taskShape(request.resource.data, pid, tid) &&
           request.resource.data.revision == 1 && request.resource.data.lastMutation.patch.keys().hasAll(['title', 'priority']);
-        allow update: if editor(project(pid)) && taskEdit(request.resource.data, resource.data, pid, tid);
+        allow update: if taskLifecycle(pid, project(pid), resource.data, request.resource.data);
+        allow update: if editor(project(pid)) && projectFence(pid, project(pid), request.resource.data.lastMutation) && taskEdit(request.resource.data, resource.data, pid, tid);
         allow delete: if false;
         match /timeEntries/{eid} {
           allow get: if activeMember(project(pid));
           allow list: if request.query.limit <= 100 && activeMember(project(pid));
-          allow create: if editor(project(pid)) && validId(eid) && exists(taskPath(pid, tid)) &&
+          allow create: if editor(project(pid)) && validId(eid) && childFence(pid, tid, project(pid), request.resource.data) &&
             timeShape(request.resource.data) && rateMatches(pid, request.resource.data);
         }
         match /notes/{nid} {
           allow get: if activeMember(project(pid));
           allow list: if request.query.limit <= 100 && activeMember(project(pid)) && resource.data.removed == false;
-          allow create: if canComment(project(pid)) && exists(taskPath(pid, tid)) &&
+          allow create: if canComment(project(pid)) && !('removalFence' in request.resource.data) && childFence(pid, tid, project(pid), request.resource.data) &&
             noteShape(request.resource.data, nid) && request.resource.data.actorUid == request.auth.uid &&
             request.resource.data.createdAt == request.time && request.resource.data.removed == false;
           allow update: if canRemoveNote(project(pid), resource.data) && noteShape(request.resource.data, nid) &&
             resource.data.removed == false && request.resource.data.removed &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'removed']);
+            childFence(pid, tid, project(pid), request.resource.data.get('removalFence', {})) &&
+            (!('removalFence' in request.resource.data) ||
+              (request.resource.data.removalFence.keys().hasOnly(['projectEpoch','parentEpoch','operationId','actorUid']) &&
+               validId(request.resource.data.removalFence.operationId) && request.resource.data.removalFence.actorUid == request.auth.uid)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'removed', 'removalFence']);
           allow delete: if false;
         }
       }

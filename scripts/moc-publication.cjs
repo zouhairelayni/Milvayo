@@ -8,7 +8,7 @@ const { meter } = require('./moc-scenarios.cjs');
 const { makeProject } = require('../src/domain/model.cjs');
 const { migrationSourceFromWorkspace, planMigration, openMigrationStage } = require('../src/cloud/spark/migrationStage.cjs');
 const { createSparkPilot } = require('../src/cloud/spark/transport.cjs');
-const { planPublication } = require('../src/cloud/spark/publicationModel.cjs');
+const { planPublication, verifyLifecycleBackup } = require('../src/cloud/spark/publicationModel.cjs');
 const { makeIntent } = require('../src/cloud/spark/model.cjs');
 const { openTaskSync } = require('../src/cloud/spark/taskSync.cjs');
 const { verifyBackup } = require('../src/cloud/recovery.cjs');
@@ -171,6 +171,61 @@ async function publicationScenarios(env, sdk, samples) {
     }
     await raw.grant(pid, 'moc-typed-competitor', null);
     assert.deepEqual((await sdk.getDocFromServer(root)).data(), unchanged);
+  }
+
+  async function lifecycleExport(pid,total) {
+    await measure('lifecycle-export-'+total,async()=>{
+      const {backup,lifecycle}=verifyLifecycleBackup(await api.exportProject(pid));
+      assert.ok(lifecycle.tasks['task-0']||lifecycle.project);
+      assert.ok(backup.records.some(row=>row.id==='task-0'));
+      const counts=measured.snapshot();
+      assert.equal(counts.reads,total+2);
+      assert.equal(counts.queryResultDocs,total);
+    });
+  }
+
+  async function typedLifecycle(pid,total) {
+    const pilot=createSparkPilot({db,sdk:measured.sdk,uid,projectId});
+    const base=await pilot.getTask(pid,'task-0',1);
+    const project=await pilot.openProject(pid);
+    const rootRef=sdk.doc(db,'sparkProjects',pid);
+    const taskRef=sdk.doc(db,'sparkProjects',pid,'projectRecords','task-task-0');
+    const before=(await sdk.getDocFromServer(rootRef)).data();
+    const archive={projectId:pid,taskId:base.id,editVersion:1,actor:uid,kind:'tombstone',epoch:0,
+      projectEpoch:project.lifecycle?.epoch??0,revision:base.revision,mutationId:'lifecycle-task-archive'};
+    const restore={...archive,kind:'restore',epoch:1,revision:base.revision+1,mutationId:'lifecycle-task-restore'};
+    async function transition(label,intent,outcome='write') {
+      assert.equal((await measure('lifecycle-typed-'+label,()=>pilot.transition(intent))).outcome,outcome);
+    }
+    await transition('task-archive',archive);
+    await transition('task-restore',restore);
+    await transition('task-replay',restore,'duplicate');
+    await measure('lifecycle-typed-obsolete-transition',()=>assert.rejects(pilot.transition(archive),{code:'conflict'}));
+    assert.deepEqual((await sdk.getDocFromServer(rootRef)).data(),before);
+    const restored=(await sdk.getDocFromServer(taskRef)).data();
+    assert.equal(restored.lifecycle.epoch,2);
+    assert.equal(restored.data.title,base.title);
+    const root={projectId:pid,actor:uid,kind:'tombstone',epoch:0,revision:project.revision??1,mutationId:'lifecycle-root-archive'};
+    const rootRestore={...root,kind:'restore',epoch:1,revision:root.revision+1,mutationId:'lifecycle-root-restore'};
+    await transition('root-archive',root);
+    await transition('root-restore',rootRestore);
+    await transition('root-replay',rootRestore,'duplicate');
+    assert.deepEqual((await sdk.getDocFromServer(taskRef)).data(),restored);
+    const files=new Map();
+    const journal=await openTaskSync({
+      controller:{captureVerifiedScope:()=>scope,subscribe:()=>()=>{}},
+      db,sdk:measured.sdk,projectId:pid,editVersion:1,
+      storage:{getItem:key=>files.get(key),setItem:(key,value)=>files.set(key,value)},
+    });
+    try{
+      const attempt=makeIntent(base,uid,'observed-stale-draft',{title:'Old draft'});
+      journal.observeProject(await pilot.openProject(pid));
+      await measure('lifecycle-typed-observed-stale-draft',async()=>{
+        await journal.retainDraft([attempt]);
+        assert.deepEqual(journal.journal(),[{intent:attempt,state:'review',error:'stale-lifecycle'}]);
+      });
+    }finally{await journal.close();}
+    await lifecycleExport(pid,total);
   }
 
   const transport = createSparkPilot({ db, sdk: measured.sdk, uid, projectId });
@@ -375,6 +430,22 @@ async function publicationScenarios(env, sdk, samples) {
       assert.equal((await api.recovery(recoveryId)).state, 'aborted');
     });
   }
+  for (const total of [18,64,100]) {
+    const pid='moc-lifecycle-export-'+total;
+    const local=await stage(pid,total);
+    const session=api.preparePlan({...planPublication(await local.exportVerified()),editVersion:1});
+    await whole(session,total);
+    await transport.transition({projectId:pid,actor:uid,kind:'tombstone',epoch:0,revision:1,mutationId:'archive-export'});
+    await lifecycleExport(pid,total);
+  }
+  for (let i=0;i<samples;i++) {
+    const pid='moc-typed-lifecycle-'+i;
+    const local=await stage(pid,4);
+    const session=api.preparePlan({...planPublication(await local.exportVerified()),editVersion:1});
+    await whole(session,4);
+    await typedLifecycle(pid,4);
+  }
+
   for (const compact of [false, true]) {
     const label = compact ? 'compact' : 'v2';
     const local = await stage('moc-chunk-cleanup-' + label, 6);

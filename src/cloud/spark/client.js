@@ -41,9 +41,9 @@ export function openSparkCollaboration(expectedUid) {
     acceptInvitation:bind(pilot.acceptInvitation),
     revokeInvitation:bind(pilot.revokeInvitation),
     listInvitations:bind(pilot.listInvitations),
-    prepareInvitation:(pid,email,role)=>{
+    prepareInvitation:(pid,email,role,projectEpoch)=>{
       scope.assertCurrent();
-      return prepareInvitation(pid,email,role,{crypto:Crypto});
+      return prepareInvitation(pid,email,role,{crypto:Crypto,projectEpoch});
     },
     openTaskSync:async (pid,editVersion)=>{
       scope.assertCurrent();

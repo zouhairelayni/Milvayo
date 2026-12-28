@@ -1,7 +1,7 @@
 // /src/cloud/spark/taskSync.cjs
 'use strict';
 
-const { id, makeIntent } = require('./model.cjs');
+const { id, incarnation, makeIntent } = require('./model.cjs');
 const { openOutbox } = require('./outbox.cjs');
 const { createSparkPilot } = require('./transport.cjs');
 const active = new Set();
@@ -19,6 +19,8 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
   let releaseWriter;
   let preview;
   let pageToken;
+  let projectSnapshot;
+  let taskPage;
   const operations = new Set();
   function check() {
     if (closed) throw Error('Project sync is closed');
@@ -26,6 +28,7 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
   }
   function stopPage() {
     pageToken = null;
+    taskPage = null;
     stopListener?.();
     stopListener = null;
   }
@@ -62,9 +65,30 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
         setItem: (key, value) => storage.setItem(scope.key + ':' + key, value),
       },
       transport: {
+        stale(intent) {
+          check();
+          const transition = ['tombstone', 'restore'].includes(intent.kind);
+          if (projectSnapshot) {
+            const root = incarnation(projectSnapshot.lifecycle);
+            if (transition && !intent.taskId) return root.epoch !== intent.epoch;
+            if (root.state !== 'active' || root.epoch !== (intent.projectEpoch ?? 0)) return true;
+          }
+          const row = taskPage?.rows.find(item => item.id === intent.taskId);
+          if (!row || intent.kind === 'create') return false;
+          const current = incarnation(row.lifecycle);
+          if (transition) return current.epoch !== intent.epoch || row.revision !== intent.revision;
+          return current.state !== 'active' || current.epoch !== (intent.taskEpoch ?? intent.parentEpoch ?? 0);
+        },
+        async transition(intent) {
+          check();
+          if (intent.taskId && intent.editVersion !== editVersion) throw Object.assign(Error('Stale lifecycle schema'), { code: 'conflict' });
+          const response = await transport.transition(intent);
+          check();
+          return response;
+        },
         async create(intent) {
           check();
-          const response = await transport.createTask(pid, intent.taskId, intent.desired.title, intent.desired.priority, intent.mutationId);
+          const response = await transport.createTask(pid, intent.taskId, intent.desired.title, intent.desired.priority, intent.mutationId, intent.projectEpoch);
           check();
           return response;
         },
@@ -95,7 +119,14 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
       if (state.account?.uid !== scope.uid || state.status !== 'verified') close();
     });
     return {
+      observeProject(snapshot) {
+        check();
+        if (snapshot?.id !== undefined && snapshot.id !== pid) throw Error('Project scope mismatch');
+        if (snapshot && (!projectSnapshot ||
+            incarnation(snapshot.lifecycle).epoch >= incarnation(projectSnapshot.lifecycle).epoch)) projectSnapshot = snapshot;
+      },
       enqueue: intent => run(() => queue.enqueue(intent)),
+      retainDraft: intents => run(() => queue.retainDraft(intents)),
       flushOne: () => run(() => queue.flushOne()),
       journal() { check(); return queue.snapshot(); },
       listComments: (taskId, options) => run(async () => {
@@ -115,7 +146,7 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
         if (row.intent.kind === 'comment-add' || row.intent.kind === 'comment-remove') {
           throw Error('A comment operation cannot be reapplied as a task edit');
         }
-        if (row.intent.kind === 'time-add') {
+        if (['time-add', 'tombstone', 'restore'].includes(row.intent.kind)) {
           return { mutationId: row.intent.mutationId, kind: row.intent.kind, desired: row.intent.desired,
             error: row.error, shared: null };
         }
@@ -134,11 +165,19 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
             preview?.mutationId !== mutationId || !preview.current) {
           throw Error('Review the current shared task before retrying');
         }
-        if (row.intent.kind !== undefined || row.error === 'permission-denied' || row.error === 'invalid-argument') {
+        if (row.intent.kind !== undefined || ['permission-denied', 'invalid-argument', 'stale-lifecycle'].includes(row.error)) {
           throw Error('This edit cannot be reapplied from conflict review');
         }
         const current = preview.current;
+        const life = incarnation(current.lifecycle);
+        const taskEpoch = row.intent.taskEpoch === undefined ? 0 : row.intent.taskEpoch;
+        const root = projectSnapshot && incarnation(projectSnapshot.lifecycle);
+        if (life.state !== 'active' || life.epoch !== taskEpoch ||
+            (root && (root.state !== 'active' || root.epoch !== (row.intent.projectEpoch ?? 0)))) {
+          throw Error('The task was archived or restored. Keep the original draft for review.');
+        }
         const replacement = makeIntent(current, scope.uid, id(nextId), row.intent.desired);
+        if (replacement && row.intent.projectEpoch !== undefined) replacement.projectEpoch = row.intent.projectEpoch;
         await queue.resolveReview(mutationId, replacement);
         check();
         preview = null;
@@ -155,6 +194,7 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
         const stop = transport.listenTasks(pid, page => {
           if (closed || pageToken !== token || page.fromCache || page.hasPendingWrites) return;
           try { scope.assertCurrent(); } catch { return; }
+          taskPage = page;
           onRows(page);
         }, error => {
           if (closed || pageToken !== token) return;

@@ -1,7 +1,7 @@
 // /src/cloud/spark/invitations.cjs
 'use strict';
 
-const { id, memberRole } = require('./model.cjs');
+const { id, incarnation, memberRole } = require('./model.cjs');
 const LIFE_MS = 24 * 60 * 60 * 1000;
 
 function invitationId(value) {
@@ -9,14 +9,15 @@ function invitationId(value) {
   return value;
 }
 
-function prepareInvitation(projectId, email, role, { now = Date.now(), crypto = globalThis.crypto } = {}) {
+function prepareInvitation(projectId, email, role, { now = Date.now(), crypto = globalThis.crypto, projectEpoch } = {}) {
+  if (projectEpoch !== undefined && (!Number.isSafeInteger(projectEpoch) || projectEpoch < 0)) throw Error('Invalid project epoch');
   const recipient = String(email).trim().toLowerCase();
   if (recipient.length > 254 || !/^[^@\s]+@[^@\s]+$/.test(recipient)) throw Error('Invalid invitation email');
   if (!Number.isSafeInteger(now) || now < 0) throw Error('Invalid invitation time');
   const random = crypto.getRandomValues(new Uint8Array(32));
   const token = Array.from(random, byte => byte.toString(16).padStart(2, '0')).join('');
   return Object.freeze({ projectId: id(projectId), invitationId: invitationId(token), email: recipient,
-    role: memberRole(role), expiryMs: now + LIFE_MS });
+    role: memberRole(role), expiryMs: now + LIFE_MS, ...(projectEpoch ? { projectEpoch } : {}) });
 }
 
 function invitationLink(appUrl, projectId, token) {
@@ -39,7 +40,7 @@ function createInvitations({ db, sdk, uid, root, pageConstraints }) {
   const invite = (projectId, token) =>
     sdk.doc(db, 'sparkProjects', id(projectId), 'invitations', invitationId(token));
 
-  function sendInvitation({ projectId, invitationId: token, email, role, expiryMs }) {
+  function sendInvitation({ projectId, invitationId: token, email, role, expiryMs, projectEpoch }) {
     return sdk.runTransaction(db, async tx => {
       const ref = invite(projectId, token);
       const existing = await tx.get(ref);
@@ -52,6 +53,10 @@ function createInvitations({ db, sdk, uid, root, pageConstraints }) {
       }
       const project = (await tx.get(root(projectId))).data();
       if (project?.ownerUid !== uid) throw Error('Owner permission required');
+      const lifecycle = incarnation(project.lifecycle);
+      if (lifecycle.state !== 'active' || lifecycle.epoch !== (projectEpoch ?? 0)) {
+        throw Object.assign(Error('Project incarnation changed'), { code: 'conflict' });
+      }
       tx.set(ref, { email, role, expiresAt: sdk.Timestamp.fromMillis(expiryMs),
         epoch: project.inviteEpoch ?? 0, state: 'pending', acceptedBy: '' });
       return { outcome: 'write' };

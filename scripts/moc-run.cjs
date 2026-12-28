@@ -37,7 +37,7 @@ async function emulatorRows(samples){
   const taskRows=await S.scenarios({db,sdk},samples,'emulator');
   const { sharedScreenScenarios } = require('./moc-shared-screens.cjs');
   const { publicationScenarios } = require('./moc-publication.cjs');
-  return [...taskRows,...await S.invitationScenarios(env,sdk,samples),...await sharedScreenScenarios(env,sdk,samples),...await publicationScenarios(env,sdk,samples)];
+  return [...taskRows,...await S.invitationScenarios(env,sdk,samples),...await sharedScreenScenarios(env,sdk,samples),...await publicationScenarios(env,sdk,samples),...await S.lifecycleScenarios(env,sdk,samples)];
  }
  finally{await env.cleanup();}
 }

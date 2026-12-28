@@ -11,14 +11,18 @@ export default function SharedWork({active=true,timeOnly=false,localProject=null
   const [account,setAccount]=useState(null);
   const [open,setOpen]=useState(false);
   const [snapshot,setSnapshot]=useState(null);
+  const [closeBlocked,setCloseBlocked]=useState(false);
+  const dismissalGuard=useRef(null);
   const lastUid=useRef(null);
   useEffect(()=>{
-    if(!active){setOpen(false);setAccount(null);return;}
+    if(!active){dismissalGuard.current=null;setCloseBlocked(false);setOpen(false);setAccount(null);return;}
     const client=getSparkAccount();
     if(!client?.emulator||!client.controller){setAccount(null);return;}
     const update=state=>{
       const uid=state.status==='verified'&&!state.busy?state.account?.uid:null;
-      if(lastUid.current!==uid||!uid){setOpen(false);setSnapshot(null);}
+      if(lastUid.current!==uid||!uid){
+        dismissalGuard.current=null;setCloseBlocked(false);setOpen(false);setSnapshot(null);
+      }
       lastUid.current=uid;
       setAccount(uid||null);
     };
@@ -26,14 +30,27 @@ export default function SharedWork({active=true,timeOnly=false,localProject=null
     update(client.controller.getState());
     return stop;
   },[active]);
+  function requestClose() {
+    if(lastUid.current!==account)return;
+    const guard=dismissalGuard.current;
+    if(guard?.uid===account&&guard.blocks()) {
+      setCloseBlocked(true);
+      return;
+    }
+    setCloseBlocked(false);
+    setOpen(false);
+  }
   if(!active||!account)return null;
   const label=timeOnly?'Shared time entries':'Shared tasks';
   return <>
     <Button label={label} variant="secondary" onPress={()=>{setSnapshot(null);setOpen(true);}}/>
-    {open?<Sheet visible onClose={()=>setOpen(false)} title={label} footer={<Button label="Done" onPress={()=>setOpen(false)}/>}>
+    {open?<Sheet visible onClose={requestClose} title={label} footer={<>
+      {closeBlocked?<T accessibilityRole="alert" size={13}>Save the draft for review or discard it. You can copy it first.</T>:null}
+      <Button label="Done" onPress={requestClose}/>
+    </>}>
       <T muted size={13}>Demo emulator only. Publishing a project requires explicit approval here.</T>
       {!timeOnly?<ProjectPublication key={account+':'+localProject?.id} uid={account} project={localProject} selection={snapshot}/>:null}
-      <SparkCollaboration key={account} uid={account} timeOnly={timeOnly} onSnapshot={timeOnly?null:setSnapshot}/>
+      <SparkCollaboration key={account} uid={account} dismissalGuard={dismissalGuard} timeOnly={timeOnly} onSnapshot={timeOnly?null:setSnapshot}/>
     </Sheet>:null}
   </>;
 }

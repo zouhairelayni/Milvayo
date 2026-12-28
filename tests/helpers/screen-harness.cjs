@@ -8,8 +8,8 @@ const { palette } = require('../../src/ui/theme/themePalette.cjs');
 
 // Executes screen render functions and handlers with deterministic hooks, not a device renderer.
 function screenHarness(file, store, extra = {}) {
-  const stateByComponent = new Map();
-  let slots = [];
+  const stateByComponent = new Map(), cleanupByComponent = new Map();
+  let slots = [], cleanups;
   const effects = [], frames = new Map();
   let frameSerial = 0;
   const headers = {};
@@ -29,7 +29,19 @@ function screenHarness(file, store, extra = {}) {
     useMemo: fn => fn(),
     useEffect(fn, deps) {
       const i = cursor++;
-      if (!slots[i] || deps.some((d, n) => !Object.is(d, slots[i][n]))) { slots[i] = deps; effects.push(fn); }
+      if (!slots[i] || deps.some((d, n) => !Object.is(d, slots[i][n]))) {
+        slots[i] = deps;
+        if (!extra.trackEffects) effects.push(fn);
+        else {
+          const handlers = cleanups;
+          effects.push(() => {
+            handlers.get(i)?.();
+            handlers.delete(i);
+            const cleanup = fn();
+            if (typeof cleanup === 'function') handlers.set(i, cleanup);
+          });
+        }
+      }
     },
   };
   hooks.useLayoutEffect = hooks.useEffect;
@@ -109,9 +121,17 @@ function screenHarness(file, store, extra = {}) {
   return {
     headers,
     flushFrames() { const pending = [...frames.values()]; frames.clear(); pending.forEach(fn => fn()); },
+    unmount(name = 'default') {
+      const component = m.exports[name];
+      for (const cleanup of cleanupByComponent.get(component)?.values() ?? []) cleanup();
+      cleanupByComponent.delete(component);
+      stateByComponent.delete(component);
+    },
     render(name = 'default', props = {}) {
       const component = typeof name === 'function' ? name : m.exports[name];
       if (!stateByComponent.has(component)) stateByComponent.set(component, []);
+      if (extra.trackEffects && !cleanupByComponent.has(component)) cleanupByComponent.set(component, new Map());
+      cleanups = cleanupByComponent.get(component);
       slots = stateByComponent.get(component); cursor = 0;
       const tree = component(props); effects.splice(0).forEach(fn => fn()); return tree;
     },

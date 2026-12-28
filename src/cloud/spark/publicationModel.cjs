@@ -185,3 +185,34 @@ function compactManifest(cloudId, plan) {
 
 module.exports = { profile, maximumRecords, compactProfile, compactMaximum, terminalCommitment,
   digest, planPublication, decodeProject, chunkLength, compactManifest, compactId };
+
+function verifyLifecycleBackup(archive) {
+  const { format, backup, lifecycle, checksum } = archive ?? {};
+  if (format !== 'milvayo.spark.lifecycle.v1' || Object.keys(archive).length !== 4 ||
+      !lifecycle || Object.keys(lifecycle).length !== 3 ||
+      checksum !== digest({ backup, lifecycle })) throw Error('Lifecycle archive checksum mismatch');
+  const plan = planPublication(backup);
+  const { provenance, project, tasks } = lifecycle;
+  if (typeof provenance !== 'string' || !/^[0-9a-f]{64}$/.test(provenance) ||
+      !tasks || Object.getPrototypeOf(tasks) !== Object.prototype) throw Error('Invalid lifecycle archive');
+  const ids = new Set(plan.rows.filter(row => row.kind === 'task').map(row => row.data.id));
+  const validate = marker => {
+    if (!marker || Object.keys(marker).sort().join() !== 'actorUid,changedAt,epoch,operationId,revision,state' ||
+        !Number.isSafeInteger(marker.revision) || marker.revision <= marker.epoch ||
+        !marker.changedAt || Object.keys(marker.changedAt).sort().join() !== 'nanoseconds,seconds' ||
+        !Number.isSafeInteger(marker.changedAt.seconds) || marker.changedAt.seconds < 0 || marker.changedAt.seconds > 253402300799 ||
+        !Number.isSafeInteger(marker.changedAt.nanoseconds) || marker.changedAt.nanoseconds < 0 ||
+        marker.changedAt.nanoseconds >= 1e9) throw Error('Invalid archived lifecycle marker');
+    require('./model.cjs').incarnation(marker);
+    id(marker.operationId);
+    id(marker.actorUid);
+  };
+  if (project !== null) validate(project);
+  for (const [taskId, marker] of Object.entries(tasks)) {
+    if (!ids.has(taskId)) throw Error('Lifecycle task is missing');
+    validate(marker);
+  }
+  return { backup, lifecycle };
+}
+
+module.exports.verifyLifecycleBackup = verifyLifecycleBackup;

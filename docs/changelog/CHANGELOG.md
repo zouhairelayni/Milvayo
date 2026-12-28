@@ -1,3 +1,11 @@
+## Development checkpoint — 2026-12-28
+
+- Keep the shared sheet open while a stale draft is unsaved or being retained. Copying keeps the original draft available, and a successful local save or explicit discard allows dismissal.
+
+- Preserve verified project lifecycle metadata on directory open and after an acknowledgment. Keep dirty task, comment and time drafts bound to the original generation and let the user retain them for review without sending them. Exercise typed lifecycle transactions and verified exports in the existing cost runner.
+
+- Closed and pushed verified C4 as e01bb01. Added shared task and project archive and restore through the scoped journal, with generation-fenced edits, comments and time entries. Preserved history and added verified lifecycle exports for editable typed copies. The shared candidate awaits independent review.
+
 ## Unreleased — C4 editable typed task copies
 
 - Keep a typed task unavailable for editing after a matched review until the existing listener confirms the preview revision. Resolving the match adds no cloud operations.
