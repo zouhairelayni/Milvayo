@@ -5,8 +5,8 @@ const { sha256 } = require('js-sha256');
 const S = require('../schema.cjs');
 const { verifyBackup } = require('../recovery.cjs');
 const { makeProject } = require('../../domain/model.cjs');
-const { id } = require('./model.cjs');
-const { utf8Bytes, tooBig } = require('../../store/importFiles.cjs');
+const { id, canonicalText } = require('./model.cjs');
+const { tooBig } = require('../../store/importFiles.cjs');
 
 const profile = 2;
 const maximumRecords = 100;
@@ -36,8 +36,7 @@ function address(value, field) {
 }
 
 function text(value, max, field, required = false) {
-  check(typeof value === 'string' && value.length <= max && utf8Bytes(value) <= max * 4 &&
-    !/[\uD800-\uDFFF]/u.test(value) && (!required || value.trim().length > 0), field);
+  check(canonicalText(value, max, required), field);
 }
 
 function number(value, max, field) {
@@ -159,9 +158,14 @@ function commitSegment(cloudId, plan, offset, keys, tail) {
     offset, keys.length, keys.join(','), tail].join('|'));
 }
 
-function compactManifest(cloudId, plan) {
-  check(/^p3-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(cloudId),
+function compactId(value) {
+  check(typeof value === 'string' && /^p3-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value),
     'cloud project ID');
+  return value;
+}
+
+function compactManifest(cloudId, plan) {
+  compactId(cloudId);
   check(cloudId !== plan.projectId, 'distinct cloud project ID');
   const offsets = new Map(plan.rows.map((entry, index) => [entry.key, index]));
   const segments = new Map();
@@ -180,4 +184,4 @@ function compactManifest(cloudId, plan) {
 }
 
 module.exports = { profile, maximumRecords, compactProfile, compactMaximum, terminalCommitment,
-  digest, planPublication, decodeProject, chunkLength, compactManifest };
+  digest, planPublication, decodeProject, chunkLength, compactManifest, compactId };

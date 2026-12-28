@@ -109,3 +109,212 @@ test('directory snapshots use the recovery selection without opening an editable
   control(render(),'Archive · Snapshot').props.onPress();
   assert.deepEqual(calls,[snapshot]);
 });
+
+for (const delivery of ['before', 'after', 'duplicate']) {
+test('editable typed copies persist four field bases and reselect confirmed rows · ' + delivery, {skip:unavailable},async()=>{
+  const {screenHarness,control,nodes}=harness;
+  const queue=[];
+  let deliver, deny;
+  const second={id:'t2',title:'Second task'};
+  let draftId=0;
+  let listenerStarts=0;
+  let flushes=0;
+  let failSave=false;
+  const task={id:'t1',projectId:'typed',editVersion:1,revision:1,title:'Original',description:'Before',status:'Backlog',priority:'Medium'};
+  const confirmed={...task,title:'Edited',description:'After',status:'Validation',priority:'Critical',revision:2};
+  const session={
+    listenPage:(next,error,{after})=>{
+      listenerStarts++;
+      [deliver,deny]=[next,error];
+      next(after?{rows:[{...task,id:'t3',title:'Next page'}],nextCursor:null}:{rows:[task,{...task,...second}],nextCursor:'t2'});
+      return ()=>{};
+    },
+    journal:()=>queue,close:async()=>{},
+    enqueue:async intent=>{
+      if(failSave) throw Error('Disk unavailable');
+      queue.push({state:'pending',intent});
+    },
+    flushOne:async()=>{
+      flushes++;
+      if(flushes===2) {
+        queue[0].state='review';
+        return {outcome:'review'};
+      }
+      queue.shift();
+      if(delivery==='before') deliver({rows:[confirmed,{...task,...second}],nextCursor:'t2'});
+      return {outcome:delivery==='duplicate'?'duplicate':'write',confirmedRevision:2};
+    }
+  };
+  const h=screenHarness('src/screens/workspace/SparkCollaboration.js',{}, {globals:{process:{env:{}}},mocks:{
+    'expo-crypto':{randomUUID:()=> draftId++ ? 'typed-edit-'+draftId : 'typed-edit'},'expo-clipboard':{},
+    '../../cloud/spark/client':{openSparkCollaboration:()=>({
+      listProjects:async()=>({rows:[{id:'typed',name:'Editable',editVersion:1,role:'contributor'}]}),
+      openProject:()=>assert.fail('Directory selection must not re-read the root'),
+      openTaskSync:async(id,version)=>{assert.equal(id,'typed');assert.equal(version,1);return session;}
+    })},
+    '../../cloud/spark/model.cjs':{makeIntent:(base,uid,id,changes)=>
+      require('../../src/cloud/spark/model.cjs').makeIntent(base,uid,id,{...changes})},
+    '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
+    '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs')
+  }});
+  const render=()=>h.render('default',{uid:'alice'});
+  await control(render(),'Find my demo projects').props.onPress();
+  await control(render(),'Editable').props.onPress();
+  control(render(),'Original').props.onPress();
+  const input=label=>nodes(render()).find(node=>node.props.accessibilityLabel===label);
+  input('Edit task title').props.onChangeText('Edited');
+  input('Task description').props.onChangeText('After');
+  control(render(),'Validation').props.onPress();
+  control(render(),'Critical').props.onPress();
+  await control(render(),'Save task').props.onPress();
+  assert.equal(queue.length,1);
+  assert.equal(flushes,0);
+  assert.deepEqual(queue[0].intent,{actor:'alice',projectId:'typed',taskId:'t1',editVersion:1,baseRevision:1,
+    mutationId:'typed-edit',before:{title:'Original',description:'Before',status:'Backlog',priority:'Medium'},
+    desired:{title:'Edited',description:'After',status:'Validation',priority:'Critical'}});
+  const tree=render();
+  assert.ok(control(tree,'Edited'));
+  assert.ok(control(tree,'Sync queued edits (1)'));
+  assert.equal(control(tree,'Create task'),undefined);
+  assert.equal(control(tree,'Post comment'),undefined);
+  assert.equal(control(tree,'Log my time'),undefined);
+  assert.equal(input('Edit task title'),undefined);
+  assert.equal(control(tree,'Edited').props.disabled,true);
+  control(tree,'Second task').props.onPress();
+  input('Edit task title').props.onChangeText('Second queued');
+  await control(render(),'Save task').props.onPress();
+  await control(render(),'Sync queued edits (2)').props.onPress();
+  assert.equal(queue.length,1);
+  assert.equal(queue[0].intent.taskId,'t2');
+  assert.equal(control(render(),'Second queued').props.disabled,true);
+  assert.equal(flushes,1);
+  if(delivery!=='before') {
+    assert.equal(control(render(),'Original').props.disabled,true);
+    deliver({rows:[confirmed],nextCursor:null,fromCache:true});
+    assert.equal(control(render(),'Original').props.disabled,true);
+    deliver({rows:[confirmed,{...task,...second}],nextCursor:'t2'});
+  }
+  assert.equal(control(render(),'Edited').props.disabled,false);
+  control(render(),'Edited').props.onPress();
+  await control(render(),'Save task').props.onPress();
+  assert.equal(queue.length,1);
+  input('Task description').props.onChangeText('Next description');
+  deliver({rows:[{...confirmed,revision:3,priority:'High'},{...task,...second}],nextCursor:'t2'});
+  assert.equal(input('Task description').props.value,'Next description');
+  failSave=true;
+  await control(render(),'Save task').props.onPress();
+  assert.equal(input('Task description').props.value,'Next description');
+  assert.equal(queue.length,1);
+  failSave=false;
+  await control(render(),'Save task').props.onPress();
+  assert.deepEqual(queue[1].intent.before,{description:'After'});
+  assert.deepEqual(queue[1].intent.desired,{description:'Next description'});
+  assert.equal(queue[1].intent.baseRevision,2);
+  assert.equal(listenerStarts,1);
+  assert.equal(flushes,1);
+  await control(render(),'Sync queued edits (2)').props.onPress();
+  assert.equal(queue[0].state,'review');
+  assert.equal(control(render(),'Second task').props.disabled,true);
+  const stale=deliver;
+  control(render(),'Next task page').props.onPress();
+  assert.equal(listenerStarts,2);
+  stale({rows:[confirmed],nextCursor:null});
+  assert.equal(control(render(),'Edited'),undefined);
+  assert.ok(control(render(),'Next page'));
+  deny({code:'permission-denied'});
+  assert.equal(control(render(),'Next page'),undefined);
+  assert.equal(queue.length,2);
+});
+}
+
+for (const timing of ['after', 'before', 'denied']) {
+  test('typed matched review waits for the existing confirmed listener · '+timing,{skip:unavailable},async()=>{
+    const {screenHarness,control,nodes}=harness;
+    const base={id:'t1',projectId:'typed',editVersion:1,revision:1,title:'Original',description:'Before',status:'Backlog',priority:'Medium'};
+    const confirmed={...base,revision:2,title:'Matched'};
+    const second={...base,id:'t2',title:'Second'};
+    const third={...base,id:'t3',title:'Third'};
+    const queue=[];
+    let deliver, deny, finish, mutations=0, listens=0, reads=0, flushes=0;
+    const page=(row,metadata={})=>({rows:[row,second,third], ...metadata});
+    const session={
+      listenPage(next,error){listens++;deliver=next;deny=error;next(page(base));},
+      journal:()=>queue,
+      close:async()=>{},
+      async enqueue(intent){queue.push({intent,state:'pending'});},
+      async flushOne(){flushes++;Object.assign(queue[0],{state:'review',error:'conflict'});return {outcome:'review'};},
+      async previewReview(){
+        reads++;
+        return {mutationId:queue[0].intent.mutationId,error:'conflict',shared:{title:confirmed.title}};
+      },
+      async rebaseReview(id){
+        assert.equal(id,queue[0].intent.mutationId);
+        await new Promise(resolve=>{finish=resolve;});
+        queue.shift();
+        return {outcome:'matched',taskId:'t1',confirmedRevision:2};
+      },
+    };
+    const h=screenHarness('src/screens/workspace/SparkCollaboration.js',{}, {globals:{process:{env:{}}},mocks:{
+      'expo-crypto':{randomUUID:()=> 'edit-'+(++mutations)},'expo-clipboard':{},
+      '../../cloud/spark/client':{openSparkCollaboration:()=>({
+        listProjects:async()=>({rows:[{id:'typed',name:'Editable',editVersion:1,role:'contributor'}]}),
+        openTaskSync:async()=>session,
+      })},
+      '../../cloud/spark/model.cjs':{makeIntent:(row,uid,id,changes)=>
+        require('../../src/cloud/spark/model.cjs').makeIntent(row,uid,id,{...changes})},
+      '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
+      '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs'),
+    }});
+    const render=()=>h.render('default',{uid:'alice'});
+    const button=label=>control(render(),label);
+    const press=label=>button(label).props.onPress();
+    const input=label=>nodes(render()).find(node=>node.props.accessibilityLabel===label);
+    await press('Find my demo projects');
+    await press('Editable');
+    for(const [row,title] of [['Original','Matched'],['Second','Second queued']]){
+      press(row);
+      input('Edit task title').props.onChangeText(title);
+      await press('Save task');
+    }
+    const secondIntent=queue[1].intent;
+    await press('Sync queued edits (2)');
+    assert.equal(queue[0].state,'review');
+    await press('Read shared version');
+    press('Third');
+    input('Edit task title').props.onChangeText('Unrelated draft');
+    const resolving=press('Reapply queued edit');
+    await Promise.resolve();
+    if(timing==='before') deliver(page(confirmed));
+    if(timing==='denied') deny({code:'permission-denied'});
+    finish();
+    await resolving;
+    assert.equal(queue.length,1);
+    assert.equal(queue[0].intent,secondIntent);
+    assert.deepEqual([listens,reads,flushes],[1,1,1]);
+    if(timing==='denied') {
+      deliver(page(confirmed));
+      assert.equal(button('Matched'),undefined);
+      assert.equal(input('Edit task title'),undefined);
+      return;
+    }
+    assert.equal(input('Edit task title').props.value,'Unrelated draft');
+    assert.equal(button('Second queued').props.disabled,true);
+    if(timing==='after') {
+      assert.equal(button('Original').props.disabled,true);
+      assert.ok(nodes(render()).some(node=>node.props.children==='Waiting for confirmed task'));
+      for(const metadata of [{fromCache:true},{hasPendingWrites:true}]) {
+        deliver(page(confirmed,metadata));
+        assert.equal(button('Original').props.disabled,true);
+      }
+      deliver(page(confirmed));
+    }
+    assert.equal(button('Matched').props.disabled,false);
+    press('Matched');
+    input('Task description').props.onChangeText('Later edit');
+    await press('Save task');
+    assert.equal(queue[1].intent.baseRevision,2);
+    assert.deepEqual(queue[1].intent.before,{description:'Before'});
+    assert.deepEqual(queue[1].intent.desired,{description:'Later edit'});
+    assert.deepEqual([listens,reads,flushes],[1,1,1]);
+  });
+}

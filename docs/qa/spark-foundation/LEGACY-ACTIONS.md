@@ -117,3 +117,5 @@ Caller paths below are static source hits for literal dispatcher action names. D
 | `summaries` | `service.cjs` | `screens/workspace/CloudPanel.js` | Direct Firestore | Open |
 | `watch` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Transaction or atomic batch | Open |
 | `workspaceControl` | `patch.cjs` | Dynamic, tool-only or no literal hit | Redesign for Spark | Open |
+
+- Narrow C4 adds editable-copy coverage for the title, description, status and priority portions of `patch` and `pullV4`. The shared editor uses canonical task rows and the existing scoped outbox. Immutable imports and existing pilot workflows retain their adapters. Rich task and relationship edits, time privacy, device acceptance and legacy retirement remain open. [Typed editing QA](EDITABLE-TASKS-C4.md)

@@ -48,7 +48,11 @@ async function main(){
  const samples=Number(values['--samples']??10);
  if(!Number.isInteger(samples)||samples<1||samples>100)throw Error('Samples must be 1–100');
  if(options.has('--emulator-child')){
-  const rows=await emulatorRows(samples);console.log('MOC_ROWS '+JSON.stringify(rows));return;
+  const rows=await emulatorRows(samples);
+  // Cleanup already ran. Flush evidence before exiting the isolated child,
+  // since the transport can otherwise keep idle network handles open.
+  process.stdout.write('MOC_ROWS '+JSON.stringify(rows)+'\n',error=>process.exit(error?1:0));
+  return;
  }
  const e=Q.evidence('operation-cost');
  let rows=[],blocked=null,errors=[];

@@ -195,3 +195,16 @@ test('the outbox preserves exact offline comment operations across reopening', a
   assert.deepEqual(sent, [add, remove]);
   assert.deepEqual(restored.snapshot(), []);
 });
+
+test('typed task intent preserves canonical Unicode and rejects invalid local text', () => {
+  const { makeIntent } = require('../../src/cloud/spark/model.cjs');
+  const base = { projectId: 'p', id: 't', editVersion: 1, revision: 1, title: 'Old', description: '' };
+  for (const title of ['\t\r\n \u00a0\u2003\ufeff', '\ud800', '\udc00', '😀'.repeat(121)]) {
+    assert.throws(() => makeIntent(base, 'actor', 'edit', { title }), { code: 'invalid-argument' });
+  }
+  for (const description of ['\ud800', '😀'.repeat(6000) + 'a']) {
+    assert.throws(() => makeIntent(base, 'actor', 'edit', { description }), { code: 'invalid-argument' });
+  }
+  const desired = { title: '  العربية café 中文 😀  ', description: '😀'.repeat(6000) };
+  assert.deepEqual(makeIntent(base, 'actor', 'edit', desired).desired, desired);
+});

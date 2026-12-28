@@ -29,7 +29,7 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
       const sameManifest = plan.compact
         ? state?.protocol === compactProfile && state.sourceId === plan.projectId &&
           state.head === plan.compact.commitment && state.total === plan.rows.length
-        : state?.protocol === profile && S.equal(state.manifest, plan.rows.map(record => record.key));
+        : state?.protocol === profile && state.editVersion === plan.editVersion && S.equal(state.manifest, plan.rows.map(record => record.key));
       if (!sameManifest || state.ownerUid !== uid || state.migrationId !== plan.migrationId) {
         throw Error('Project or import identity changed');
       }
@@ -55,7 +55,7 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
       protocol: compactProfile, sourceId: plan.projectId, total: plan.rows.length,
       head: plan.compact.commitment, cursor: plan.compact.commitment, keys: [],
     } : { protocol: profile, manifest: plan.rows.map(record => record.key) };
-    const initial = { ...manifest, id: targetId(plan), ownerUid: uid, memberUids: [uid], roles: {},
+    const initial = { ...manifest, ...(plan.editVersion === 1 ? { editVersion: 1 } : {}), id: targetId(plan), ownerUid: uid, memberUids: [uid], roles: {},
       name: plan.name, state: 'importing', migrationId: plan.migrationId, next: 0 };
     const ref = root(targetId(plan));
     // A denied create may be a lost acknowledgement. Only recover the same immutable import.
@@ -138,14 +138,34 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
     if (!publicationProfile(state) || (state.state !== 'published' &&
         !(allowStaging && state.state === 'importing' && state.ownerUid === uid))) throw Error('Shared project is unavailable');
     const compact = state.protocol === compactProfile;
-    const ordered = await readOrdered(projectId, state);
-    if (ordered.some(entry => !entry) || digest(ordered) !== state.migrationId) {
+    const rows = await readOrdered(projectId, state);
+    const editable = state.editVersion === 1 && state.state === 'published' && !finalizing;
+    if (editable) {
+      // Protocol 2 fits in one bounded query. Recheck the same root after the
+      // query to confirm membership before releasing the consistent snapshot.
+      const current = (await sdk.getDocFromServer(root(projectId))).data();
+      scope.assertCurrent();
+      if (current?.editVersion !== 1 || current.state !== 'published' ||
+          current.migrationId !== state.migrationId || !current.memberUids.includes(uid)) {
+        throw Error('Shared project changed during verification');
+      }
+    }
+    const ordered = editable ? rows.map(row => {
+      if (!row) return row;
+      const { edit, ...record } = row;
+      if (edit && (record.kind !== 'task' || edit.version !== 1 ||
+          !Number.isSafeInteger(edit.revision) || edit.revision < 2)) {
+        throw Error('Editable record schema does not match');
+      }
+      return record;
+    }) : rows;
+    if (ordered.some(entry => !entry) || (!editable && digest(ordered) !== state.migrationId)) {
       throw Error('Shared project failed archive verification');
     }
     const project = decodeProject(compact ? state.sourceId : projectId, ordered);
     const canonical = S.pack({ projects: [project] });
-    const verified = planPublication(backupFor(canonical), { historical: !compact, compact });
-    if (verified.migrationId !== state.migrationId ||
+    const verified = planPublication(backupFor(canonical), { historical: !compact && !editable, compact });
+    if (verified.migrationId !== (editable ? digest(ordered) : state.migrationId) ||
         (compact && compactManifest(projectId, verified).commitment !== state.head)) {
       throw Error('Shared project contains noncanonical typed records');
     }
@@ -164,8 +184,9 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
   }
 
   async function publish(plan) {
-    const readback = await readProject(targetId(plan), true, true);
-    if (readback.state.migrationId !== plan.migrationId || readback.state.ownerUid !== uid) {
+    const readback = await readProject(targetId(plan), true, !plan.editVersion);
+    if (readback.state.migrationId !== plan.migrationId || readback.state.ownerUid !== uid ||
+        readback.state.editVersion !== plan.editVersion) {
       throw Error('Import verification differs from the local stage');
     }
     if (readback.state.state === 'published') return { outcome: 'duplicate' };
@@ -191,8 +212,9 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
     scope.assertCurrent();
     return { projectId, migrationId: state.migrationId, next: state.next,
       total: recordTotal(state), state: state.state,
+      ...(state.editVersion === 1 ? { editVersion: 1 } : {}),
       ...(state.protocol === compactProfile ? { protocol: compactProfile, sourceId: state.sourceId,
-        commitment: state.head } : {}) };
+        commitment: state.head, cursor: state.cursor } : {}) };
   }
 
   async function abortById(projectId, migrationId, { chunk = false } = {}) {

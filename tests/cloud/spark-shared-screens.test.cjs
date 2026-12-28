@@ -55,3 +55,78 @@ test('normal screens reuse one isolated emulator-only shared editor instead of d
   assert.doesNotMatch(read('src/screens/workspace/SparkAccount.js'),/<SparkCollaboration/);
   assert.match(read('src/cloud/spark/transport.cjs'),/projectId !== 'demo-milvayo-spark'/);
 });
+
+for (const kind of ['typed-match', 'legacy-match', 'replacement', 'denied', 'closed']) {
+  test('review reapply preserves scoped durability and SDK cost · '+kind, async t=>{
+    const {openTaskSync}=require('../../src/cloud/spark/taskSync.cjs');
+    const {makeTask,makeIntent}=require('../../src/cloud/spark/model.cjs');
+    const projectId='demo-milvayo-spark', pid='review-'+kind, uid='alice';
+    const editVersion=kind==='legacy-match'?undefined:1;
+    const base={...makeTask(pid,'task',uid,'Original','Medium','create'),...(editVersion?{editVersion}: {})};
+    const current={...base,revision:2,title:kind==='replacement'?'Peer value':'Desired'};
+    const record=editVersion?{kind:'task',data:current,edit:{revision:2}}:current;
+    const files=new Map(), calls=[];
+    let failSave=false, closeDuringSave, accountChanged, released=0;
+    const storage={
+      getItem:key=>files.get(key),
+      async setItem(key,value) {
+        if(failSave) throw Error('disk full');
+        files.set(key,value);
+        closeDuringSave?.();
+      },
+    };
+    const sdk={
+      doc:(_db,...parts)=>parts.join('/'),
+      async getDocFromServer(ref) { calls.push(['preview',ref]);return {data:()=>record}; },
+      async runTransaction(_db,fn) {
+        calls.push(['transaction']);
+        if(kind==='denied') throw Object.assign(Error('Denied'),{code:'permission-denied'});
+        return fn({get:async()=>({data:()=>record}),update:()=>assert.fail('Review must not write')});
+      },
+    };
+    const scope={uid,projectId,key:'scope-'+kind,assertCurrent(){}};
+    const session=await openTaskSync({
+      controller:{captureVerifiedScope:()=>scope,subscribe:fn=>{accountChanged=fn;return ()=>{};}},
+      db:{app:{options:{projectId}}},sdk,storage,projectId:pid,editVersion,
+      acquireWriter:async()=>()=>{released++;},
+    });
+    t.after(()=>session.close());
+    const intent=makeIntent(base,uid,'initial',{title:'Desired'});
+    await session.enqueue(intent);
+    assert.equal((await session.flushOne()).outcome,'review');
+    const reviewed=session.journal();
+    assert.deepEqual(reviewed[0].intent,intent);
+    await assert.rejects(session.rebaseReview('initial','new'),/Review the current/);
+    await session.previewReview();
+    await assert.rejects(session.rebaseReview('wrong','new'),/Review the current/);
+    assert.equal(calls.length,2);
+    assert.equal(calls[1][0],'preview');
+    const measuredCalls=structuredClone(calls);
+    if(kind==='denied') {
+      await assert.rejects(session.rebaseReview('initial','new'),/cannot be reapplied/);
+      assert.deepEqual(session.journal(),reviewed);
+    } else if(kind==='closed') {
+      closeDuringSave=()=>accountChanged({status:'guest'});
+      await assert.rejects(session.rebaseReview('initial','new'),/sync is closed/);
+      await session.close();
+      assert.equal(released,1);
+    } else {
+      const persisted=[...files];
+      failSave=true;
+      await assert.rejects(session.rebaseReview('initial','new'),/disk full/);
+      assert.deepEqual(session.journal(),reviewed);
+      assert.deepEqual([...files],persisted);
+      failSave=false;
+      const result=await session.rebaseReview('initial','new');
+      if(kind==='replacement') {
+        assert.deepEqual(result,{outcome:'queued'});
+        assert.deepEqual(session.journal(),[{state:'pending',intent:makeIntent(current,uid,'new',{title:'Desired'})}]);
+      } else {
+        assert.deepEqual(result,editVersion?{outcome:'matched',taskId:'task',confirmedRevision:2}:{outcome:'matched'});
+        assert.deepEqual(session.journal(),[]);
+        assert.notDeepEqual([...files],persisted);
+      }
+    }
+    assert.deepEqual(calls,measuredCalls,'Reapply must use the already-read preview');
+  });
+}

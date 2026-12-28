@@ -11,6 +11,11 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
   M.id(uid);
   const root = p => sdk.doc(db, 'sparkProjects', M.id(p));
   const task = (p, t) => sdk.doc(db, 'sparkProjects', M.id(p), 'tasks', M.id(t));
+  const typedTask = (p, t) => sdk.doc(db, 'sparkProjects', M.id(p), 'projectRecords', 'task-' + M.id(t));
+  const typedView = (p, row) => row?.kind === 'task' ? {
+    ...row.data, protocol: M.PROTOCOL, editVersion: 1, projectId: p,
+    revision: row.edit?.revision ?? 1, lastMutation: row.edit,
+  } : null;
   async function createProject(p, name) {
     const record = M.makeProject(p, uid, name);
     // Rules permit create with revision 1 only; updates must increment
@@ -26,6 +31,11 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
       const next = M.changeMember(old.data(), uid, target, role);
       const current = old.data();
       if (JSON.stringify(next.roles) === JSON.stringify(current.roles) && JSON.stringify(next.memberUids) === JSON.stringify(current.memberUids)) return { outcome: 'noop' };
+      if (current.protocol === 2) {
+        if (current.editVersion !== 1 || current.state !== 'published') throw Error('Editable copy required');
+        tx.update(ref, next);
+        return { outcome: 'write' };
+      }
       const removed = next.memberUids.length < current.memberUids.length;
       const epoch = removed ? { inviteEpoch: (current.inviteEpoch ?? 0) + 1 } : {};
       tx.update(ref, { ...next, ...epoch, revision: current.revision + 1 });
@@ -50,12 +60,34 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
   }
   async function patch(intent, options = { uncertain: true }) {
     if (intent.actor !== uid) throw Error('Intent identity mismatch');
-    return sdk.runTransaction(db, async tx => {
-      const ref = task(intent.projectId, intent.taskId), snapshot = await tx.get(ref);
-      const result = M.planPatch(snapshot.exists() ? snapshot.data() : null, intent, options);
-      if (result.outcome === 'write') tx.update(ref, { ...result.data, updatedAt: sdk.serverTimestamp() });
-      return { outcome: result.outcome };
-    });
+    const typed = intent.editVersion === 1;
+    const ref = (typed ? typedTask : task)(intent.projectId, intent.taskId);
+    let attemptedRevision;
+    function attempt(denial, deniedRevision) {
+      return sdk.runTransaction(db, async tx => {
+        const row = (await tx.get(ref)).data();
+        const current = typed ? typedView(intent.projectId, row) : row;
+        if (denial && (!current || current.revision <= deniedRevision)) throw denial;
+        const result = M.planPatch(current, intent, options);
+        if (result.outcome === 'write') {
+          if (typed) {
+            attemptedRevision = current.revision;
+            const { revision, lastMutation, ...changes } = result.data;
+            const fields = Object.fromEntries(Object.entries(changes).map(([key, value]) => ['data.' + key, value]));
+            tx.update(ref, { ...fields, edit: { ...lastMutation, revision } });
+          } else tx.update(ref, { ...result.data, updatedAt: sdk.serverTimestamp() });
+        }
+        return { outcome: result.outcome, ...(typed ? { confirmedRevision: result.data?.revision ?? current.revision } : {}) };
+      });
+    }
+    try {
+      return await attempt();
+    } catch (error) {
+      // Rules may reject a stale revision before the SDK classifies the commit
+      // as contention. Recheck once. Same-revision denials cannot be bypassed.
+      if (!typed || error.code !== 'permission-denied' || attemptedRevision === undefined) throw error;
+      return attempt(error, attemptedRevision);
+    }
   }
   function pageConstraints(pageLimit, after) {
     if (!Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 100) throw Error('Invalid pilot page limit');
@@ -72,27 +104,43 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
       const p = doc.data();
       const item = { id: doc.id, name: p.name, role: p.ownerUid === uid ? 'owner' : p.roles[uid] };
       if (p.protocol === 1) rows.push(item);
+      else if (p.protocol === 2 && p.editVersion === 1 && p.state === 'published') rows.push({ ...item, editVersion: 1 });
       else if ([2, 3].includes(p.protocol)) snapshots.push({ ...item, state: p.state });
     }
     return { rows, ...(snapshots.length ? { snapshots } : {}),
       nextCursor: snapshot.size === pageLimit ? snapshot.docs.at(-1).id : null };
   }
-  async function getTask(project, taskId) {
-    const snapshot = await sdk.getDocFromServer(task(project, taskId));
-    return snapshot.exists() ? snapshot.data() : null;
+  async function openProject(p) {
+    const snapshot = await sdk.getDocFromServer(root(p));
+    const state = snapshot.data();
+    if (!state || !(state.protocol === 1 ||
+        (state.protocol === 2 && state.editVersion === 1 && state.state === 'published'))) {
+      throw Error('Shared task editing is unavailable for this project');
+    }
+    return { role: state.ownerUid === uid ? 'owner' : state.roles[uid], editVersion: state.editVersion };
+  }
+  async function getTask(project, taskId, editVersion) {
+    const snapshot = await sdk.getDocFromServer((editVersion === 1 ? typedTask : task)(project, taskId));
+    return editVersion === 1 ? typedView(project, snapshot.data()) : snapshot.data() ?? null;
   }
   // Scope and unsubscribe this listener with the active view. No polling/heads,
   // no duplicate get+listen, no project-root write on an ordinary task edit.
-  function listenTasks(p, onRows, onError, { pageLimit = 100, after = null } = {}) {
-    const collection = sdk.collection(db, 'sparkProjects', M.id(p), 'tasks');
-    const q = sdk.query(collection, ...pageConstraints(pageLimit, after));
+  function listenTasks(p, onRows, onError, { pageLimit = 100, after = null, editVersion } = {}) {
+    const typed = editVersion === 1;
+    const collection = sdk.collection(db, 'sparkProjects', M.id(p), typed ? 'projectRecords' : 'tasks');
+    const constraints = pageConstraints(pageLimit, typed ? null : after);
+    const bounds = typed ? [
+      after === null ? sdk.startAt('task-') : sdk.startAfter('task-' + M.id(after)),
+      sdk.endAt('task-\uf8ff'),
+    ] : [];
+    const q = sdk.query(collection, ...constraints, ...bounds);
     return sdk.onSnapshot(q, { includeMetadataChanges: true }, snapshot => {
-      const rows = snapshot.docs.map(d => d.data());
+      const rows = snapshot.docs.map(d => typed ? typedView(p, d.data()) : d.data());
       onRows({ rows, fromCache: snapshot.metadata.fromCache, hasPendingWrites: snapshot.metadata.hasPendingWrites,
         boundedPage: true, nextCursor: rows.length === pageLimit ? rows.at(-1).id : null });
     }, onError);
   }
-  return { createProject, grant, createTask, patch, getTask, listProjects, listenTasks, ...createInvitations({ db, sdk, uid, root, pageConstraints }),
+  return { createProject, grant, createTask, patch, getTask, openProject, listProjects, listenTasks, ...createInvitations({ db, sdk, uid, root, pageConstraints }),
     ...createTaskNotes({ db, sdk, uid }), ...createTaskTime({ db, sdk, uid }) };
 }
 module.exports = { createSparkPilot };

@@ -49,7 +49,7 @@ export default function ProjectPublication({project,uid,selection}) {
       setReport(`${total} compatible records. The local project will stay on this device.`);
     });
   }
-  function publish(resume, attach=false) {
+  function publish(resume, attach=false, editable=false) {
     return run(async()=>{
       if(attach&&tooBig(archiveText))throw Error('The recovery archive exceeds the 5 MB import limit.');
       const api=attach?openSparkPublication(uid):null;
@@ -57,7 +57,7 @@ export default function ProjectPublication({project,uid,selection}) {
       if(current && current.state!=='importing') throw Error('Only a pending publication can be resumed.');
       if(!active.current)return;
       const stage=await prepareSparkPublication(project,uid,attach
-        ? {resume:true,recovery:current,archive:parseBackupJson(archiveText)} : {resume});
+        ? {resume:true,recovery:current,archive:parseBackupJson(archiveText)} : {resume,editable});
       try {
         if(!active.current)return;
         const {next,state}=await (resume?stage.progress().catch(error=>{
@@ -125,7 +125,8 @@ export default function ProjectPublication({project,uid,selection}) {
     {project?<View style={{gap:8}}>
       <T weight="600">Share {project.name}</T>
       <Button label="Check compatibility" variant="secondary" disabled={busy} onPress={inspect}/>
-      {checked===project?<Button label="Publish verified copy" disabled={busy} onPress={()=>publish(false)}/>:null}
+      {checked===project?<><Button label="Publish verified copy" disabled={busy} onPress={()=>publish(false)}/>
+      <Button label="Publish editable task copy" variant="secondary" disabled={busy} onPress={()=>publish(false,false,true)}/></>:null}
       <Button label="Resume staged publication" variant="ghost" disabled={busy} onPress={()=>publish(true)}/>
     </View>:null}
     <Input accessibilityLabel="Shared project ID" placeholder="Shared project ID" value={target} editable={!busy}
@@ -146,7 +147,7 @@ export default function ProjectPublication({project,uid,selection}) {
       const value=await openSparkPublication(uid).readProject(target.trim());
       if(active.current)setSummary({name:value.project.name, tasks:value.project.tasks.length, own:value.state.ownerUid===uid});
     })}/>
-    {!summary?<Button label="Verify and export snapshot" variant="ghost" disabled={busy||!target.trim()} onPress={()=>exportCopy()}/>:null}
+    {!summary?<Button label="Verify and export shared project" variant="ghost" disabled={busy||!target.trim()} onPress={()=>exportCopy()}/>:null}
     {summary?<View style={{gap:8}}>
       <T>{summary.name} · {summary.tasks} shared tasks</T>
       <Button label="Export verified JSON" variant="secondary" disabled={busy} onPress={()=>exportCopy()}/>

@@ -3,6 +3,8 @@
 
 // Isolated Spark-v1 pilot: metadata and task records only. Do not project an
 // existing Milvayo project into this deliberately narrow schema.
+const { utf8Bytes } = require('../../store/importFiles.cjs');
+
 const PROTOCOL = 1;
 const PRIORITIES = ['Low', 'Medium', 'High', 'Critical'];
 const ROLES = ['viewer', 'commenter', 'contributor', 'manager'];
@@ -43,10 +45,21 @@ function changeMember(project, actor, target, role) {
   if (memberUids.length > MAX_MEMBERS) fail('Pilot member limit exceeded', 'resource-exhausted');
   return { roles, memberUids };
 }
-function validPatch(patch) {
-  if (!plain(patch) || !Object.keys(patch).length || Object.keys(patch).some(k => !['title', 'priority'].includes(k))) fail('Unsupported task edit');
-  if (Object.hasOwn(patch, 'title')) title(patch.title);
+const statuses = ['Backlog', 'In progress', 'Validation', 'Done'];
+function canonicalText(value, max, required = false) {
+  return typeof value === 'string' && value.length <= max &&
+    !/[\uD800-\uDFFF]/u.test(value) && (!required || value.trim().length > 0) &&
+    utf8Bytes(value) <= max * 4;
+}
+function validPatch(patch, typed = false) {
+  if (!plain(patch) || !Object.keys(patch).length || Object.keys(patch).some(k => !['title', 'priority', ...(typed ? ['description', 'status'] : [])].includes(k))) fail('Unsupported task edit');
+  if (Object.hasOwn(patch, 'title')) {
+    if (!typed) title(patch.title);
+    else if (!canonicalText(patch.title, MAX_TITLE, true)) fail('Invalid title');
+  }
   if (Object.hasOwn(patch, 'priority')) priority(patch.priority);
+  if (Object.hasOwn(patch, 'description') && !canonicalText(patch.description, 12000)) fail('Invalid task description');
+  if (Object.hasOwn(patch, 'status') && !statuses.includes(patch.status)) fail('Invalid task status');
   return { ...patch };
 }
 function makeTask(projectId, taskId, actor, name, prio, mutationId) {
@@ -62,28 +75,32 @@ function makeCreateIntent(projectId, taskId, actor, name, prio, mutationId) {
 // attempt possibly reached the backend, retry only the original immutable intent.
 function makeIntent(base, actor, mutationId, changes) {
   if (!base || !Number.isSafeInteger(base.revision) || base.revision < 1) fail('Invalid base revision');
-  const desired = validPatch(changes), before = {};
+  const typed = base.editVersion === 1;
+  const desired = validPatch(changes, typed), before = {};
   for (const k of Object.keys(desired)) {
-    before[k] = k === 'title' ? title(base[k]) : priority(base[k]);
+    before[k] = validPatch({ [k]: base[k] }, typed)[k];
     if (before[k] === desired[k]) { delete before[k]; delete desired[k]; }
   }
   if (!Object.keys(desired).length) return null;
   return { projectId: id(base.projectId), taskId: id(base.id), actor: id(actor), mutationId: id(mutationId),
-    baseRevision: base.revision, before, desired };
+    baseRevision: base.revision, before, desired, ...(typed ? { editVersion: 1 } : {}) };
 }
 const sameMap = (a, b) => plain(a) && plain(b) &&
   Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && a[k] === b[k]);
 function planPatch(current, intent, { uncertain = false } = {}) {
   if (!intent || !current || current.id !== intent.taskId || current.projectId !== intent.projectId || current.protocol !== PROTOCOL)
     fail('Task no longer available', 'conflict');
-  const wanted = validPatch(intent.desired), before = validPatch(intent.before);
+  const typed = current.editVersion === 1;
+  if (intent.editVersion !== current.editVersion) fail('Stale edit schema', 'conflict');
+  const wanted = validPatch(intent.desired, typed), before = validPatch(intent.before, typed);
   if (Object.keys(wanted).sort().join() !== Object.keys(before).sort().join() || !Number.isSafeInteger(intent.baseRevision) || intent.baseRevision < 1 ||
     !Number.isSafeInteger(current.revision) || current.revision < intent.baseRevision || current.revision >= Number.MAX_SAFE_INTEGER)
     fail('Invalid or stale intent', 'conflict');
   id(intent.actor); id(intent.mutationId);
   const last = current.lastMutation;
   if (last?.id === intent.mutationId && last.actor === intent.actor) {
-    if (!sameMap(last.patch, wanted)) fail('Mutation ID reused with a different payload', 'conflict');
+    if (!sameMap(last.patch, wanted) || (typed &&
+        (last.baseRevision !== intent.baseRevision || !sameMap(last.before, before)))) fail('Mutation ID reused with a different payload', 'conflict');
     return { outcome: 'duplicate' };
   }
   // A later commit may have overwritten lastMutation. Never infer our earlier
@@ -91,6 +108,7 @@ function planPatch(current, intent, { uncertain = false } = {}) {
   if (uncertain && current.revision !== intent.baseRevision) fail('Acknowledgment uncertain; review current data', 'needs-review');
   if (Object.keys(wanted).some(k => current[k] !== before[k])) fail('Concurrent change to edited field', 'conflict');
   return { outcome: 'write', data: { ...wanted, revision: current.revision + 1,
-    lastMutation: { actor: intent.actor, id: intent.mutationId, patch: wanted } } };
+    lastMutation: { actor: intent.actor, id: intent.mutationId, patch: wanted,
+      ...(typed ? { version: 1, baseRevision: intent.baseRevision, before } : {}) } } };
 }
-module.exports = { PROTOCOL, MAX_MEMBERS, makeProject, changeMember, makeTask, makeCreateIntent, makeIntent, planPatch, id, memberRole };
+module.exports = { PROTOCOL, MAX_MEMBERS, makeProject, changeMember, makeTask, makeCreateIntent, makeIntent, planPatch, id, memberRole, canonicalText };

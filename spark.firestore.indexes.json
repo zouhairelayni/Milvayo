@@ -27,6 +27,7 @@
     { "collectionGroup": "timeEntries", "fieldPath": "note", "indexes": [] },
     { "collectionGroup": "timeEntries", "fieldPath": "rateCents", "indexes": [] },
     { "collectionGroup": "timeRates", "fieldPath": "cents", "indexes": [] },
+    { "collectionGroup": "projectRecords", "fieldPath": "edit", "indexes": [] },
     { "collectionGroup": "projectRecords", "fieldPath": "data", "indexes": [] },
     { "collectionGroup": "projectRecords", "fieldPath": "order", "indexes": [] },
     { "collectionGroup": "projectRecords", "fieldPath": "key", "indexes": [] },

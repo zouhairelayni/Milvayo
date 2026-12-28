@@ -300,6 +300,12 @@ Owner decisions: (1) exact baseline; (2) auxiliary private invite document excep
 
 **A2 verified working tree:** Bounded cleanup, verified duplicate finalization and a mixed project directory passed MTEST and both MOCTEST modes. Candidate writes remain disabled. [A2 QA](qa/spark-foundation/PUBLICATION-COST-A2.md)
 
+**C4 closure candidate.** Matched review uses the existing confirmed-revision gate and remains a local resolution after the authorized read. [Closure QA and rollback](qa/spark-foundation/C3-C4-CORRECTIONS.md)
+
+**C3/C4 corrective candidate:** Canonical edit validation, confirmed listener revision gates and remote-only compact reattachment use the existing Rules, journal and publication stage. The corrective cost gates cover exports, opening, pagination, contention and reattachment. [Corrective QA and rollback](qa/spark-foundation/C3-C4-CORRECTIONS.md)
+
+**C4 narrow candidate:** Owners can explicitly publish bounded editable task copies for title, description, status and priority in the existing Tasks shared sheet. Relationship edits, expanded time accounting and rich workflow parity remain open. [Typed editing QA](qa/spark-foundation/EDITABLE-TASKS-C4.md)
+
 **C3 identity and recovery:** The compact publisher persists distinct source and cloud attempt IDs through staging and recovery. It verifies the original archive and the server-confirmed cursor before resuming. Compact writes stay disabled in the normal app and checked-in Rules. [Identity and recovery QA](qa/spark-foundation/COMPACT-IDENTITY-RECOVERY-C3.md)
 
 **A0–A2 approved:** The verified implementation is on `origin/work` at `60da155`. Protocol-3 activation remains gated. C4’s initial editable task scope is documented for review. [Checkpoint closure and C4 scope](qa/spark-foundation/PUBLICATION-CLOSURE-A0-A2.md)

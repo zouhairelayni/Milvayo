@@ -336,6 +336,86 @@
     "emulator:migration-chunk-cleanup-compact": { "reads": 12, "writes": 4, "deletes": 6, "queryRequests": 2, "transactionAttempts": 4, "retries": 0, "peakListeners": 0 },
     "emulator:migration-verified-duplicate-finalize": { "reads": 5, "writes": 0, "deletes": 0, "transactionAttempts": 0, "retries": 0, "peakListeners": 0 },
     "emulator:migration-mixed-directory": { "reads": 3, "writes": 0, "deletes": 0, "queryRequests": 2, "peakListeners": 0 },
-    "emulator:migration-abort": { "reads": 5, "writes": 4, "deletes": 2, "transactionAttempts": 5, "retries": 0, "peakListeners": 0 }
+    "emulator:migration-abort": { "reads": 5, "writes": 4, "deletes": 2, "transactionAttempts": 5, "retries": 0, "peakListeners": 0 },
+    "emulator:typed-edit": {
+      "reads": 1,
+      "writes": 1,
+      "writeAttempts": 1,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "listenerStarts": 0,
+      "listenerStops": 0,
+      "peakListeners": 0
+    },
+    "emulator:typed-edit-multiple": {
+      "reads": 1,
+      "writes": 1,
+      "writeAttempts": 1,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "listenerStarts": 0,
+      "listenerStops": 0,
+      "peakListeners": 0
+    },
+    "emulator:typed-edit-replay": {
+      "reads": 1,
+      "writes": 0,
+      "writeAttempts": 0,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "listenerStarts": 0,
+      "listenerStops": 0,
+      "peakListeners": 0
+    },
+    "emulator:typed-edit-conflict": {
+      "reads": 1,
+      "writes": 0,
+      "writeAttempts": 0,
+      "deletes": 0,
+      "transactionAttempts": 1,
+      "retries": 0,
+      "listenerStarts": 0,
+      "listenerStops": 0,
+      "peakListeners": 0
+    },
+    "emulator:typed-edit-offline-intent": {
+      "reads": 0,
+      "writes": 0,
+      "writeAttempts": 0,
+      "deletes": 0,
+      "transactionAttempts": 0,
+      "retries": 0,
+      "listenerStarts": 0,
+      "listenerStops": 0,
+      "peakListeners": 0
+    },
+    "emulator:typed-edit-listener-reconnect": {
+      "reads": 0,
+      "writes": 0,
+      "writeAttempts": 0,
+      "deletes": 0,
+      "transactionAttempts": 0,
+      "retries": 0,
+      "listenerStarts": 1,
+      "listenerStops": 1,
+      "peakListeners": 1
+    },
+    "emulator:typed-export-small": {"reads": 6, "writes": 0, "deletes": 0, "writeAttempts": 0, "transactionAttempts": 0, "retries": 0, "queryRequests": 1, "queryResultDocs": 4, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 0},
+    "emulator:typed-export-medium": {"reads": 20, "writes": 0, "deletes": 0, "writeAttempts": 0, "transactionAttempts": 0, "retries": 0, "queryRequests": 1, "queryResultDocs": 18, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 0},
+    "emulator:typed-export-large": {"reads": 66, "writes": 0, "deletes": 0, "writeAttempts": 0, "transactionAttempts": 0, "retries": 0, "queryRequests": 1, "queryResultDocs": 64, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 0},
+    "emulator:typed-export-bound-100": {"reads": 102, "writes": 0, "deletes": 0, "writeAttempts": 0, "transactionAttempts": 0, "retries": 0, "queryRequests": 1, "queryResultDocs": 100, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 0},
+    "emulator:typed-open-by-id": {"reads": 1, "writes": 0, "deletes": 0, "writeAttempts": 0, "transactionAttempts": 0, "retries": 0, "queryRequests": 0, "queryResultDocs": 0, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 0},
+    "emulator:typed-invalid-local-edit": {"reads": 0, "writes": 0, "deletes": 0, "writeAttempts": 0, "transactionAttempts": 0, "retries": 0, "queryRequests": 0, "queryResultDocs": 0, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 0},
+    "emulator:typed-denial-recovery-disjoint": {"reads": 2, "writes": 1, "deletes": 0, "writeAttempts": 2, "transactionAttempts": 2, "retries": 0, "queryRequests": 0, "queryResultDocs": 0, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 1},
+    "emulator:typed-denial-recovery-overlap": {"reads": 2, "writes": 0, "deletes": 0, "writeAttempts": 1, "transactionAttempts": 2, "retries": 0, "queryRequests": 0, "queryResultDocs": 0, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 1},
+    "emulator:typed-denial-same-revision": {"reads": 2, "writes": 0, "deletes": 0, "writeAttempts": 1, "transactionAttempts": 2, "retries": 0, "queryRequests": 0, "queryResultDocs": 0, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 2},
+    "emulator:typed-real-contention-disjoint": {"reads": 10, "writes": 1, "deletes": 0, "writeAttempts": 10, "transactionAttempts": 10, "retries": 8, "queryRequests": 0, "queryResultDocs": 0, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 2},
+    "emulator:typed-real-contention-overlap": {"reads": 10, "writes": 1, "deletes": 0, "writeAttempts": 10, "transactionAttempts": 10, "retries": 8, "queryRequests": 0, "queryResultDocs": 0, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 2},
+    "emulator:compact-remote-only-reattach": {"reads": 1, "writes": 0, "deletes": 0, "writeAttempts": 0, "transactionAttempts": 0, "retries": 0, "queryRequests": 0, "queryResultDocs": 0, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 0},
+    "emulator:compact-binding-progress": {"reads": 1, "writes": 0, "deletes": 0, "writeAttempts": 0, "transactionAttempts": 1, "retries": 0, "queryRequests": 0, "queryResultDocs": 0, "emptyQueries": 0, "listenerStarts": 0, "listenerStops": 0, "peakListeners": 0, "deniedRequests": 0},
+    "emulator:typed-listener-pagination": { "reads": 0, "writes": 0, "deletes": 0, "transactionAttempts": 0, "queryRequests": 0, "listenerStarts": 2, "listenerStops": 2, "peakListeners": 1 }
   }
 }

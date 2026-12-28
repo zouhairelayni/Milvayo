@@ -6,7 +6,7 @@ const { openOutbox } = require('./outbox.cjs');
 const { createSparkPilot } = require('./transport.cjs');
 const active = new Set();
 
-async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWriter }) {
+async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWriter, editVersion }) {
   const scope = controller.captureVerifiedScope();
   const pid = id(projectId);
   const lease = scope.key + ':' + pid;
@@ -83,6 +83,7 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
         },
         async patch(intent, options) {
           check();
+          if (intent.editVersion !== editVersion) throw Object.assign(Error('Stale edit schema'), { code: 'conflict' });
           const response = await transport.patch(intent, options);
           check();
           return response;
@@ -118,12 +119,13 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
           return { mutationId: row.intent.mutationId, kind: row.intent.kind, desired: row.intent.desired,
             error: row.error, shared: null };
         }
-        const current = await transport.getTask(pid, row.intent.taskId);
+        const current = await transport.getTask(pid, row.intent.taskId, editVersion);
         check();
         if (queue.snapshot()[0]?.intent.mutationId !== row.intent.mutationId) throw Error('The queued review changed');
         preview = { mutationId: row.intent.mutationId, current };
         return { mutationId: preview.mutationId, kind: row.intent.kind, desired: row.intent.desired, error: row.error,
-          shared: current ? { title: current.title, priority: current.priority } : null };
+          shared: current ? { title: current.title, priority: current.priority,
+            ...(editVersion === 1 ? { description: current.description, status: current.status } : {}) } : null };
       }),
       discardReview: mutationId => run(() => queue.resolveReview(mutationId)),
       rebaseReview: (mutationId, nextId) => run(async () => {
@@ -135,10 +137,15 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
         if (row.intent.kind !== undefined || row.error === 'permission-denied' || row.error === 'invalid-argument') {
           throw Error('This edit cannot be reapplied from conflict review');
         }
-        const replacement = makeIntent(preview.current, scope.uid, id(nextId), row.intent.desired);
+        const current = preview.current;
+        const replacement = makeIntent(current, scope.uid, id(nextId), row.intent.desired);
         await queue.resolveReview(mutationId, replacement);
+        check();
         preview = null;
-        return { outcome: replacement ? 'queued' : 'matched' };
+        if (replacement) return { outcome: 'queued' };
+        return editVersion === 1
+          ? { outcome: 'matched', taskId: row.intent.taskId, confirmedRevision: current.revision }
+          : { outcome: 'matched' };
       }),
       listenPage(onRows, onError, options) {
         check();
@@ -155,7 +162,7 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
           stopPage();
           if (error.code === 'permission-denied') close();
           onError(error);
-        }, options);
+        }, { ...options, editVersion });
         stopListener = stop;
         return () => { if (stopListener === stop) stopPage(); };
       },

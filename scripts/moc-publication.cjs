@@ -8,6 +8,11 @@ const { meter } = require('./moc-scenarios.cjs');
 const { makeProject } = require('../src/domain/model.cjs');
 const { migrationSourceFromWorkspace, planMigration, openMigrationStage } = require('../src/cloud/spark/migrationStage.cjs');
 const { createSparkPilot } = require('../src/cloud/spark/transport.cjs');
+const { planPublication } = require('../src/cloud/spark/publicationModel.cjs');
+const { makeIntent } = require('../src/cloud/spark/model.cjs');
+const { openTaskSync } = require('../src/cloud/spark/taskSync.cjs');
+const { verifyBackup } = require('../src/cloud/recovery.cjs');
+const { openPublicationSession } = require('../src/cloud/spark/publicationStage.cjs');
 const { createPublication } = require('../src/cloud/spark/publication.cjs');
 
 const sizes = { small: 4, medium: 18, large: 64 };
@@ -20,11 +25,11 @@ async function publicationScenarios(env, sdk, samples) {
   const measured = meter(sdk);
   const api = createPublication({ db, sdk: measured.sdk, scope, enableCompact: true });
   const rows = [];
-  async function measure(name, run) {
-    measured.reset();
+  async function measure(name, run, instrumentation = measured) {
+    instrumentation.reset();
     const start = performance.now();
     const result = await run();
-    rows.push({ name, ...result?.measurement, mode: 'emulator', latencyMs: performance.now() - start, ...measured.snapshot() });
+    rows.push({ name, ...result?.measurement, mode: 'emulator', latencyMs: performance.now() - start, ...instrumentation.snapshot() });
     return result;
   }
   async function stage(name, total, { deep = false, wide = false } = {}) {
@@ -75,7 +80,241 @@ async function publicationScenarios(env, sdk, samples) {
     } };
   }
 
+  async function measureTypedExport(pid, label, total, expected) {
+    await measure('typed-export-' + label, async () => {
+      const backup = verifyBackup(await api.exportProject(pid));
+      const task = backup.records.find(row => row.kind === 'tasks' && row.id === 'task-0').data;
+      assert.equal(task.title, expected);
+      assert.equal(task.description, label === 'small' ? 'Details' : '界'.repeat(12000));
+      const cost = measured.snapshot();
+      assert.equal(cost.reads, total + 2);
+      assert.equal(cost.queryRequests, 1);
+      assert.equal(cost.queryResultDocs, total);
+      return { measurement: { typedRows: total, portableRecords: backup.records.length, estimatedRulesAccessUpperBound: 1 } };
+    });
+  }
+
+  async function measureTypedContention(pid) {
+    const root = sdk.doc(db, 'sparkProjects', pid);
+    const unchanged = (await sdk.getDocFromServer(root)).data();
+    const competitorDb = env.authenticatedContext('moc-typed-competitor', { email_verified: true }).firestore();
+    const competitor = createSparkPilot({ db: competitorDb, sdk, uid: 'moc-typed-competitor', projectId });
+    const raw = createSparkPilot({ db, sdk, uid, projectId });
+    await raw.grant(pid, 'moc-typed-competitor', 'contributor');
+    const granted = (await sdk.getDocFromServer(root)).data();
+
+    for (const kind of ['disjoint', 'overlap', 'same-revision']) {
+      const name = 'typed-denial-' + (kind === 'same-revision' ? kind : 'recovery-' + kind);
+      const before = await raw.getTask(pid, 'task-0', 1);
+      const wanted = makeIntent(before, uid, 'subject-' + kind, { title: 'Subject ' + kind });
+      const field = kind === 'disjoint' ? 'description' : 'title';
+      const other = makeIntent(before, 'moc-typed-competitor', 'other-' + kind, { [field]: 'Competitor ' + kind });
+      const denial = Object.assign(Error('Injected pre-commit denial'), { code: 'permission-denied' });
+      let invocations = 0;
+      let injections = 0;
+      const injected = meter({ ...sdk, async runTransaction(database, operation) {
+        invocations++;
+        if (invocations !== 1) return sdk.runTransaction(database, operation);
+        try {
+          return await sdk.runTransaction(database, async tx => {
+            await operation(tx);
+            injections++;
+            throw denial;
+          });
+        } catch (error) {
+          assert.equal(error, denial);
+          assert.equal((await raw.getTask(pid, 'task-0', 1)).revision, before.revision);
+          if (kind !== 'same-revision') assert.equal((await competitor.patch(other, { uncertain: false })).outcome, 'write');
+          throw error;
+        }
+      } });
+      const subject = createSparkPilot({ db, sdk: injected.sdk, uid, projectId });
+      // Keep the existing meter for scenarios and use the same meter implementation for the injected SDK.
+      await measure(name, async () => {
+        if (kind === 'disjoint') assert.equal((await subject.patch(wanted, { uncertain: false })).outcome, 'write');
+        else await assert.rejects(subject.patch(wanted, { uncertain: false }), { code: kind === 'overlap' ? 'conflict' : 'permission-denied' });
+        assert.equal(injections, 1);
+        assert.equal(invocations, 2);
+        const cost = injected.snapshot();
+        assert.equal(cost.reads, 2);
+        assert.equal(cost.writeAttempts, kind === 'disjoint' ? 2 : 1);
+        assert.equal(cost.writes, kind === 'disjoint' ? 1 : 0);
+        // A same-revision recheck propagates the original denial through the second SDK invocation.
+        assert.equal(cost.deniedRequests, kind === 'same-revision' ? 2 : 1);
+        return { measurement: { injectedFailure: true, explicitTransactionInvocations: invocations,
+          estimatedRulesAccessUpperBound: 2 + cost.writeAttempts } };
+      }, injected);
+      const after = await raw.getTask(pid, 'task-0', 1);
+      assert.equal(after.revision, before.revision + ({ disjoint: 2, overlap: 1, 'same-revision': 0 })[kind]);
+      assert.deepEqual((await sdk.getDocFromServer(root)).data(), granted);
+    }
+    for (const overlap of [false, true]) {
+      const label = overlap ? 'overlap' : 'disjoint';
+      const base = await raw.getTask(pid, 'task-0', 1);
+      const yours = makeIntent(base, uid, 'race-' + label, { title: 'Race ' + label });
+      const theirs = makeIntent(base, 'moc-typed-competitor', 'race-other-' + label,
+        { [overlap ? 'title' : 'description']: 'Race competitor ' + label });
+      await measure('typed-real-contention-' + label, async () => {
+        const results = await Promise.allSettled([
+          transport.patch(yours, { uncertain: false }), competitor.patch(theirs, { uncertain: false }),
+        ]);
+        const writes = results.filter(result => result.value?.outcome === 'write');
+        assert.equal(writes.length, overlap ? 1 : 2);
+        if (overlap) assert.equal(results.find(result => result.status === 'rejected').reason.code, 'conflict');
+        const cost = measured.snapshot();
+        return { measurement: { result: results[0].value?.outcome ?? results[0].reason.code,
+          explicitTransactionInvocations: cost.transactionAttempts - cost.retries,
+          estimatedRulesAccessUpperBound: cost.reads + cost.writeAttempts } };
+      });
+      assert.equal((await raw.getTask(pid, 'task-0', 1)).revision, base.revision + (overlap ? 1 : 2));
+      assert.deepEqual((await sdk.getDocFromServer(root)).data(), granted);
+    }
+    await raw.grant(pid, 'moc-typed-competitor', null);
+    assert.deepEqual((await sdk.getDocFromServer(root)).data(), unchanged);
+  }
+
+  const transport = createSparkPilot({ db, sdk: measured.sdk, uid, projectId });
   for (let sample = 0; sample < samples; sample++) {
+    const pid = 'moc-typed-editable-' + sample;
+    const archive = await (await stage(pid, sizes.small)).exportVerified();
+    const session = api.preparePlan({ ...planPublication(archive), editVersion: 1 });
+    await whole(session, sizes.small);
+    const base = await transport.getTask(pid, 'task-0', 1);
+    const initial = makeIntent(base, uid, 'initial', { title: 'Edit' });
+    await measure('typed-edit', async () => {
+      assert.equal((await transport.patch(initial)).outcome, 'write');
+      return { measurement: { estimatedRulesAccessUpperBound: 2 } };
+    });
+    await measure('typed-edit-replay', async () => {
+      assert.equal((await transport.patch(initial)).outcome, 'duplicate');
+      return { measurement: { estimatedRulesAccessUpperBound: 1 } };
+    });
+    await measure('typed-edit-conflict', async () => {
+      await assert.rejects(transport.patch(makeIntent(base, uid, 'overlap', { title: 'Overlap' }), { uncertain: false }),
+        { code: 'conflict' });
+      return { measurement: { estimatedRulesAccessUpperBound: 1 } };
+    });
+    const current = await transport.getTask(pid, base.id, 1);
+    const multi = makeIntent(current, uid, 'multi', { description: 'Details', status: 'Validation', priority: 'High' });
+    await measure('typed-edit-multiple', async () => {
+      assert.equal((await transport.patch(multi)).outcome, 'write');
+      return { measurement: { estimatedRulesAccessUpperBound: 2 } };
+    });
+    await measureTypedExport(pid, 'small', sizes.small, 'Edit');
+    await measure('typed-open-by-id', async () => {
+      assert.deepEqual(await transport.openProject(pid), { role: 'owner', editVersion: 1 });
+      assert.equal(measured.snapshot().reads, 1);
+    });
+    await measure('typed-invalid-local-edit', () => {
+      assert.throws(() => makeIntent(current, uid, 'invalid-local', { title: '\ud800' }), { code: 'invalid-argument' });
+    });
+    const files = new Map();
+    const sync = await openTaskSync({ controller: { captureVerifiedScope: () => scope, subscribe: () => () => {} },
+      db, sdk: measured.sdk, projectId: pid, editVersion: 1, storage: {
+        getItem: async key => files.get(key), setItem: async (key, value) => files.set(key, value),
+      } });
+    try {
+      await measure('typed-edit-offline-intent', async () => {
+        await sync.enqueue(makeIntent(base, uid, 'offline', { title: 'Offline draft' }));
+        assert.equal(sync.journal()[0].intent.mutationId, 'offline');
+      });
+      await measure('typed-edit-listener-reconnect', async () => {
+        let first;
+        let disconnected;
+        let reconnected;
+        let failure;
+        const initial = new Promise(resolve => { first = resolve; });
+        const cached = new Promise(resolve => { disconnected = resolve; });
+        const live = new Promise(resolve => { reconnected = resolve; });
+        const failed = new Promise((_, reject) => { failure = reject; });
+        let offline = false;
+        const stop = transport.listenTasks(pid, page => {
+          if (page.rows.length !== 1 || page.hasPendingWrites) return;
+          if (!offline && !page.fromCache) first();
+          if (offline && page.fromCache) disconnected();
+          if (offline && !page.fromCache) reconnected();
+        }, failure, { editVersion: 1, pageLimit: 1 });
+        const timer = setTimeout(() => failure(Error('Typed listener did not reconnect')), 15000);
+        try {
+          await Promise.race([failed, (async () => {
+            await initial;
+            offline = true;
+            await sdk.disableNetwork(db);
+            await cached;
+            await sdk.enableNetwork(db);
+            await live;
+          })()]);
+        } finally {
+          clearTimeout(timer);
+          stop();
+          await sdk.enableNetwork(db);
+        }
+        return { measurement: { explicitNetworkCycles: 1, estimatedRulesAccessUpperBound: 2 } };
+      });
+    } finally { await sync.close(); }
+
+    await measureTypedContention(pid);
+    for (const [label, total] of [['medium', sizes.medium], ['large', sizes.large], ['bound-100', 100]]) {
+      if (label === 'bound-100' && sample !== 0) continue;
+      const exportId = 'moc-typed-' + label + '-' + sample;
+      const exportArchive = await (await stage(exportId, total)).exportVerified();
+      await whole(api.preparePlan({ ...planPublication(exportArchive), editVersion: 1 }), total);
+      const task = await transport.getTask(exportId, 'task-0', 1);
+      const result = await transport.patch(makeIntent(task, uid, 'export-edit',
+        { title: '  العربية café 中文 😀  ', description: '界'.repeat(12000) }), { uncertain: false });
+      assert.equal(result.outcome, 'write');
+      await measureTypedExport(exportId, label, total, '  العربية café 中文 😀  ');
+      if (label === 'bound-100') {
+        await measure('typed-listener-pagination', async () => {
+          const page = after => new Promise((resolve, reject) => {
+            const stop = transport.listenTasks(exportId, value => {
+              if (value.fromCache || value.hasPendingWrites) return;
+              clearTimeout(timer);
+              stop();
+              resolve(value);
+            }, error => {
+              clearTimeout(timer);
+              stop();
+              reject(error);
+            }, { editVersion: 1, pageLimit: 20, after });
+            const timer = setTimeout(() => { stop(); reject(Error('Typed task page timed out')); }, 15000);
+          });
+          const first = await page(null);
+          const second = await page(first.nextCursor);
+          assert.equal(first.rows.length, 20);
+          assert.equal(second.rows.length, 20);
+          assert.equal(new Set([...first.rows, ...second.rows].map(row => row.id)).size, 40);
+          assert.equal(measured.snapshot().peakListeners, 1);
+          return { measurement: { pageSize: 20, estimatedRulesAccessUpperBound: 2 } };
+        });
+      }
+    }
+    const sourceId = 'moc-compact-reattach-' + sample;
+    const source = await (await stage(sourceId, sizes.small)).exportVerified();
+    const cloudId = 'p3-' + randomUUID();
+    const partial = await api.prepareCompact({ exportVerified: async () => source }, cloudId);
+    await partial.begin();
+    const offset = (await partial.appendChunk(0)).next;
+    const stages = new Map();
+    const storage = { getItem: async key => stages.get(key), setItem: async (key, value) => stages.set(key, value) };
+    const acquireWriter = async () => () => {};
+    const reattached = await measure('compact-remote-only-reattach', async () => {
+      const result = await openPublicationSession({ remoteId: cloudId, api, scope, storage, acquireWriter,
+        source: () => source, compact: { newCloudId: () => assert.fail('Reattach must reuse remote ID') },
+        openStage: id => openMigrationStage({ id, controller: { captureVerifiedScope: () => scope }, storage, acquireWriter }),
+      });
+      assert.equal(result.projectId, cloudId);
+      assert.equal(result.sourceId, sourceId);
+      assert.equal(measured.snapshot().reads, 1);
+      return result;
+    });
+    try {
+      await measure('compact-binding-progress', async () => {
+        assert.equal((await reattached.progress()).next, offset);
+        assert.equal(measured.snapshot().reads, 1);
+      });
+    } finally { await reattached.close(); }
+
     for (const [size, total] of Object.entries(sizes)) {
       const p = 'moc-publication-' + size + '-' + sample;
       const local = await stage(p, total);

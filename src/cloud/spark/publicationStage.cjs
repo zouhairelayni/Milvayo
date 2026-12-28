@@ -2,13 +2,13 @@
 'use strict';
 
 const { id } = require('./model.cjs');
-const { planPublication, compactManifest, compactProfile } = require('./publicationModel.cjs');
+const { planPublication, compactManifest, compactProfile, terminalCommitment, compactId } = require('./publicationModel.cjs');
 const { planMigration } = require('./migrationStage.cjs');
 
 const digest = /^[a-f0-9]{64}$/;
 const active = new Set();
 
-async function preparePublicationStage({ scope, storage, acquireWriter, openStage, projectId, source, resume, recovery, compact }) {
+async function preparePublicationStage({ scope, storage, acquireWriter, openStage, projectId, source, resume, recovery, compact, editable = false }) {
   const key = 'milvayo:spark:publication:' + scope.key + ':' + id(projectId);
   const pointerKey = key + (compact ? ':compact:v1' : ':v1');
   scope.assertCurrent();
@@ -73,17 +73,21 @@ async function preparePublicationStage({ scope, storage, acquireWriter, openStag
       const local = planMigration(archive);
       const cloudId = binding?.cloudId ?? recovery?.projectId ?? compact.newCloudId();
       const manifest = compactManifest(cloudId, plan);
+      const expectedCursor = recovery?.next === plan.rows.length
+        ? terminalCommitment : manifest.segments.get(recovery?.next)?.head;
       if ((binding && (binding.stageId !== local.id || binding.archiveDigest !== archive.checksum ||
           binding.commitment !== manifest.commitment)) ||
           (recovery && (recovery.protocol !== compactProfile || recovery.sourceId !== projectId ||
           recovery.commitment !== manifest.commitment || recovery.total !== plan.rows.length ||
-          !['importing', 'published'].includes(recovery.state)))) {
+          !['importing', 'published'].includes(recovery.state) ||
+          (recovery.state === 'published' && recovery.next !== plan.rows.length) ||
+          !expectedCursor || recovery.cursor !== expectedCursor))) {
         throw Error('Choose the exact original archive for this publication');
       }
       if (!binding?.ready || recovery) {
         const next = { version: 1, protocol: compactProfile, sourceId: projectId, cloudId, stageId: local.id,
           archiveDigest: archive.checksum, migrationId: plan.migrationId, commitment: manifest.commitment };
-        await write(pointerKey, JSON.stringify({ ...next, ready: false }));
+        if (!binding?.ready) await write(pointerKey, JSON.stringify({ ...next, ready: false }));
         const stage = openStage(local.id);
         await stage.stage(local, { repair: Boolean(recovery) });
         scope.assertCurrent();
@@ -100,6 +104,7 @@ async function preparePublicationStage({ scope, storage, acquireWriter, openStag
     const legacy = await read(key);
     let pointer = raw === null || raw === undefined ? null : JSON.parse(raw);
     if (pointer && (pointer.version !== 1 || pointer.projectId !== projectId ||
+        (pointer.editVersion !== undefined && pointer.editVersion !== 1) ||
         !digest.test(pointer.stageId) || !digest.test(pointer.migrationId) || typeof pointer.ready !== 'boolean')) {
       throw Error('Publication recovery pointer is invalid');
     }
@@ -108,6 +113,9 @@ async function preparePublicationStage({ scope, storage, acquireWriter, openStag
     }
     if ((pointer || legacy) && !resume) throw Error('Resume the original staged publication');
     if (!pointer && !legacy && resume && !recovery) throw Error('No staged publication. Recover using the shared project ID and original archive');
+
+    const editVersion = recovery?.editVersion ?? pointer?.editVersion ?? (editable ? 1 : undefined);
+    if (recovery && pointer && recovery.editVersion !== pointer.editVersion) throw Error('Publication mode changed');
 
     let plan;
     // A ready stage is the selected source. The current workspace may have changed.
@@ -129,7 +137,8 @@ async function preparePublicationStage({ scope, storage, acquireWriter, openStag
       if ((pointer && pointer.stageId !== local.id) || (legacy && legacy !== local.id)) {
         throw Error('Choose the exact original archive for this publication');
       }
-      pointer = { version: 1, projectId, stageId: local.id, migrationId: plan.migrationId, ready: false };
+      pointer = { version: 1, projectId, stageId: local.id, migrationId: plan.migrationId, ready: false,
+        ...(editVersion === 1 ? { editVersion } : {}) };
       await write(pointerKey, JSON.stringify(pointer));
       const stage = openStage(local.id);
       await stage.stage(local, { repair: Boolean(recovery) });
@@ -143,19 +152,32 @@ async function preparePublicationStage({ scope, storage, acquireWriter, openStag
     }
 
     handedOff = true;
-    return { plan, close };
+    return { plan: { ...plan, ...(editVersion === 1 ? { editVersion } : {}) }, close };
   } finally {
     if (!handedOff) await close();
   }
 }
 
 async function openPublicationSession({ api, remoteId, compact, ...options }) {
-  const recovery = remoteId ? await api.recovery(remoteId) : options.recovery;
+  options.scope.assertCurrent();
+  const recoveryId = remoteId ?? (compact ? options.recovery?.projectId : undefined);
+  const recovery = recoveryId != null
+    ? await api.recovery(compact ? compactId(recoveryId) : id(recoveryId)) : options.recovery;
+  options.scope.assertCurrent();
   if (recovery?.protocol === compactProfile && !compact) throw Error('Compact publication is disabled');
+  let projectId = recovery?.projectId ?? options.projectId;
+  if (recoveryId && recovery?.projectId !== recoveryId) throw Error('Publication identity differs from the remote attempt');
+  if (compact && recovery) {
+    if (recovery.protocol !== compactProfile) throw Error('Not a compact publication');
+    projectId = id(recovery.sourceId);
+    if (projectId === compactId(recovery.projectId)) throw Error('Distinct cloud project ID required');
+    if (options.projectId != null && options.projectId !== projectId) {
+      throw Error('Choose the exact original archive for this publication');
+    }
+  }
   const draft = await preparePublicationStage({
-    ...options, recovery,
+    ...options, recovery, projectId,
     compact: compact && { ...compact, inspect: api.recovery },
-    projectId: compact ? options.projectId : recovery?.projectId ?? options.projectId,
   });
   try {
     return { ...api.preparePlan(draft.plan), close: draft.close };

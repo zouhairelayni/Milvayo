@@ -53,7 +53,8 @@ function fingerprint(out){
   }
  };
  for(const file of ['App.js','metro.config.js','firestore.indexes.json','storage.rules','database.rules.json',
-  'assets','docs/MILVAYO_892c191_SOURCE_AUDIT_AND_CODEX_PLAN.md'])append(file);
+  'assets','docs/MILVAYO_892c191_SOURCE_AUDIT_AND_CODEX_PLAN.md',
+  'docs/MILVAYO_C3_C4_CORRECTIONS_AND_MOCTEST_PLAN.md','docs/MILVAYO_C4_FINAL_CLOSURE.md'])append(file);
  const inventory=expanded.join('\n');
  fs.writeFileSync(path.join(out,'project-files-v2.txt'),inventory+'\n');
  fs.writeFileSync(path.join(out,'source-fingerprint-v2.txt'),crypto.createHash('sha256').update(inventory).digest('hex')+'\n');

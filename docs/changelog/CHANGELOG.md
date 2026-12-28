@@ -1,3 +1,15 @@
+## Unreleased — C4 editable typed task copies
+
+- Keep a typed task unavailable for editing after a matched review until the existing listener confirms the preview revision. Resolving the match adds no cloud operations.
+
+- Align typed-task Rules and local validation with the export codec for Unicode and length. Keep queued task forms closed until the existing listener confirms the acknowledged revision.
+- Restore compact publication bindings from the remote attempt ID and the exact original archive in the dedicated emulator. Verify source identity and accepted progress before reattaching.
+- Measure bounded exports, direct opening, pagination, exact contention recovery and compact reattachment separately.
+
+- Add an explicit editable-copy choice in Tasks. Edit title, description, status and priority on the authoritative typed task document through the existing scoped journal and conflict review.
+- Retain verified immutable snapshots and provide checksum-verified exports for current editable data. Preserve original import provenance and historical fields.
+- Add separate operation budgets for typed edits, replay, conflicts, offline intent and listener reconnect. Leave time accounting and broader task lifecycle outside this candidate.
+
 ## Unreleased — C3 durable compact publication recovery
 
 - Persist a versioned account-scoped binding before compact reservation. Rebuild the exact commitment during reconnect and original-archive reattachment, and verify authoritative cloud progress before resuming.

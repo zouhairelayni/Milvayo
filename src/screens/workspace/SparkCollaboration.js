@@ -1,5 +1,5 @@
 // /src/screens/workspace/SparkCollaboration.js
-import {useEffect,useRef,useState} from 'react';
+import {Fragment,useEffect,useRef,useState} from 'react';
 import {Share,View} from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as Clipboard from 'expo-clipboard';
@@ -18,6 +18,9 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
   const [name,setName]=useState('');
   const [projects,setProjects]=useState(null);
   const [page,setPage]=useState(null);
+  const [confirmations,setConfirmations]=useState({});
+  const confirmedPage=useRef(null);
+  const pageToken=useRef(null);
   const [current,setCurrent]=useState('');
   const [email,setEmail]=useState('');
   const [link,setLink]=useState('');
@@ -29,6 +32,9 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
   const [task,setTask]=useState(null);
   const [title,setTitle]=useState('');
   const [priority,setPriority]=useState('Medium');
+  const [description,setDescription]=useState('');
+  const [status,setStatus]=useState('Backlog');
+  const [editVersion,setEditVersion]=useState(null);
   const [timePage,setTimePage]=useState(null);
   const [workDate,setWorkDate]=useState(localDay);
   const [hours,setHours]=useState('1');
@@ -80,9 +86,23 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
   }
 
   function listen(active,after=null) {
+    const token=Symbol();
+    pageToken.current=token;
+    confirmedPage.current=null;
+    setConfirmations({});
     setPage(null);
-    active.listenPage(setPage,error=>{
-      if(!mounted.current) return;
+    const isCurrent=()=>mounted.current&&session.current===active&&pageToken.current===token;
+    active.listenPage(next=>{
+      if(!isCurrent()||next.fromCache||next.hasPendingWrites) return;
+      confirmedPage.current=next;
+      setPage(next);
+      setConfirmations(previous=>Object.fromEntries(Object.entries(previous).filter(([id,revision])=>
+        next.rows.some(row=>row.id===id&&row.revision<revision))));
+    },error=>{
+      if(!isCurrent()) return;
+      pageToken.current=null;
+      confirmedPage.current=null;
+      setConfirmations({});
       resetTask();setPage(null);
       setNotice(error.code==='workspace-in-use'?'This project is open in another tab.':
         error.code==='workspace-coordination-unavailable'?'This browser cannot coordinate project edits across tabs.':
@@ -92,6 +112,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
 
   function resetTask(row=null) {
     setTask(row);setTitle(row?.title||'');setPriority(row?.priority||'Medium');
+    setDescription(row?.description??'');setStatus(row?.status??'Backlog');
     setCommentPage(null);setComment('');setTimePage(null);setWorkDate(localDay());setHours('1');setTimeNote('');
   }
 
@@ -100,6 +121,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
     await active.enqueue(intent);
     clear?.();
     if(!mounted.current)return;
+    setPending(active.journal().length);
     setNotice('Saved on this device. Synchronization pending.');
     const result=await active.flushOne();
     if(result.outcome==='review')setNotice('A queued operation needs review. It remains on this device.');
@@ -107,15 +129,39 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
     else setNotice('Shared operation acknowledged. Refresh notes or time to view the current page.');
   }
 
-  async function open(api,id,access=null) {
+  function isCurrentPage(active,token) {
+    return mounted.current&&session.current===active&&pageToken.current===token;
+  }
+
+  function confirmTaskRevision(taskId,revision) {
+    if(!Number.isSafeInteger(revision)||revision<1) return;
+    if(task?.id===taskId) resetTask();
+    const row=confirmedPage.current?.rows.find(item=>item.id===taskId);
+    if(row&&row.revision<revision) {
+      setConfirmations(previous=>({...previous,[taskId]:Math.max(previous[taskId]??0,revision)}));
+    }
+  }
+
+  async function flushQueued(active) {
+    const token=pageToken.current;
+    const intent=editVersion?active.journal()[0]?.intent:null;
+    const result=await active.flushOne();
+    if(!isCurrentPage(active,token)) return null;
+    if(intent&&['write','duplicate'].includes(result.outcome)) {
+      confirmTaskRevision(intent.taskId,result.confirmedRevision);
+    }
+    return result;
+  }
+
+  async function open(api,id,access=null,version) {
     if(session.current) await session.current.close();
     session.current=null;
     if(!mounted.current)return;
     setPage(null);resetTask();setProjectRole(null);setCurrent('');setEmail('');setTarget('');setRole('viewer');setInvite(null);setIssued(null);setShareUrl('');setPending(0);setReview(null);setShared(null);
-    const next=await api.openTaskSync(id);
+    const next=await api.openTaskSync(id,version);
     if(!mounted.current) {await next.close();return;}
     session.current=next;
-    setCurrent(id);setProject(id);setProjectRole(access);
+    setCurrent(id);setProject(id);setProjectRole(access);setEditVersion(version??null);
     listen(next);
   }
 
@@ -123,6 +169,21 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
     if(!session.current || !current || !mounted.current) return;
     await action(api,session.current,current);
   });
+  function pendingFields(row) {
+    if (!row || !editVersion || !pending || !session.current) return null;
+    try {
+      return session.current.journal().reduce((fields, entry) =>
+        entry.intent.taskId === row.id && entry.state !== 'review'
+          ? {...fields,...entry.intent.desired} : fields, null);
+    } catch { return null; }
+  }
+  function waitingForTask(row) {
+    if (!editVersion || !row) return false;
+    if (row.revision < confirmations[row.id]) return true;
+    if (!pending || !session.current) return false;
+    try { return session.current.journal().some(entry=>entry.intent.taskId===row.id); }
+    catch { return true; }
+  }
   const mayEdit=projectRole===null||['owner','manager','contributor'].includes(projectRole);
   const mayComment=mayEdit||projectRole==='commenter';
   const mayModerate=projectRole===null||['owner','manager'].includes(projectRole);
@@ -141,7 +202,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
       setProjects(null);
       setProjects(await api.listProjects());
     })}/>
-    {projects?.rows.map(row=><Button key={row.id} label={row.name} variant="ghost" disabled={busy} onPress={()=>run(api=>open(api,row.id,row.role))}/>)}
+    {projects?.rows.filter(row=>!timeOnly||!row.editVersion).map(row=><Button key={row.id} label={row.name} variant="ghost" disabled={busy} onPress={()=>run(api=>open(api,row.id,row.role,row.editVersion))}/>)}
     {onSnapshot?projects?.snapshots?.map(row=><Button key={row.id}
       label={`${row.name} · ${{published:'Snapshot',importing:'Pending',aborting:'Cancelling',aborted:'Cancelled'}[row.state]}`}
       variant="ghost" disabled={busy} onPress={()=>onSnapshot(row)}/>):null}
@@ -150,7 +211,12 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
     })}/>:null}
     {projects?.rows.length===0&&(!onSnapshot||!projects.snapshots?.length)?<T muted size={13}>No projects on this page</T>:null}
     <Input accessibilityLabel="Demo project ID" placeholder="Demo project ID" value={project} onChangeText={setProject} editable={!busy}/>
-    <Button label="Open demo project" variant="secondary" disabled={busy||!project.trim()} onPress={()=>run(api=>open(api,project.trim()))}/>
+    <Button label="Open demo project" variant="secondary" disabled={busy||!project.trim()} onPress={()=>run(async api=>{
+      const id=project.trim();
+      const row=projects?.rows.find(row=>row.id===id)??await api.openProject(id);
+      if(timeOnly&&row.editVersion)throw Error('Time accounting is unavailable for editable task copies');
+      await open(api,id,row.role,row.editVersion);
+    })}/>
     {!timeOnly&&inviteUrl?<View style={{gap:8}}>
       <Input accessibilityLabel="Invitation link" placeholder="Invitation link" value={link} onChangeText={setLink} editable={!busy}/>
       <Button label="Accept invitation" variant="secondary" disabled={busy||!link.trim()} onPress={()=>run(async api=>{
@@ -163,10 +229,10 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
       <T muted size={13}>{current}</T>
       <T muted size={12}>{projectRole?'Role: '+projectRole:'Permissions verified by Firestore on each operation'}</T>
       {!timeOnly&&(projectRole===null||projectRole==='owner')?<>
-      {inviteUrl?<Input accessibilityLabel="Invite email" placeholder="Invite email" keyboardType="email-address" value={email} onChangeText={setEmail} editable={!busy}/>:null}
+      {!editVersion&&inviteUrl?<Input accessibilityLabel="Invite email" placeholder="Invite email" keyboardType="email-address" value={email} onChangeText={setEmail} editable={!busy}/>:null}
       <Input accessibilityLabel="Member account ID" placeholder="Member account ID" value={target} onChangeText={setTarget} editable={!busy}/>
-      <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{roles.map(value=><Button key={value} label={value[0].toUpperCase()+value.slice(1)} variant={value===role?'primary':'secondary'} disabled={busy} onPress={()=>setRole(value)}/>)}</View>
-      {inviteUrl?<Button label="Create invitation link" variant="secondary" disabled={busy||!email.trim()} onPress={()=>submit(async(api,_active,id)=>{
+      <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{roles.filter(value=>!editVersion||value!=='commenter').map(value=><Button key={value} label={value[0].toUpperCase()+value.slice(1)} variant={value===role?'primary':'secondary'} disabled={busy} onPress={()=>setRole(value)}/>)}</View>
+      {!editVersion&&inviteUrl?<Button label="Create invitation link" variant="secondary" disabled={busy||!email.trim()} onPress={()=>submit(async(api,_active,id)=>{
         const recipient=email.trim().toLowerCase();
         const draft=invite?.email===recipient && invite.role===role ? invite : api.prepareInvitation(id,recipient,role);
         const shareUrl=api.invitationLink(inviteUrl,id,draft.invitationId);
@@ -184,10 +250,10 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
       {invite?<Button label="Revoke last invitation" variant="ghost" disabled={busy} onPress={()=>submit(async(api,_active,id)=>{
         await api.revokeInvitation(id,invite.invitationId);setInvite(null);setShareUrl('');
       })}/>:null}
-      <Button label="Read owner invitations" variant="secondary" disabled={busy} onPress={()=>submit(async(api,_active,id)=>{
+      {!editVersion?<Button label="Read owner invitations" variant="secondary" disabled={busy} onPress={()=>submit(async(api,_active,id)=>{
         setIssued(null);
         setIssued(await api.listInvitations(id));
-      })}/>
+      })}/>:null}
       {issued?<View style={{gap:8}}>
         {issued.rows.length===0?<T muted size={13}>No invitations on this page</T>:null}
         {issued.rows.map(row=><View key={row.id} style={{gap:4}}>
@@ -206,25 +272,39 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
       <Button label="Set member role" variant="secondary" disabled={busy||!target.trim()} onPress={()=>submit(async(api,_active,id)=>{await api.grant(id,target.trim(),role);setNotice('Member role saved.');})}/>
       <Button label="Remove member" variant="ghost" disabled={busy||!target.trim()} onPress={()=>submit(async(api,_active,id)=>{
         const result=await api.grant(id,target.trim(),null);
-        setNotice(result.outcome==='noop'?'This account has no project membership.':'Member access removed. Earlier pending links are invalid.');
+        setNotice(result.outcome==='noop'?'This account has no project membership.':editVersion?'Member access removed.':'Member access removed. Earlier pending links are invalid.');
       })}/>
       </>:null}
       {!page?<T muted size={13}>Waiting for a verified project snapshot</T>:null}
       {page?.rows.length===0?<T muted>No tasks on this page</T>:null}
-      {page?.rows.map(row=><Button key={row.id} label={row.title} variant="ghost" disabled={busy} onPress={()=>resetTask(row)}/>)}
+      {page?.rows.map(row=><Fragment key={row.id}>
+        <Button label={pendingFields(row)?.title??row.title} variant="ghost" disabled={busy||waitingForTask(row)} onPress={()=>resetTask(row)}/>
+        {editVersion&&row.revision<confirmations[row.id]?<T muted size={13}>Waiting for confirmed task</T>:null}
+      </Fragment>)}
       {page?.nextCursor?<Button label="Next task page" variant="ghost" disabled={busy} onPress={()=>{resetTask();listen(session.current,page.nextCursor);}}/>:null}
       {task?<T weight="600">{task.title} · {task.priority}</T>:null}
-      {!timeOnly&&mayEdit&&page?<><Input accessibilityLabel={task?'Edit task title':'New task title'} placeholder={task?'Edit task title':'New task title'} value={title} onChangeText={setTitle} editable={!busy}/>
+      {!timeOnly&&mayEdit&&page&&(!editVersion||(task&&!waitingForTask(task)))?<><Input accessibilityLabel={task?'Edit task title':'New task title'} placeholder={task?'Edit task title':'New task title'} value={title} onChangeText={setTitle} editable={!busy}/>
       <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{['Low','Medium','High','Critical'].map(value=><Button key={value} label={value} variant={priority===value?'primary':'secondary'} disabled={busy} onPress={()=>setPriority(value)}/>)}</View>
+      {task&&editVersion?<><Input accessibilityLabel="Task description" placeholder="Task description" multiline
+        value={description} onChangeText={setDescription} maxLength={12000} editable={!busy}/>
+      <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{['Backlog','In progress','Validation','Done'].map(value=><Button
+        key={value} label={value} variant={status===value?'primary':'secondary'} disabled={busy} onPress={()=>setStatus(value)}/>)}</View></>:null}
       {task?<Button label="Save task" disabled={busy||!title.trim()||title.trim().length>240} onPress={()=>submit(async(_api,active)=>{
-        const intent=makeIntent(task,uid,Crypto.randomUUID(),{title:title.trim(),priority});
-        await queueAndSend(active,intent,()=>resetTask());
+        const savedTitle=editVersion&&title===task.title?title:title.trim();
+        const intent=makeIntent(task,uid,Crypto.randomUUID(),{title:savedTitle,priority,...(editVersion?{description,status}:{})});
+        if(!intent) return;
+        if(editVersion) {
+          await active.enqueue(intent);
+          if(!mounted.current||session.current!==active) return;
+          resetTask();
+          setNotice('Saved on this device. Sync the queued edit when ready.');
+        } else await queueAndSend(active,intent,()=>resetTask());
       })}/>:<Button label="Create task" disabled={busy||!title.trim()||title.trim().length>240} onPress={()=>submit(async(_api,active,id)=>{
         const intent=makeCreateIntent(id,Crypto.randomUUID(),uid,title.trim(),priority,Crypto.randomUUID());
         await queueAndSend(active,intent,()=>resetTask());
       })}/>}
       </>:null}
-      {task&&!timeOnly?<View style={{gap:8}}>
+      {task&&!timeOnly&&!editVersion?<View style={{gap:8}}>
         <Button label={commentPage?'Refresh comments':'Read comments'} variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
           setCommentPage(await active.listComments(task.id));
         })}/>
@@ -250,7 +330,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
           await queueAndSend(active,makeCommentIntent(id,task.id,uid,Crypto.randomUUID(),comment.trim()),()=>setComment(''));
         })}/></>:null}
       </View>:null}
-      {task?<View style={{gap:8}}>
+      {task&&!editVersion?<View style={{gap:8}}>
         <T weight="600">Shared time entries</T>
         <T muted size={12}>Only this task’s loaded page is shown. Rates are captured at first successful synchronization and are readable by project members. Local cost totals are unchanged.</T>
         <Button label={timePage?'Refresh time entries':'Read time entries'} variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
@@ -292,11 +372,18 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
           setShared(await active.previewReview());
         })}/>:null}
         {shared?.shared&&shared.kind!=='create'&&['conflict','needs-review'].includes(shared.error)?<Button label="Reapply queued edit" disabled={busy} onPress={()=>submit(async(_api,active)=>{
-          const result=await active.rebaseReview(shared.mutationId,Crypto.randomUUID());
+          const token=pageToken.current;
+          const {mutationId,taskId}=review.intent;
+          if(shared.mutationId!==mutationId) return;
+          const result=await active.rebaseReview(mutationId,Crypto.randomUUID());
+          if(!isCurrentPage(active,token)) return;
           setShared(null);
+          if(editVersion&&result.outcome==='matched'&&result.taskId===taskId) {
+            confirmTaskRevision(taskId,result.confirmedRevision);
+          }
           if(result.outcome==='queued') {
-            const sent=await active.flushOne();
-            if(sent.outcome==='review') setNotice('The task changed again. Review the new shared values.');
+            const sent=await flushQueued(active);
+            if(sent?.outcome==='review') setNotice('The task changed again. Review the new shared values.');
           }
         })}/>:null}
         <Button label="Discard queued edit" variant="danger" disabled={busy} onPress={()=>submit(async(_api,active)=>{
@@ -304,9 +391,9 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot}) {
           setShared(null);
         })}/>
       </View>:null}
-      {pending>0&&!review?<Button label={`Retry queued edits (${pending})`} variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
-        const result=await active.flushOne();
-        if(result.outcome==='review') setNotice('A queued edit needs review. The original edit remains on this device.');
+      {pending>0&&!review?<Button label={`${editVersion?'Sync':'Retry'} queued edits (${pending})`} variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
+        const result=await flushQueued(active);
+        if(result?.outcome==='review') setNotice('A queued edit needs review. The original edit remains on this device.');
       })}/>:null}
     </View>:null}
     {notice?<T accessibilityRole="alert" size={13}>{notice}</T>:null}

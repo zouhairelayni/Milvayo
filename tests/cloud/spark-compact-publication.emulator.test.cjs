@@ -76,8 +76,8 @@ test('compact snapshot Rules bind the declared sequence, reject invalid writes a
     },
   } });
   const acquireWriter = async () => () => {};
-  const open = (options = {}) => openPublicationSession({
-    api: attemptApi, scope: attemptScope, storage, acquireWriter, projectId: plan.projectId,
+  const open = ({ projectId = plan.projectId, ...options } = {}) => openPublicationSession({
+    api: attemptApi, scope: attemptScope, storage, acquireWriter, ...(projectId === null ? {} : { projectId }),
     source: () => source, openStage: id => openMigrationStage({
       controller: { captureVerifiedScope: () => attemptScope }, storage, acquireWriter, id,
     }), compact: { newCloudId: () => { sequence++; return 'p3-' + randomUUID(); } }, ...options,
@@ -106,9 +106,37 @@ test('compact snapshot Rules bind the declared sequence, reject invalid writes a
   })] });
   await assert.rejects(open({ resume: true, remoteId: firstId, source: () => wrong }), /exact original/);
   files.clear(); // Reinstall. Cloud inspection and verified original archive are sufficient.
-  durable = await open({ resume: true, remoteId: firstId });
+  await assert.rejects(open({ projectId: 'wrong-source', remoteId: firstId }), /exact original/);
+  await assert.rejects(open({ projectId: null, remoteId: firstId, api: owner.api }));
+  await assert.rejects(open({ projectId: null, remoteId: firstId, api: unverified.api }));
+  await assert.rejects(open({ projectId: null, remoteId: '' }), /cloud project ID/);
+  for (const change of [
+    { projectId: 'p3-' + randomUUID() }, { sourceId: firstId }, { protocol: 2 },
+    { next: offset + 1 }, { cursor: '0'.repeat(64) }, { state: 'aborted' },
+  ]) {
+    const api = { ...attemptApi, recovery: async remote =>
+      ({ ...await attemptApi.recovery(remote), ...change }) };
+    await assert.rejects(open({ projectId: null, remoteId: firstId, api }));
+    assert.equal(files.size, 0);
+  }
+  await assert.rejects(open({ projectId: null, remoteId: firstId, api: {
+    ...attemptApi, recovery: async remote => {
+      const info = await attemptApi.recovery(remote);
+      current = false;
+      return info;
+    },
+  } }), /Account changed/);
+  current = true;
+  await assert.rejects(open({ projectId: null, remoteId: firstId, compact: undefined }), /disabled/);
+  assert.equal(files.size, 0);
+  durable = await open({ projectId: null, resume: true, remoteId: firstId,
+    compact: { newCloudId: () => assert.fail('Recovery must not allocate a cloud ID') } });
   assert.equal(durable.projectId, firstId);
+  assert.equal(durable.sourceId, plan.projectId);
   assert.equal((await durable.progress()).next, offset);
+  const binding = JSON.parse([...files.entries()].find(([key]) => key.endsWith(':compact:v1'))[1]);
+  assert.equal(binding.ready, true);
+  assert.equal(binding.commitment, (await durableOwner.reader.recovery(firstId)).commitment);
   await durable.close();
   assert.equal(sequence, 1);
   await assert.rejects(open({ compact: { newAttempt: true } }), /Cancel the existing/);
@@ -120,7 +148,20 @@ test('compact snapshot Rules bind the declared sequence, reject invalid writes a
   assert.notEqual(durable.projectId, firstId);
   assert.equal((await durableOwner.reader.recovery(firstId)).state, 'aborted');
   assert.equal(sequence, 2);
+  const replacementId = durable.projectId;
+  await durable.begin();
+  const replacementOffset = (await durable.appendChunk(0)).next;
   await durable.close();
+  files.clear();
+  durable = await open({ projectId: null, remoteId: replacementId,
+    compact: { newCloudId: () => assert.fail('Reinstall must reuse the replacement ID') } });
+  try {
+    const progress = await durable.progress();
+    assert.equal(progress.next, replacementOffset);
+    for (let next = progress.next; next < durable.total;) next = (await durable.appendChunk(next)).next;
+    assert.equal((await durable.publish()).outcome, 'write');
+  } finally { await durable.close(); }
+  assert.deepEqual(await durableOwner.reader.exportProject(replacementId), source);
 
   await assert.rejects((await unverified.api.prepareCompact(stage, 'p3-' + randomUUID())).begin());
   assert.equal((await session.begin()).next, 0);

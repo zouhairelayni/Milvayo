@@ -157,7 +157,8 @@ service cloud.firestore {
     function importStart(p, pid) {
       return signedIn() && validId(pid) && p.protocol == 2 && p.id == pid &&
         p.keys().hasOnly(['protocol', 'id', 'ownerUid', 'memberUids', 'roles', 'name',
-          'state', 'migrationId', 'manifest', 'next']) &&
+          'state', 'migrationId', 'manifest', 'next', 'editVersion']) &&
+        (!('editVersion' in p) || (p.editVersion is int && p.editVersion == 1)) &&
         p.ownerUid == request.auth.uid && p.memberUids == [request.auth.uid] && p.roles == {} &&
         validTitle(p.name) && p.state == 'importing' && p.next is int && p.next == 0 &&
         p.migrationId is string && p.migrationId.matches('^[a-f0-9]{64}$') &&
@@ -197,7 +198,8 @@ service cloud.firestore {
           legacyCleanup(pid, before, after)) ||
          (before.state == 'aborting' && after.state == 'aborted' && diff.hasOnly(['state']) && before.next == 0) ||
          (before.state == 'published' && diff.hasOnly(['roles', 'memberUids']) &&
-          memberShape(after) && after.roles.values().hasOnly(['viewer'])));
+          memberShape(after) && after.roles.values().hasOnly(
+            before.get('editVersion', 0) == 1 ? ['viewer', 'contributor', 'manager'] : ['viewer'])));
     }
     // Protocol 3 uses the same projectRecords collection with an immutable
     // ordinal. The root holds at most one three-key witness. Keep new writes
@@ -334,6 +336,44 @@ service cloud.firestore {
          (before.protocol == 3 && resource.data.ordinal >= after.next && resource.data.ordinal < before.next &&
           key == after.keys[resource.data.ordinal - after.next]));
     }
+    // A published protocol-2 copy may opt in at creation to task edit schema 1.
+    // All canonical identity and historical task fields remain immutable.
+    function typedEditField(field, old, next, mutation) {
+      return !(field in mutation.patch) ||
+        (old[field] == mutation.before[field] && next[field] == mutation.patch[field]);
+    }
+    // Count JavaScript UTF-16 units independently of Rules' string size metric.
+    function typedText(value, max) {
+      return value is string &&
+        value.replace('[\\x{10000}-\\x{10FFFF}]', 'aa').replace('[^\\x{0000}-\\x{007F}]', 'a').size() <= max;
+    }
+    function typedTitle(value) {
+      return typedText(value, 240) &&
+        value.matches('(?s).*[^\\x{0009}-\\x{000D}\\x{0020}\\x{00A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}].*');
+    }
+    function typedTaskEdit(p, key, old, next) {
+      let edit = next.edit;
+      let previous = old.get('edit', {'revision': 1, 'id': ''});
+      let fields = next.data.diff(old.data).affectedKeys();
+      return signedIn() && p.protocol == 2 && p.get('editVersion', 0) == 1 && p.state == 'published' &&
+        (owner(p) || (isMember(p) && p.roles.get(request.auth.uid, '') in ['contributor', 'manager'])) &&
+        old.kind == 'task' && old.key == key && key == 'task-' + old.data.id &&
+        next.diff(old).affectedKeys().hasOnly(['data', 'edit']) &&
+        fields.size() > 0 && fields.hasOnly(['title', 'description', 'status', 'priority']) &&
+        typedTitle(next.data.title) && typedText(next.data.description, 12000) &&
+        next.data.status in ['Backlog', 'In progress', 'Validation', 'Done'] && validPriority(next.data.priority) &&
+        edit is map && edit.keys().hasOnly(['version', 'revision', 'actor', 'id', 'baseRevision', 'before', 'patch']) &&
+        edit.version is int && edit.version == 1 && edit.revision is int &&
+        edit.revision == previous.revision + 1 && edit.revision <= 9007199254740991 &&
+        edit.baseRevision is int && edit.baseRevision >= 1 && edit.baseRevision <= previous.revision &&
+        edit.actor == request.auth.uid && validId(edit.id) && edit.id != previous.id &&
+        edit.before is map && edit.patch is map &&
+        edit.before.keys().toSet() == fields && edit.patch.keys().toSet() == fields &&
+        typedEditField('title', old.data, next.data, edit) &&
+        typedEditField('description', old.data, next.data, edit) &&
+        typedEditField('status', old.data, next.data, edit) &&
+        typedEditField('priority', old.data, next.data, edit);
+    }
     match /sparkProjects/{pid} {
       // Query discovery must include array-contains(request.auth.uid).
       allow get: if isMember(resource.data);
@@ -353,6 +393,7 @@ service cloud.firestore {
         allow get: if importRead(project(pid));
         allow list: if request.query.limit <= 100 && importRead(project(pid));
         allow create: if appendImportRecord(pid, key);
+        allow update: if typedTaskEdit(project(pid), key, resource.data, request.resource.data);
         allow delete: if removeImportRecord(pid, key);
       }
       match /invitations/{iid} {

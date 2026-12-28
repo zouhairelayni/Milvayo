@@ -35,6 +35,7 @@ export function openSparkCollaboration(expectedUid) {
   return {
     createProject:bind(pilot.createProject),
     listProjects:bind(pilot.listProjects),
+    openProject:bind(pilot.openProject),
     grant:bind(pilot.grant),
     sendInvitation:bind(pilot.sendInvitation),
     acceptInvitation:bind(pilot.acceptInvitation),
@@ -44,9 +45,9 @@ export function openSparkCollaboration(expectedUid) {
       scope.assertCurrent();
       return prepareInvitation(pid,email,role,{crypto:Crypto});
     },
-    openTaskSync:async pid=>{
+    openTaskSync:async (pid,editVersion)=>{
       scope.assertCurrent();
-      const session=await openTaskSync({controller,db:firestore,sdk,storage:AsyncStorage,projectId:pid,acquireWriter:acquireLocalWriter});
+      const session=await openTaskSync({controller,db:firestore,sdk,storage:AsyncStorage,projectId:pid,acquireWriter:acquireLocalWriter,editVersion});
       try{scope.assertCurrent();return session;}
       catch(error){await session.close();throw error;}
     },
@@ -76,7 +77,7 @@ export function inspectSparkPublication(project) {
 
 const {openPublicationSession}=require('./publicationStage.cjs');
 
-export async function prepareSparkPublication(project, expectedUid, {resume=false,recovery,archive}={}) {
+export async function prepareSparkPublication(project, expectedUid, {resume=false,recovery,archive,editable=false}={}) {
   const {controller,emulator}=getSparkAccount();
   if(!controller||!emulator) throw Error('Shared publication requires the Spark demo emulators');
   const scope=controller.captureVerifiedScope();
@@ -85,7 +86,7 @@ export async function prepareSparkPublication(project, expectedUid, {resume=fals
   return openPublicationSession({
     api, scope, storage:AsyncStorage, acquireWriter:acquireLocalWriter,
     openStage:id=>openMigrationStage({controller,storage:AsyncStorage,acquireWriter:acquireLocalWriter,id}),
-    projectId:project?.id??recovery?.projectId, resume, recovery,
+    projectId:project?.id??recovery?.projectId, resume, recovery, editable,
     source:()=>archive??migrationSourceFromWorkspace({projects:[project]}),
   });
 }

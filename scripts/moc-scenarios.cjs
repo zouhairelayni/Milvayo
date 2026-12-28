@@ -19,7 +19,7 @@ function meter(sdk){
   }
  }
  // Fail closed if the pilot starts using an unmetered SDK operation.
- const proxy=Object.fromEntries(['doc','collection','documentId','orderBy','limit','query','serverTimestamp','Timestamp','arrayUnion','increment','startAt','startAfter','where'].map(k=>[k,sdk[k]]));
+ const proxy=Object.fromEntries(['doc','collection','documentId','orderBy','limit','query','serverTimestamp','Timestamp','arrayUnion','increment','startAt','startAfter','endAt','where'].map(k=>[k,sdk[k]]));
  const upload=v=>{counters.uploadPayloadBytes+=bytes(v);rootBytes(v);};
  const read=s=>{counters.reads++;if(s.exists()){const data=s.data();counters.downloadPayloadBytes+=bytes(data);rootBytes(data);}return s;};
  proxy.getDocFromServer=async ref=>read(await request(()=>sdk.getDocFromServer(ref)));
