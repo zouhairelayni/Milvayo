@@ -24,3 +24,92 @@ test('resize preview and commit use identical absolute coordinates for group chi
 test('arbitrary imported IDs are safe geometry keys and release packets contain only affected objects',()=>{
  const {transformCommand}=require('../../src/canvas/transform.cjs'),{movingIds}=require('../../src/canvas/interaction.cjs'),objects=['__proto__','constructor','other'].map((id,i)=>({id,type:'note',x:i*100,y:0,width:80,height:64}));const state=beginTransform(null,objects,0,'move',['__proto__']);assert.deepEqual(movingIds(objects,['constructor']),['constructor']);assert.equal(Object.keys(transformCommand(state).base).length,1);assert.equal(previewBox(objects[0],{...state,dx:10,dy:20}).x,10);
 });
+
+test('a pending shared receipt survives listener delivery and ignores an earlier operation result',()=>{
+ const a={id:'a',type:'note',x:0,y:0,width:100,height:80};
+ const gesture={...beginTransform(null,[a],1,'move',['a']),dx:45,pending:true,persisting:true};
+ const projected=previewBox(a,gesture);
+ const awaiting=reconcileGeometry(gesture,[projected],2);
+ assert.equal(awaiting.kind,'move');
+ assert.equal(previewBox(a,awaiting).x,45);
+ const rejected=acknowledgeTransform(awaiting,gesture.operation,2,false);
+ assert.equal(previewBox(a,rejected).x,0);
+ const accepted=acknowledgeTransform(awaiting,gesture.operation,2,true);
+ assert.equal(reconcileGeometry(accepted,[projected],2).kind,'settled');
+ const next=beginTransform(accepted,[projected],2,'move',['a']);
+ assert.equal(acknowledgeTransform(next,gesture.operation,2,false),next);
+});
+
+test('Web and native surfaces hold shared release previews until the journal receipt settles',async()=>{
+ const {load}=require('../helpers/diagram-harness.cjs');
+ const {lifecycleHarness}=require('../helpers/lifecycle-harness.cjs');
+ const svg=new Proxy({},{get:(_,key)=>key==='__esModule'?true:key});
+ const cell=value=>({value,get(){return this.value;},set(next){this.value=next;}});
+ for(const platform of ['web','native'])for(const accepted of [true,false]){
+  const h=lifecycleHarness(),events=new Map();
+  const object={id:'a',type:'note',x:0,y:0,width:180,height:120,zIndex:0};
+  const initialPose={x:0,y:0,scale:1},drag={current:null,...cell(null)};
+  const node={getBoundingClientRect:()=>({left:0,top:0}),querySelector:()=>null,
+   addEventListener:(name,fn)=>events.set(name,fn),removeEventListener:name=>events.delete(name)};
+  const hooks={...h.hooks,useLayoutEffect:(fn,deps)=>h.hooks.useLayoutEffect(fn,deps)};
+  const mock={
+   react:hooks,'react-native':{View:'View'},'react-native-svg':svg,
+   './CanvasDrawing':{__esModule:true,default:'Drawing'},
+   '../ui/theme/theme':{useTheme:()=>({c:{}})},
+   '../diagnostics/monitor':{diagnosticMonitor:{recordAction(){}}},
+   '../governance/DiagramSvg':{__esModule:true,default:'DiagramSvg'},
+   'react-native-reanimated':{__esModule:true,default:{createAnimatedComponent:value=>value},
+    useAnimatedProps:fn=>fn,useAnimatedReaction(){},useFrameCallback(){},useSharedValue:value=>hooks.useRef(cell(value)).current},
+   'react-native-worklets':{scheduleOnRN:(fn,...args)=>fn(...args),scheduleOnUI:fn=>fn()},
+   'react-native-gesture-handler':{GestureDetector:'Detector',usePanGesture:config=>{events.set('pan',config);return config;},
+    useTapGesture:config=>config,usePinchGesture:config=>config,useExclusiveGestures:()=>null,useSimultaneousGestures:()=>null},
+  };
+  const Surface=load('src/canvas/CanvasSurface.'+platform+'.js',mock,[],{CSS:{escape:value=>value},setTimeout,clearTimeout}).default;
+  let resolve,started,submissions=0;
+  const persistence=new Promise(done=>{resolve=done;});
+  const props={board:{id:'b',revision:1,objects:[object],connectors:[]},mode:'select',
+   camera:{pose:cell(initialPose),drag},initialPose,request:0,selected:[],viewport:{width:400,height:300},
+   onSelect(){},onPose(){},onTransformStart(operation){started=operation;},
+   onMove(_ids,_dx,_dy,gesture){assert.equal(gesture.operation,started);submissions++;return {mutationId:'move',persistence};}};
+  function render(board=props.board){
+   if(platform==='native')return h.render(Surface,{...props,board});
+   return h.render(value=>{
+    const tree=Surface(value);
+    function bind(element){
+     if(!element?.props)return;
+     const ref=element.props.ref;
+     if(ref&&element.type==='View')ref.current=node;
+     for(const child of [element.props.children].flat(Infinity))bind(child);
+    }
+    bind(tree);
+    return tree;
+   },{...props,board});
+  }
+  render();
+  if(platform==='native'){
+   const pan=events.get('pan');
+   pan.onActivate({x:40,y:40,translationX:0,translationY:0});
+   pan.onUpdate({translationX:25,translationY:10,numberOfPointers:1});
+   assert.equal(submissions,0);
+   pan.onFinalize({});
+  }else{
+   const pointer=(type,x,y)=>events.get(type)({type,clientX:x,clientY:y,pointerId:1,button:0,pointerType:'mouse',preventDefault(){}});
+   pointer('pointerdown',40,40);
+   pointer('pointermove',65,50);
+   assert.equal(submissions,0);
+   pointer('pointerup',65,50);
+  }
+  const state=()=>platform==='native'?drag.value:drag.current;
+  assert.equal(submissions,1,platform);
+  assert.equal(state().persisting,true);
+  assert.equal(previewBox(object,state()).x,25);
+  resolve({accepted,revision:2});
+  await persistence;
+  assert.equal(state().persisting??false,false);
+  const canonical={...object,x:accepted?25:0,y:accepted?10:0};
+  render({...props.board,revision:2,objects:[canonical]});
+  assert.equal(state().kind,'settled');
+  assert.equal(previewBox(canonical,state()).x,canonical.x);
+  h.unmount();
+ }
+});

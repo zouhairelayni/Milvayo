@@ -1,3 +1,13 @@
+## Unreleased — C6 shared Canvas candidate
+
+- Add a demo-only shared board library and an adapter to the existing Canvas editor. Shared commands use independent typed rows and the scoped outbox.
+- Add private Canvas import attempts, original-archive reattachment, bounded cleanup and checksum-verified export. Preserve the local board format and local creation, editing and backup flows.
+- Add Canvas operation-cost scenarios and retain the 141 prior budgets. The frozen candidate passed MTEST and all 211 operation-cost budgets. Independent review and interactive device acceptance remain pending.
+
+- Require each live task generation during atomic Canvas frame changes and retain the original editing basis through submission.
+- Persist Canvas header intents in the scoped outbox. Recover board creation by its reserved ID, acknowledge shared gestures after local persistence, and protect drafts when verified access is lost.
+- Verify the corrected candidate with zero MTEST failures and all 218 MOCTEST budgets passing. Preserve all 211 existing definitions.
+
 ## Development checkpoint — 2026-12-28
 
 - Keep the shared sheet open while a stale draft is unsaved or being retained. Copying keeps the original draft available, and a successful local save or explicit discard allows dismissal.

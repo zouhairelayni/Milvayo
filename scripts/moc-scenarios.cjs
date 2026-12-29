@@ -9,7 +9,7 @@ const {createAccountController}=require('../src/cloud/auth/controller.cjs');
 const bytes=v=>v==null?0:Buffer.byteLength(JSON.stringify(v));
 const fields=['reads','writeAttempts','writes','deletes','transactionAttempts','retries','listenerStarts','listenerStops','peakListeners','listenerEvents','listenerDocs','listenerChanges','uploadPayloadBytes','downloadPayloadBytes','authCalls','queryRequests','queryResultDocs','emptyQueries','deniedRequests','rootPayloadBytes'];
 const blank=()=>Object.fromEntries(fields.map(k=>[k,0]));
-function meter(sdk){
+function meter(sdk,{recordWrite}={}){
  let counters=blank(), activeListeners=0;
  async function request(run){
   try{return await run();}
@@ -33,18 +33,18 @@ function meter(sdk){
   for(const doc of result.docs)read(doc);
   return result;
  };
- proxy.setDoc=async(ref,data)=>{counters.writeAttempts++;upload(data);await request(()=>sdk.setDoc(ref,data));counters.writes++;};
- proxy.runTransaction=async(db,fn)=>{
+ proxy.setDoc=async(ref,data)=>{recordWrite?.(ref);counters.writeAttempts++;upload(data);await request(()=>sdk.setDoc(ref,data));counters.writes++;};
+ proxy.runTransaction=async(db,fn,options)=>{
   let attempts=0,lastWrites=0,lastDeletes=0;
   const result=await request(()=>sdk.runTransaction(db,async tx=>{
    counters.transactionAttempts++;if(attempts++)counters.retries++;
    lastWrites=0;lastDeletes=0;
    const wrap={get:async ref=>read(await tx.get(ref)),
-    set(ref,data){counters.writeAttempts++;lastWrites++;upload(data);return tx.set(ref,data);},
-    update(ref,data){counters.writeAttempts++;lastWrites++;upload(data);return tx.update(ref,data);},
-    delete(ref){lastDeletes++;return tx.delete(ref);}};
+    set(ref,data){recordWrite?.(ref);counters.writeAttempts++;lastWrites++;upload(data);return tx.set(ref,data);},
+    update(ref,data){recordWrite?.(ref);counters.writeAttempts++;lastWrites++;upload(data);return tx.update(ref,data);},
+    delete(ref){recordWrite?.(ref);lastDeletes++;return tx.delete(ref);}};
    return fn(wrap);
-  }));
+  },options));
   counters.writes+=lastWrites;counters.deletes+=lastDeletes;
   return result;
  };

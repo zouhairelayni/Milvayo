@@ -39,6 +39,17 @@
     { "collectionGroup": "sparkProjects", "fieldPath": "cursor", "indexes": [] },
     { "collectionGroup": "sparkProjects", "fieldPath": "keys", "indexes": [] },
     { "collectionGroup": "sparkProjects", "fieldPath": "manifest", "indexes": [] },
-    { "collectionGroup": "sparkProjects", "fieldPath": "next", "indexes": [] }
+    { "collectionGroup": "sparkProjects", "fieldPath": "next", "indexes": [] },
+    { "collectionGroup": "canvasBoards", "fieldPath": "lastMutation", "indexes": [] },
+    { "collectionGroup": "canvasBoards", "fieldPath": "lifecycle", "indexes": [] },
+    { "collectionGroup": "canvasBoards", "fieldPath": "createdAt", "indexes": [] },
+    { "collectionGroup": "canvasBoards", "fieldPath": "updatedAt", "indexes": [] },
+    { "collectionGroup": "canvasBoards", "fieldPath": "title", "indexes": [] },
+    { "collectionGroup": "canvasRows", "fieldPath": "data", "indexes": [] },
+    { "collectionGroup": "canvasRows", "fieldPath": "lastMutation", "indexes": [] },
+    { "collectionGroup": "canvasRows", "fieldPath": "lifecycle", "indexes": [] },
+    { "collectionGroup": "canvasRows", "fieldPath": "createdAt", "indexes": [] },
+    { "collectionGroup": "canvasRows", "fieldPath": "updatedAt", "indexes": [] },
+    { "collectionGroup": "canvasRows", "fieldPath": "resolvedAt", "indexes": [] }
   ]
 }

@@ -434,6 +434,550 @@ service cloud.firestore {
         typedEditField('status', old.data, next.data, edit) &&
         typedEditField('priority', old.data, next.data, edit);
     }
+    // Shared Canvas headers and independent typed content use the project ACL.
+    function canvasEligible(p) {
+      return (p.protocol == 1 && p.state == 'active') || editableRoot(p);
+    }
+    function canvasEditor(p) {
+      return owner(p) || p.roles.get(request.auth.uid, '') in ['contributor', 'manager'];
+    }
+    function canvasCommenter(p) {
+      return canvasEditor(p) || p.roles.get(request.auth.uid, '') == 'commenter';
+    }
+    function canvasBoardPath(pid, bid) {
+      return /databases/$(database)/documents/sparkProjects/$(pid)/canvasBoards/$(bid);
+    }
+    function canvasRowPath(pid, bid, key) {
+      return /databases/$(database)/documents/sparkProjects/$(pid)/canvasBoards/$(bid)/canvasRows/$(key);
+    }
+    function canvasReadable(p, b) {
+      return canvasEligible(p) && isMember(p) && b.state == 'published';
+    }
+    function canvasText(value, max) {
+      return typedText(value, max) &&
+        !value.matches('(?s).*[\\x{0000}-\\x{0008}\\x{000B}\\x{000C}\\x{000E}-\\x{001F}\\x{007F}-\\x{009F}].*');
+    }
+    function canvasNumber(value, min, max) {
+      return value is number && value >= min && value <= max;
+    }
+    function canvasColor(value) {
+      return value is string && (value == '' || value.matches('^#[a-fA-F0-9]{6}$'));
+    }
+    function canvasReceipt(n, base, boardEpoch, rowEpoch) {
+      let m = n.lastMutation;
+      return m is map &&
+        m.keys().hasOnly(['id','actor','baseRevision','projectEpoch','boardEpoch','rowEpoch','action','references']) &&
+        validId(m.id) && m.actor == request.auth.uid && m.baseRevision is int && m.baseRevision == base &&
+        n.revision is int && n.revision == base + 1 && n.revision <= 9007199254740991 &&
+        m.rowEpoch is int && m.rowEpoch == rowEpoch &&
+        n.projectEpoch is int && m.projectEpoch is int && n.projectEpoch == m.projectEpoch &&
+        m.boardEpoch is int && m.boardEpoch == boardEpoch &&
+        m.references is map && m.references.size() <= 3 && n.updatedAt == request.time;
+    }
+    function canvasHeader(n, pid, bid) {
+      return n.keys().hasOnly(['canvasVersion','id','projectId','title','creatorUid','createdAt','updatedAt',
+        'revision','lifecycle','lastMutation','projectEpoch','state','manifest']) &&
+        n.canvasVersion is int && n.canvasVersion == 1 && n.id == bid && validId(bid) && n.projectId == pid &&
+        validId(n.creatorUid) && n.createdAt is timestamp &&
+        n.state in ['published','staging','cancelling','cancelled'] && canvasText(n.title, 180) && typedTitle(n.title);
+    }
+    function canvasHeaderWrite(pid, bid, p) {
+      let n = request.resource.data;
+      let o = resource == null ? null : resource.data;
+      let epoch = o == null ? 0 : lifecycleEpoch(o);
+      return canvasEligible(p) && isMember(p) && canvasEditor(p) && projectFence(pid, p, n) &&
+        canvasHeader(n, pid, bid) && n.state == 'published' && canvasReceipt(n, o == null ? 0 : o.revision, epoch, epoch) &&
+        n.lastMutation.references.size() == 0 &&
+        (o == null ? !('manifest' in n) && n.lastMutation.action == 'create' && n.creatorUid == request.auth.uid &&
+          n.createdAt == request.time && !('lifecycle' in n) :
+          n.lastMutation.id != o.lastMutation.id &&
+          n.diff(o).affectedKeys().hasOnly(['title','revision','lifecycle','lastMutation','projectEpoch','updatedAt']) &&
+          (n.lastMutation.action == 'patch' ? live(o) &&
+            n.diff(o).affectedKeys().hasOnly(['title','revision','lastMutation','projectEpoch','updatedAt']) :
+            taskModerator(p) && n.title == o.title &&
+            n.lastMutation.action == (live(o) ? 'archive' : 'restore') &&
+            lifecycleChange(o, n, o.revision) && n.lifecycle.operationId == n.lastMutation.id));
+    }
+    function canvasObject(d) {
+      let linked = d.type == 'linked';
+      return d.keys().hasOnly(linked ?
+          ['type','x','y','width','height','zIndex','locked','groupId','members','text','color','payload','sourceType','sourceMode','sourceId'] :
+          ['type','x','y','width','height','zIndex','locked','groupId','members','text','color','payload']) &&
+        d.type in ['note','text','shape','card','frame','diagram','linked','draw'] &&
+        canvasNumber(d.x,-1000000,1000000) && canvasNumber(d.y,-1000000,1000000) &&
+        canvasNumber(d.width,40,20000) && canvasNumber(d.height,32,20000) &&
+        d.zIndex is int && canvasNumber(d.zIndex,-1000000000,1000000000) && d.locked is bool &&
+        d.members is list && d.members.size() <= 3 && d.members.size() == d.members.toSet().size() &&
+        (d.type == 'frame' ? d.groupId == '' : d.members.size() == 0 && (d.groupId == '' || validId(d.groupId))) &&
+        canvasText(d.text,12000) && canvasColor(d.color) && typedText(d.payload,12000) &&
+        (linked ? validId(d.sourceId) &&
+          (d.sourceMode == 'snapshot' && d.sourceType in ['task','project','wbs','risk','stakeholder','document','roadmap','sprint','taskDiagram'] ||
+            d.sourceMode == 'live' && d.sourceType in ['task','project'] && d.payload == '{}') :
+          d.type in ['draw','diagram'] || d.payload == '');
+    }
+    function canvasData(n) {
+      let d = n.data;
+      return d is map && (n.kind == 'object' ? canvasObject(d) :
+        n.kind == 'connector' ? d.keys().hasOnly(['from','to','label','style','arrow','color']) &&
+          validId(d.from) && validId(d.to) && d.from != d.to && canvasText(d.label,200) &&
+          d.style in ['curve','straight','elbow'] && d.arrow is bool && canvasColor(d.color) :
+        n.kind == 'thread' ? d.keys().hasOnly(['objectId','x','y','resolved']) &&
+          (d.objectId == '' || validId(d.objectId)) && canvasNumber(d.x,-1000000,1000000) &&
+          canvasNumber(d.y,-1000000,1000000) && d.resolved is bool &&
+          (d.resolved ? n.resolvedAt is timestamp : n.resolvedAt == null) :
+        n.kind == 'message' && d.keys().hasOnly(['threadId','text','authorUid']) &&
+          validId(d.threadId) && canvasText(d.text,4000) && d.text.matches('(?s).*[^\\x{0009}-\\x{000D}\\x{0020}].*'));
+    }
+    function canvasReference(path, epoch, create) {
+      let after = getAfter(path).data;
+      let before = !create || exists(path) ? get(path).data : null;
+      return epoch is int && epoch == lifecycleEpoch(after) && live(after) &&
+        (before != null ? epoch == lifecycleEpoch(before) :
+          create && epoch == 0 && after.revision == 1);
+    }
+    function canvasObjectRef(pid, bid, id, refs, create) {
+      let key = 'object-' + id;
+      return canvasReference(canvasRowPath(pid,bid,key), refs.get(key,-1), create);
+    }
+    function canvasReply(pid, bid, n, create) {
+      let key = 'thread-' + n.data.threadId;
+      let path = canvasRowPath(pid,bid,key);
+      let refs = n.lastMutation.references;
+      let parent = getAfter(path).data;
+      return canvasReference(path,refs.get(key,-1),create) && !parent.data.resolved &&
+        (parent.data.objectId == '' ? refs.size() == 1 :
+          refs.size() == 2 && canvasObjectRef(pid,bid,parent.data.objectId,refs,create));
+    }
+    function canvasSource(pid, p, d, refs) {
+      let key = 'task-' + d.get('sourceId','none');
+      let path = p.protocol == 1 ? taskPath(pid,d.get('sourceId','none')) :
+        /databases/$(database)/documents/sparkProjects/$(pid)/projectRecords/$(key);
+      return d.type != 'linked' || d.sourceMode != 'live' ||
+        (d.sourceType == 'project' ? d.sourceId == pid : canvasReference(path,refs.get(key,-1),false));
+    }
+    function canvasThreadStart(pid,bid,n) {
+      let refs = n.lastMutation.references;
+      let keys = refs.keys().removeAll(['object-' + n.data.objectId]);
+      let key = keys.size() == 1 ? keys[0] : 'none';
+      let message = getAfter(canvasRowPath(pid,bid,key)).data;
+      return keys.size() == 1 && refs[key] == 0 && key == 'message-' + message.id &&
+        message.kind == 'message' && message.data.threadId == n.id &&
+        message.creatorUid == request.auth.uid && message.lastMutation.id == n.lastMutation.id &&
+        message.createdAt == request.time && message.revision == 1 &&
+        !exists(canvasRowPath(pid,bid,key));
+    }
+    function canvasRefs(pid, bid, p, n, create) {
+      let d = n.data;
+      let refs = n.lastMutation.references;
+      return n.kind == 'object' ? (d.type != 'linked' || canvasSource(pid,p,d,refs)) :
+        n.kind == 'connector' ? refs.size() == 2 && canvasObjectRef(pid,bid,d.from,refs,create) &&
+          canvasObjectRef(pid,bid,d.to,refs,create) :
+        n.kind == 'thread' ? ((d.objectId == '' || canvasObjectRef(pid,bid,d.objectId,refs,create)) &&
+          (create && n.lastMutation.action == 'create' ? canvasThreadStart(pid,bid,n) :
+            refs.size() == (d.objectId == '' ? 0 : 1))) :
+        canvasReply(pid,bid,n,create);
+    }
+    function canvasGroupMember(pid, bid, frame, members, index) {
+      let member = members[index];
+      let key = 'object-' + member;
+      let path = canvasRowPath(pid,bid,key);
+      let child = getAfter(path).data;
+      return child.updatedAt == request.time && child.lastMutation.id == frame.lastMutation.id &&
+        !child.data.locked && child.data.groupId == (member in frame.data.members ? frame.id : '') &&
+        (exists(path) ? child.revision == get(path).data.revision + 1 : child.revision == 1);
+    }
+    function canvasFrameSlot(pid,bid,n,from,to,index) {
+      return index >= from.size() || from[index] in to || canvasGroupMember(pid,bid,n,from,index);
+    }
+    function canvasFrameChange(pid,bid,n,o) {
+      let prior = o == null ? [] : o.data.members;
+      let members = n.data.members;
+      let transform = o != null && n.data.diff(o.data).affectedKeys().hasAny(['x','y','width','height']);
+      return transform ? prior == members &&
+          canvasFrameSlot(pid,bid,n,members,[],0) && canvasFrameSlot(pid,bid,n,members,[],1) &&
+          canvasFrameSlot(pid,bid,n,members,[],2) :
+        prior.toSet().union(members.toSet()).size() <= 3 &&
+        canvasFrameSlot(pid,bid,n,prior,members,0) && canvasFrameSlot(pid,bid,n,prior,members,1) &&
+        canvasFrameSlot(pid,bid,n,prior,members,2) && canvasFrameSlot(pid,bid,n,members,prior,0) &&
+        canvasFrameSlot(pid,bid,n,members,prior,1) && canvasFrameSlot(pid,bid,n,members,prior,2);
+    }
+    function canvasGroupedChild(pid,bid,n,o) {
+      let fpath = canvasRowPath(pid,bid,'object-' + n.data.groupId);
+      let frame = n.data.groupId == '' ? null : getAfter(fpath).data;
+      let before = o == null ? '' : o.data.groupId;
+      let oldFrame = before == '' ? null : getAfter(canvasRowPath(pid,bid,'object-' + before)).data;
+      return (n.data.groupId == '' || (live(frame) && frame.data.type == 'frame' && !frame.data.locked &&
+          n.id in frame.data.members &&
+          (before == n.data.groupId ? canvasReference(fpath,n.lastMutation.references.get('object-' + frame.id,-1),false) :
+            frame.lastMutation.id == n.lastMutation.id && frame.updatedAt == request.time &&
+            n.lastMutation.references.get('object-' + frame.id,-1) == lifecycleEpoch(frame)))) &&
+        (before == '' || before == n.data.groupId ||
+          (!oldFrame.data.locked && !(n.id in oldFrame.data.members) &&
+            oldFrame.lastMutation.id == n.lastMutation.id && oldFrame.updatedAt == request.time));
+    }
+    function canvasGroup(pid,bid,n,o) {
+      return n.data.type == 'frame' ? canvasFrameChange(pid,bid,n,o) : canvasGroupedChild(pid,bid,n,o);
+    }
+    function canvasImmutableData(o,n) {
+      let d = n.data;
+      return n.kind == 'object' ? d.type == o.data.type :
+        n.kind == 'connector' ? d.from == o.data.from && d.to == o.data.to :
+        n.kind == 'thread' ? d.objectId == o.data.objectId && d.x == o.data.x && d.y == o.data.y :
+        d == o.data;
+    }
+    function canvasRowTransition(pid,bid,p,o,n) {
+      let action = n.lastMutation.action;
+      let changes = n.diff(o).affectedKeys();
+      return changes.hasOnly(['revision','data','lastMutation','lifecycle','updatedAt','resolvedAt','projectEpoch','boardEpoch']) &&
+        n.lastMutation.id != o.lastMutation.id && (n.kind == 'object' ? n.data.type == o.data.type : canvasImmutableData(o,n)) &&
+        (n.kind != 'object' || !o.data.locked ||
+          (action == 'patch' && !n.data.locked && n.data.diff(o.data).affectedKeys().hasOnly(['locked']))) &&
+        (action == 'patch' ? live(o) && !changes.hasAny(['lifecycle']) && n.kind != 'message' &&
+          (n.kind != 'thread' || (n.data.resolved == o.data.resolved ? n.resolvedAt == o.resolvedAt :
+            n.resolvedAt == (n.data.resolved ? request.time : null))) && canvasRefs(pid,bid,p,n,false) :
+          action == (live(o) ? 'archive' : 'restore') && lifecycleChange(o,n,o.revision) &&
+          n.lifecycle.operationId == n.lastMutation.id && !changes.hasAny(['resolvedAt']) &&
+          (n.kind == 'object' ? n.data.diff(o.data).affectedKeys().hasOnly(['groupId','members']) : n.data == o.data) &&
+          (live(n) ? canvasRefs(pid,bid,p,n,false) :
+            (n.kind == 'object' ? n.data.groupId == '' && n.data.members.size() == 0 :
+              taskModerator(p) || canvasRefs(pid,bid,p,n,false))));
+    }
+    function canvasFrameChildRefs(pid, d, refs, frameKey, frameEpoch) {
+      return refs.get(frameKey,-1) == frameEpoch &&
+        (d.type != 'linked' || d.sourceMode != 'live' ? refs.size() == 1 :
+          refs.size() == (d.sourceType == 'task' ? 2 : 1) && canvasSource(pid,project(pid),d,refs));
+    }
+    // A membership-only patch inherits the parent and ACL fence from the
+    // frame write in the same atomic request. It cannot change geometry or locks.
+    function canvasJoinFrame(pid,bid) {
+      let o = resource.data;
+      let n = request.resource.data;
+      let d = n.data;
+      let m = n.lastMutation;
+      let path = canvasRowPath(pid,bid,'object-' + d.groupId);
+      let frame = getAfter(path).data;
+      return (exists(path) ? frame.revision == get(path).data.revision + 1 : frame.revision == 1) &&
+        o.canvasVersion == 1 && o.data.type != 'frame' && !o.data.locked && live(o) &&
+        n.diff(o).affectedKeys().hasOnly(['data','revision','updatedAt','lastMutation','projectEpoch','boardEpoch']) &&
+        d.diff(o.data).affectedKeys().hasOnly(['groupId']) && !frame.data.locked && o.id in frame.data.members &&
+        frame.lastMutation.id == m.id && frame.updatedAt == request.time &&
+        n.projectEpoch == frame.projectEpoch && n.boardEpoch == frame.boardEpoch &&
+        n.updatedAt == request.time && n.revision is int && n.revision == o.revision + 1 &&
+        n.revision <= 9007199254740991 && m.id != o.lastMutation.id &&
+        canvasFrameChildRefs(pid,d,m.references,'object-' + frame.id,lifecycleEpoch(frame)) &&
+        m == {'id':frame.lastMutation.id,'actor':request.auth.uid,'baseRevision':o.revision,
+          'projectEpoch':n.projectEpoch,'boardEpoch':n.boardEpoch,'rowEpoch':lifecycleEpoch(o),
+          'action':'patch','references':m.references};
+    }
+    function canvasLeaveFrame(pid,bid) {
+      let o = resource.data;
+      let n = request.resource.data;
+      let key = 'object-' + o.data.groupId;
+      let path = canvasRowPath(pid,bid,key);
+      let frame = get(path).data;
+      let after = getAfter(path).data;
+      let m = n.lastMutation;
+      return o.canvasVersion == 1 && !o.data.locked && live(o) && live(frame) && !frame.data.locked &&
+        o.id in frame.data.members && !(o.id in after.data.members) &&
+        after.revision == frame.revision + 1 && after.lastMutation.id == m.id && after.updatedAt == request.time &&
+        n.projectEpoch == after.projectEpoch && n.boardEpoch == after.boardEpoch &&
+        n.diff(o).affectedKeys().hasOnly(['data','revision','updatedAt','lastMutation','projectEpoch','boardEpoch']) &&
+        n.data.diff(o.data).affectedKeys().hasOnly(['groupId']) &&
+        n.updatedAt == request.time && n.revision is int && n.revision == o.revision + 1 &&
+        n.revision <= 9007199254740991 && m.id != o.lastMutation.id &&
+        canvasFrameChildRefs(pid,n.data,m.references,key,lifecycleEpoch(frame)) &&
+        m == {'id':after.lastMutation.id,'actor':request.auth.uid,'baseRevision':o.revision,
+          'projectEpoch':n.projectEpoch,'boardEpoch':n.boardEpoch,'rowEpoch':lifecycleEpoch(o),
+          'action':'patch','references':m.references};
+    }
+    function canvasGeometry(d) {
+      return d.x >= -1000000 && d.x <= 1000000 && d.y >= -1000000 && d.y <= 1000000 &&
+        d.width >= 40 && d.width <= 20000 && d.height >= 32 && d.height <= 20000;
+    }
+    function canvasFrameMoves(pid,bid,n,o) {
+      let path = canvasRowPath(pid,bid,'object-' + o.data.groupId);
+      let frame = getAfter(path).data;
+      return frame.lastMutation.id == n.lastMutation.id && frame.updatedAt == request.time &&
+        frame.revision == get(path).data.revision + 1;
+    }
+    function canvasTransformChild(pid,bid,n,o) {
+      let d = n.data;
+      let m = n.lastMutation;
+      let key = 'object-' + o.data.groupId;
+      let frame = getAfter(canvasRowPath(pid,bid,key)).data;
+      let changes = d.diff(o.data).affectedKeys();
+      return o.canvasVersion == 1 && !o.data.locked && live(o) && live(frame) &&
+        !frame.data.locked && o.id in frame.data.members &&
+        n.projectEpoch == frame.projectEpoch && n.boardEpoch == frame.boardEpoch &&
+        n.diff(o).affectedKeys().hasOnly(['data','revision','updatedAt','lastMutation','projectEpoch','boardEpoch']) &&
+        changes.hasOnly(['x','y','width','height','payload']) && canvasGeometry(d) &&
+        (!changes.hasAny(['payload']) || d.type == 'draw' && typedText(d.payload,12000)) &&
+        n.updatedAt == request.time && n.revision is int && n.revision == o.revision + 1 &&
+        n.revision <= 9007199254740991 && m.id != o.lastMutation.id &&
+        canvasFrameChildRefs(pid,n.data,m.references,key,lifecycleEpoch(frame)) &&
+        m == {'id':frame.lastMutation.id,'actor':request.auth.uid,'baseRevision':o.revision,
+          'projectEpoch':n.projectEpoch,'boardEpoch':n.boardEpoch,'rowEpoch':lifecycleEpoch(o),
+          'action':'patch','references':m.references};
+    }
+    function canvasFrameCommand(pid,bid,p) {
+      let n = request.resource.data;
+      let o = resource.data;
+      let path = canvasBoardPath(pid,bid);
+      let b = get(path).data;
+      let members = o.data.members;
+      let m = n.lastMutation;
+      let archive = m.action == 'archive';
+      return o.canvasVersion == 1 && !o.data.locked && live(o) && live(b) &&
+        canvasReadable(p,b) && canvasEditor(p) && projectFence(pid,p,n) && getAfter(path).data == b &&
+        n.boardEpoch is int && n.boardEpoch == lifecycleEpoch(b) &&
+        (archive ?
+          n.diff(o).affectedKeys().hasOnly(['data','revision','updatedAt','lastMutation','projectEpoch','boardEpoch','lifecycle']) &&
+          n.data.diff(o.data).affectedKeys().hasOnly(['members']) && n.data.members == [] &&
+          lifecycleChange(o,n,o.revision) && n.lifecycle.operationId == m.id :
+          n.diff(o).affectedKeys().hasOnly(['data','revision','updatedAt','lastMutation','projectEpoch','boardEpoch']) &&
+          n.data.diff(o.data).affectedKeys().hasOnly(['x','y','width','height']) && canvasGeometry(n.data)) &&
+        n.updatedAt == request.time && n.revision is int && n.revision == o.revision + 1 &&
+        n.revision <= 9007199254740991 && validId(m.id) && m.id != o.lastMutation.id &&
+        m == {'id':m.id,'actor':request.auth.uid,'baseRevision':o.revision,'projectEpoch':n.projectEpoch,
+          'boardEpoch':n.boardEpoch,'rowEpoch':lifecycleEpoch(o),'action':archive ? 'archive' : 'patch','references':{}} &&
+        canvasGroupMember(pid,bid,n,members,0) &&
+        (members.size() < 2 || canvasGroupMember(pid,bid,n,members,1)) &&
+        (members.size() < 3 || canvasGroupMember(pid,bid,n,members,2));
+    }
+    function canvasObjectEdit(pid,bid,p) {
+      let n = request.resource.data;
+      let o = resource.data;
+      let path = canvasBoardPath(pid,bid);
+      let b = get(path).data;
+      return o.kind == 'object' && o.canvasVersion == 1 && n.data.type == o.data.type && n.lastMutation.action == 'patch' && canvasReadable(p,b) &&
+        canvasEditor(p) && live(b) && live(o) && projectFence(pid,p,n) && getAfter(path).data == b &&
+        n.boardEpoch == lifecycleEpoch(b) && n.boardEpoch is int &&
+        n.diff(o).affectedKeys().hasOnly(['data','revision','updatedAt','lastMutation','projectEpoch','boardEpoch']) &&
+        (!o.data.locked || (!n.data.locked && n.data.diff(o.data).affectedKeys().hasOnly(['locked']))) &&
+        (n.data.diff(o.data).affectedKeys().hasOnly(['groupId']) ?
+          (n.data.groupId == '' || validId(n.data.groupId)) :
+          o.data.type == 'frame' && n.data.diff(o.data).affectedKeys().hasOnly(['members']) ?
+            n.data.members is list && n.data.members.size() <= 3 &&
+            n.data.members.size() == n.data.members.toSet().size() :
+          n.data.diff(o.data).affectedKeys().hasOnly(['x','y','width','height']) ? canvasGeometry(n.data) : canvasObject(n.data)) &&
+        canvasReceipt(n,o.revision,n.boardEpoch,lifecycleEpoch(o)) &&
+        n.lastMutation.id != o.lastMutation.id &&
+        (n.data.type != 'linked' || canvasSource(pid,p,n.data,n.lastMutation.references)) &&
+        ((n.data.groupId == '' && o.data.groupId == '' && n.data.members.size() == 0 && o.data.members.size() == 0) ||
+          canvasGroup(pid,bid,n,o));
+    }
+    function canvasCreateFrame(pid,bid,key,p) {
+      let n = request.resource.data;
+      let d = n.data;
+      let path = canvasBoardPath(pid,bid);
+      let b = get(path).data;
+      let m = n.lastMutation;
+      let members = d.members;
+      return canvasReadable(p,b) && canvasEditor(p) && live(b) &&
+        projectFence(pid,p,n) && getAfter(path).data == b &&
+        n.keys().hasOnly(['canvasVersion','projectId','boardId','id','kind','revision','creatorUid',
+          'createdAt','updatedAt','projectEpoch','boardEpoch','lastMutation','data']) &&
+        n.projectId == pid && n.boardId == bid && n.canvasVersion is int && n.canvasVersion == 1 &&
+        validId(n.id) && validId(key) && key == 'object-' + n.id &&
+        n.boardEpoch is int && n.boardEpoch == lifecycleEpoch(b) &&
+        n.creatorUid == request.auth.uid && n.createdAt == request.time &&
+        n.updatedAt == request.time && n.revision is int && n.revision == 1 && validId(m.id) &&
+        m == {'id':m.id,'actor':request.auth.uid,'baseRevision':0,'projectEpoch':n.projectEpoch,
+          'boardEpoch':n.boardEpoch,'rowEpoch':0,'action':'create','references':{}} &&
+        d.keys().hasOnly(['type','x','y','width','height','zIndex','locked','groupId','members','text','color','payload']) &&
+        d.x >= -1000000 && d.x <= 1000000 && d.y >= -1000000 && d.y <= 1000000 &&
+        d.width >= 40 && d.width <= 20000 && d.height >= 32 && d.height <= 20000 &&
+        d.zIndex is int && d.zIndex >= -1000000000 && d.zIndex <= 1000000000 &&
+        d.locked == false && d.groupId == '' && d.payload == '' &&
+        canvasText(d.text,12000) && canvasColor(d.color) &&
+        members is list && members.size() <= 3 && members.size() == members.toSet().size() &&
+        (members.size() < 1 || canvasGroupMember(pid,bid,n,members,0)) &&
+        (members.size() < 2 || canvasGroupMember(pid,bid,n,members,1)) &&
+        (members.size() < 3 || canvasGroupMember(pid,bid,n,members,2));
+    }
+    function canvasCreateRow(pid,bid,key,p) {
+      let n = request.resource.data;
+      let path = canvasBoardPath(pid,bid);
+      let b = get(path).data;
+      let m = n.lastMutation;
+      return canvasReadable(p,b) && live(b) && projectFence(pid,p,n) && getAfter(path).data == b &&
+        n.keys().hasOnly(['canvasVersion','projectId','boardId','id','kind','revision','creatorUid',
+          'createdAt','updatedAt','projectEpoch','boardEpoch','lastMutation','data','resolvedAt']) &&
+        n.canvasVersion is int && n.canvasVersion == 1 && n.projectId == pid && n.boardId == bid &&
+        n.boardEpoch is int && n.boardEpoch == lifecycleEpoch(b) && validId(n.id) &&
+        validId(key) && key == n.kind + '-' + n.id &&
+        n.revision is int && n.revision == 1 && n.creatorUid == request.auth.uid &&
+        n.createdAt == request.time && n.updatedAt == request.time && validId(m.id) &&
+        m.references is map && m.references.size() <= 3 &&
+        m == {'id':m.id,'actor':request.auth.uid,'baseRevision':0,'projectEpoch':n.projectEpoch,
+          'boardEpoch':n.boardEpoch,'rowEpoch':0,'action':'create','references':m.references} &&
+        (n.kind in ['object','connector'] ? canvasEditor(p) : canvasCommenter(p)) &&
+        canvasData(n) && (n.kind != 'thread' ? !('resolvedAt' in n) : !n.data.resolved) &&
+        (n.kind != 'message' || n.data.authorUid == request.auth.uid) &&
+        (n.kind != 'object' || n.data.groupId == '' || canvasGroup(pid,bid,n,null)) &&
+        canvasRefs(pid,bid,p,n,true);
+    }
+    function canvasLinkedUpdate(pid,bid,p) {
+      let o = resource.data;
+      let n = request.resource.data;
+      let path = canvasBoardPath(pid,bid);
+      let b = get(path).data;
+      let m = n.lastMutation;
+      let epoch = lifecycleEpoch(o);
+      let archive = live(o);
+      let patch = m.action == 'patch';
+      return o.canvasVersion == 1 && canvasReadable(p,b) && live(b) &&
+        projectFence(pid,p,n) && getAfter(path).data == b &&
+        (o.kind == 'connector' ? canvasEditor(p) :
+          canvasCommenter(p) && (o.creatorUid == request.auth.uid || taskModerator(p))) &&
+        n.boardEpoch == lifecycleEpoch(b) && n.boardEpoch is int && n.updatedAt == request.time &&
+        n.revision is int && n.revision == o.revision + 1 && n.revision <= 9007199254740991 &&
+        validId(m.id) && m.id != o.lastMutation.id && epoch < 9007199254740991 &&
+        (patch ?
+          archive && n.diff(o).affectedKeys().hasOnly(['data','resolvedAt','revision','lastMutation','updatedAt','projectEpoch','boardEpoch']) &&
+          (o.kind == 'connector' ?
+            !('resolvedAt' in n) && n.data.diff(o.data).affectedKeys().hasOnly(['label','style','arrow','color']) &&
+            canvasText(n.data.label,200) && n.data.style in ['curve','straight','elbow'] &&
+            n.data.arrow is bool && canvasColor(n.data.color) :
+            o.kind == 'thread' && n.data.diff(o.data).affectedKeys().hasOnly(['resolved']) &&
+            n.data.resolved is bool && n.data.resolved != o.data.resolved &&
+            n.resolvedAt == (n.data.resolved ? request.time : null)) :
+          n.diff(o).affectedKeys().hasOnly(['lifecycle','revision','lastMutation','updatedAt','projectEpoch','boardEpoch']) &&
+          n.lifecycle == {'state':archive ? 'tombstoned' : 'active','epoch':epoch+1,'revision':n.revision,
+            'actorUid':request.auth.uid,'operationId':m.id,'changedAt':request.time}) &&
+        m.references is map && m.references.size() <= 3 &&
+        m == {'id':m.id,'actor':request.auth.uid,'baseRevision':o.revision,'projectEpoch':n.projectEpoch,
+          'boardEpoch':n.boardEpoch,'rowEpoch':epoch,'action':patch ? 'patch' : archive ? 'archive' : 'restore','references':m.references} &&
+        (!patch && archive && taskModerator(p) || canvasRefs(pid,bid,p,n,false));
+    }
+    function canvasRowUpdate(pid,bid,p) {
+      let n = request.resource.data;
+      let o = resource.data;
+      let path = canvasBoardPath(pid,bid);
+      let b = get(path).data;
+      return o.canvasVersion == 1 && canvasReadable(p,b) && live(b) &&
+        projectFence(pid,p,n) && getAfter(path).data == b &&
+        n.boardEpoch is int && n.boardEpoch == lifecycleEpoch(b) &&
+        (n.kind == 'thread' || !('resolvedAt' in n)) &&
+        (n.data == o.data || (n.kind == 'object' && n.lastMutation.action == 'archive' &&
+          n.data.groupId == '' && n.data.members == []) || canvasData(n)) &&
+        canvasReceipt(n,o.revision,n.boardEpoch,lifecycleEpoch(o)) &&
+        (n.kind in ['object','connector'] ? canvasEditor(p) :
+          canvasCommenter(p) && (o.creatorUid == request.auth.uid || taskModerator(p))) &&
+        (n.kind != 'object' || (n.data.groupId == '' && n.data.members.size() == 0 &&
+          o.data.groupId == '' && o.data.members.size() == 0) || canvasGroup(pid,bid,n,o)) &&
+        canvasRowTransition(pid,bid,p,o,n);
+    }
+    function canvasStageRead(p,b) {
+      return canvasEligible(p) && owner(p) && b.state in ['staging','cancelling','cancelled'];
+    }
+    function canvasStageManifest(m) {
+      return m is map && m.keys().hasOnly(['checksum','count','next','keys']) &&
+        compactHash(m.checksum) && m.count is int && m.count >= 0 && m.count <= 1000 &&
+        m.next is int && m.next >= 0 && m.next <= m.count && m.keys is list && m.keys.size() <= 4 &&
+        m.keys.size() == m.keys.toSet().size();
+    }
+    function canvasStageStart(pid,bid,p,n) {
+      return canvasEligible(p) && owner(p) && projectFence(pid,p,n) &&
+        canvasHeader(n,pid,bid) && n.state == 'staging' && canvasStageManifest(n.manifest) &&
+        n.manifest.next == 0 && n.manifest.keys == [] && !('lifecycle' in n) &&
+        n.creatorUid == request.auth.uid && n.createdAt == request.time &&
+        canvasReceipt(n,0,0,0) && n.lastMutation.action == 'stage' && n.lastMutation.references.size() == 0;
+    }
+    function canvasChunkSlot(pid,bid,m,first,index,removing) {
+      let key = index < m.keys.size() ? m.keys[index] : 'none';
+      let path = canvasRowPath(pid,bid,key);
+      return index >= m.keys.size() || (validId(key) &&
+        (removing ? get(path).data.importOrdinal == first + index && !existsAfter(path) :
+          getAfter(path).data.importOrdinal == first + index && !exists(path)));
+    }
+    function canvasStageUpdate(pid,bid,p,o,n) {
+      let m = n.manifest;
+      let prior = o.manifest;
+      let action = n.lastMutation.action;
+      let removing = action == 'cleanup';
+      let first = removing ? m.next : prior.next;
+      return canvasStageRead(p,o) && canvasStageManifest(m) &&
+        n.diff(o).affectedKeys().hasOnly(['state','manifest','revision','lastMutation','updatedAt']) &&
+        m.count == prior.count && m.checksum == prior.checksum &&
+        canvasReceipt(n,o.revision,0,0) && n.lastMutation.id != o.lastMutation.id &&
+        n.lastMutation.references.size() == 0 &&
+        (action in ['append','cleanup'] ?
+          (removing ? o.state == 'cancelling' && n.state == 'cancelling' && m.keys.size() <= 3 &&
+            prior.next - m.next == m.keys.size() :
+            o.state == 'staging' && n.state == 'staging' && projectFence(pid,p,n) &&
+            m.next - prior.next == m.keys.size()) &&
+          m.keys.size() > 0 && canvasChunkSlot(pid,bid,m,first,0,removing) &&
+          canvasChunkSlot(pid,bid,m,first,1,removing) && canvasChunkSlot(pid,bid,m,first,2,removing) &&
+          canvasChunkSlot(pid,bid,m,first,3,removing) :
+          m == prior && (action == 'finalize' ? o.state == 'staging' && n.state == 'published' &&
+            m.next == m.count && projectFence(pid,p,n) :
+            action == 'cancel' ? o.state == 'staging' && n.state == 'cancelling' :
+            action == 'cancelled' && o.state == 'cancelling' && n.state == 'cancelled' && m.next == 0));
+    }
+    function canvasStageAnchor(pid,bid,id,ordinal) {
+      let parent = getAfter(canvasRowPath(pid,bid,'object-' + id)).data;
+      return parent.kind == 'object' && parent.importOrdinal < ordinal;
+    }
+    function canvasStageMember(pid,bid,frame,first,next,index) {
+      let id = frame.data.members[index];
+      let child = getAfter(canvasRowPath(pid,bid,'object-' + id)).data;
+      return child.importOrdinal >= first && child.importOrdinal < next &&
+        child.data.type != 'frame' && child.data.groupId == frame.id;
+    }
+    function canvasStageGroup(pid,bid,row,first,next) {
+      let d = row.data;
+      let frame = d.groupId == '' ? null : getAfter(canvasRowPath(pid,bid,'object-' + d.groupId)).data;
+      return d.type == 'frame' ?
+        (d.members.size() < 1 || canvasStageMember(pid,bid,row,first,next,0)) &&
+        (d.members.size() < 2 || canvasStageMember(pid,bid,row,first,next,1)) &&
+        (d.members.size() < 3 || canvasStageMember(pid,bid,row,first,next,2)) :
+        d.groupId == '' || frame.data.type == 'frame' && row.id in frame.data.members &&
+          frame.importOrdinal >= first && frame.importOrdinal < next;
+    }
+    function canvasStagedContent(pid,bid,n,first,next) {
+      let d = n.data;
+      let thread = n.kind == 'message' ? getAfter(canvasRowPath(pid,bid,'thread-' + d.threadId)).data : null;
+      return n.kind == 'message' ?
+        d.keys().hasOnly(['threadId','text','authorUid','provenance']) && d.authorUid == request.auth.uid &&
+        validId(d.threadId) && canvasText(d.text,4000) && d.text.size() > 0 &&
+        canvasText(d.provenance,180) && thread.kind == 'thread' && thread.importOrdinal < n.importOrdinal :
+        canvasData(n) && (n.kind == 'object' ?
+          (d.type != 'linked' || d.sourceMode == 'snapshot') &&
+          (d.groupId == '' && d.members.size() == 0 || canvasStageGroup(pid,bid,n,first,next)) :
+          n.kind == 'connector' ? canvasStageAnchor(pid,bid,d.from,n.importOrdinal) &&
+            canvasStageAnchor(pid,bid,d.to,n.importOrdinal) :
+          d.objectId == '' || canvasStageAnchor(pid,bid,d.objectId,n.importOrdinal));
+    }
+    // Both row paths derive authorization from the required header advance.
+    // That update authenticates the owner and checks every named slot before
+    // and after the same atomic commit.
+    function canvasStageRow(pid,bid,key,n,removing) {
+      let path = canvasBoardPath(pid,bid);
+      let o = get(path).data;
+      let b = getAfter(path).data;
+      let next = b.manifest.next;
+      let first = removing ? next : o.manifest.next;
+      let slot = n.importOrdinal - first;
+      let m = n.lastMutation;
+      return n.importOrdinal is int && slot >= 0 && slot < b.manifest.keys.size() &&
+        key == b.manifest.keys[slot] && b.revision == o.revision + 1 &&
+        (removing ? o.state == 'cancelling' && b.state == 'cancelling' && b.lastMutation.action == 'cleanup' &&
+          next < o.manifest.next :
+          o.state == 'staging' && b.state == 'staging' && b.lastMutation.action == 'append' &&
+          next > first && n.projectId == pid && n.boardId == bid &&
+          n.canvasVersion is int && n.canvasVersion == 1 && validId(n.id) && key == n.kind + '-' + n.id &&
+          n.keys().hasOnly(['canvasVersion','projectId','boardId','kind','id','data','revision','projectEpoch',
+            'boardEpoch','lastMutation','creatorUid','createdAt','updatedAt','resolvedAt','importOrdinal']) &&
+          n.projectEpoch == b.projectEpoch && n.boardEpoch == 0 && n.creatorUid == request.auth.uid &&
+          n.createdAt == request.time && n.updatedAt == request.time && n.revision is int && n.revision == 1 &&
+          m.references is map && m.references.size() <= 3 &&
+          m == {'id':b.lastMutation.id,'actor':request.auth.uid,'baseRevision':0,'projectEpoch':b.projectEpoch,
+            'boardEpoch':0,'rowEpoch':0,'action':'append','references':m.references} &&
+          (n.kind != 'thread' ? !('resolvedAt' in n) :
+            n.resolvedAt == (n.data.resolved ? request.time : null)) &&
+          canvasStagedContent(pid,bid,n,first,next));
+    }
     match /sparkProjects/{pid} {
       // Query discovery must include array-contains(request.auth.uid).
       allow get: if isMember(resource.data);
@@ -451,6 +995,47 @@ service cloud.firestore {
       allow update: if resource.data.protocol == 2 && importUpdate(pid, resource.data, request.resource.data);
       allow update: if resource.data.protocol == 3 && compactUpdate(pid, resource.data, request.resource.data);
       allow delete: if false;
+      match /canvasBoards/{bid} {
+        allow get: if resource == null ?
+          canvasEligible(project(pid)) && isMember(project(pid)) && canvasEditor(project(pid)) && live(project(pid)) :
+          canvasReadable(project(pid), resource.data) || canvasStageRead(project(pid),resource.data);
+        allow list: if request.query.limit <= 100 && (canvasReadable(project(pid), resource.data) ||
+          canvasStageRead(project(pid),resource.data));
+        allow create: if request.resource.data.state == 'staging' ?
+          canvasStageStart(pid,bid,project(pid),request.resource.data) :
+          canvasHeaderWrite(pid,bid,project(pid));
+        allow update: if resource.data.state == 'published' ?
+          canvasHeaderWrite(pid,bid,project(pid)) :
+          canvasStageUpdate(pid,bid,project(pid),resource.data,request.resource.data);
+        match /canvasRows/{key} {
+          allow get: if canvasReadable(project(pid), get(canvasBoardPath(pid,bid)).data) ||
+            canvasStageRead(project(pid),get(canvasBoardPath(pid,bid)).data);
+          allow list: if request.query.limit <= 100 && (canvasReadable(project(pid), get(canvasBoardPath(pid,bid)).data) ||
+            canvasStageRead(project(pid),get(canvasBoardPath(pid,bid)).data));
+          allow create: if 'importOrdinal' in request.resource.data ?
+            canvasStageRow(pid,bid,key,request.resource.data,false) :
+            (request.resource.data.kind == 'object' && request.resource.data.data.type == 'frame' ?
+              canvasCreateFrame(pid,bid,key,project(pid)) : canvasCreateRow(pid,bid,key,project(pid)));
+          allow delete: if canvasStageRow(pid,bid,key,resource.data,true);
+          allow update: if resource.data.kind != 'object' ?
+            canvasLinkedUpdate(pid,bid,project(pid)) :
+            resource.data.kind == 'object' && resource.data.data.type == 'frame' &&
+            resource.data.data.members.size() > 0 &&
+            (request.resource.data.lastMutation.action == 'archive' ||
+             request.resource.data.lastMutation.action == 'patch' &&
+             request.resource.data.data.diff(resource.data.data).affectedKeys().hasOnly(['x','y','width','height'])) ?
+              canvasFrameCommand(pid,bid,project(pid)) :
+            request.resource.data.lastMutation.action == 'patch' && resource.data.kind == 'object' ?
+              (resource.data.data.groupId == '' && request.resource.data.data.groupId != '' ?
+                canvasJoinFrame(pid,bid) :
+                resource.data.data.groupId != '' && request.resource.data.data.groupId == '' ?
+                  canvasLeaveFrame(pid,bid) :
+                resource.data.data.groupId != '' && request.resource.data.data.groupId == resource.data.data.groupId &&
+                canvasFrameMoves(pid,bid,request.resource.data,resource.data) ?
+                  canvasTransformChild(pid,bid,request.resource.data,resource.data) : canvasObjectEdit(pid,bid,project(pid))) :
+              canvasRowUpdate(pid,bid,project(pid));
+        }
+      }
       match /projectRecords/{key} {
         allow get: if importRead(project(pid));
         allow list: if request.query.limit <= 100 && importRead(project(pid));

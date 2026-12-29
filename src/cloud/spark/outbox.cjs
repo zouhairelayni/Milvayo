@@ -6,15 +6,16 @@ const { makeCommentIntent, makeCommentRemoval } = require('./taskNotes.cjs');
 const { makeTimeIntent } = require('./taskTime.cjs');
 // Pilot-only serial writer; caller must acquire an exclusive local lease before
 // opening a second instance for the same account/project.
-async function openOutbox({ storage, uid, projectId, transport }) {
+async function openOutbox({ storage, uid, projectId, transport, codec }) {
   M.id(uid); M.id(projectId);
-  const key = 'milvayo-spark-pilot-v1:' + uid + ':' + projectId;
+  const key = 'milvayo-spark-pilot-v1:' + uid + ':' + projectId + (codec ? ':' + M.id(codec.namespace) : '');
   const raw = await storage.getItem(key);
   let queue = raw === null || raw === undefined ? [] : JSON.parse(raw);
   if (!Array.isArray(queue) || queue.some(row => !row || row.intent?.actor !== uid ||
       row.intent?.projectId !== projectId || !['pending', 'attempted', 'review'].includes(row.state))) {
     throw Error('Invalid outbox; retain data for recovery');
   }
+  if (codec) queue.forEach(row => codec.normalize(row.intent));
   let chain = Promise.resolve();
   const serial = fn => {
     const next = chain.then(fn);
@@ -27,6 +28,7 @@ async function openOutbox({ storage, uid, projectId, transport }) {
   }
   const clone = x => JSON.parse(JSON.stringify(x));
   function normalizeIntent(intent) {
+    if (codec) return codec.normalize(intent);
     if (['tombstone', 'restore'].includes(intent.kind)) return transitionIntent(intent);
     if (intent.kind === 'create') return { ...M.makeCreateIntent(intent.projectId, intent.taskId, intent.actor,
       intent.desired?.title, intent.desired?.priority, intent.mutationId), ...epochFields(intent, ['projectEpoch']) };
@@ -45,7 +47,7 @@ async function openOutbox({ storage, uid, projectId, transport }) {
       const rows = intents.map(intent => {
         if (!intent || intent.actor !== uid || intent.projectId !== projectId) throw Error('Intent scope mismatch');
         M.id(intent.mutationId);
-        if (intent.taskId !== undefined || !['tombstone', 'restore'].includes(intent.kind)) M.id(intent.taskId);
+        if (!codec && (intent.taskId !== undefined || !['tombstone', 'restore'].includes(intent.kind))) M.id(intent.taskId);
         if (ids.has(intent.mutationId)) throw Error('Mutation already queued');
         ids.add(intent.mutationId);
         const clean = normalizeIntent(intent);
@@ -73,7 +75,8 @@ async function openOutbox({ storage, uid, projectId, transport }) {
         let result;
         try {
           const intent = normalizeIntent(row.intent);
-          switch (intent.kind) {
+          if (codec) result = await transport.apply(intent, { uncertain });
+          else switch (intent.kind) {
             case 'tombstone':
             case 'restore': result = await transport.transition(intent); break;
             case 'create': result = await transport.create(intent); break;
@@ -104,7 +107,7 @@ async function openOutbox({ storage, uid, projectId, transport }) {
         }
         const rest = queue.slice(1);
         if (replacement) {
-          if (row.intent.kind !== undefined || replacement.kind !== undefined) throw Error('This operation cannot be rebased');
+          if (codec || row.intent.kind !== undefined || replacement.kind !== undefined) throw Error('This operation cannot be rebased');
           const nextId = M.id(replacement.mutationId);
           if (replacement.actor !== uid || replacement.projectId !== projectId ||
               replacement.taskId !== row.intent.taskId || queue.some(item => item.intent.mutationId === nextId)) {

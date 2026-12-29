@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const Q=require('./qa-runner-common.cjs'),S=require('./moc-scenarios.cjs');
 const {estimate,QUOTA}=require('../src/cloud/spark/cost.cjs');
+const {canvasOfflineScenarios,canvasEmulatorScenarios}=require('./moc-canvas.cjs');
 function aggregate(rows){
  const groups=new Map();
  for(const r of rows){const k=r.mode+':'+r.name;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);}
@@ -37,7 +38,7 @@ async function emulatorRows(samples){
   const taskRows=await S.scenarios({db,sdk},samples,'emulator');
   const { sharedScreenScenarios } = require('./moc-shared-screens.cjs');
   const { publicationScenarios } = require('./moc-publication.cjs');
-  return [...taskRows,...await S.invitationScenarios(env,sdk,samples),...await sharedScreenScenarios(env,sdk,samples),...await publicationScenarios(env,sdk,samples),...await S.lifecycleScenarios(env,sdk,samples)];
+  return [...taskRows,...await S.invitationScenarios(env,sdk,samples),...await sharedScreenScenarios(env,sdk,samples),...await publicationScenarios(env,sdk,samples),...await S.lifecycleScenarios(env,sdk,samples),...await canvasEmulatorScenarios(env,sdk,samples)];
  }
  finally{await env.cleanup();}
 }
@@ -56,7 +57,7 @@ async function main(){
  }
  const e=Q.evidence('operation-cost');
  let rows=[],blocked=null,errors=[];
- try{rows=[...await S.scenarios(S.offlineSdk(),samples,'offline-sdk-double'),...await S.authScenarios(samples)];}catch(err){errors.push('Offline measurement failed: '+err.message);}
+ try{rows=[...await S.scenarios(S.offlineSdk(),samples,'offline-sdk-double'),...await S.authScenarios(samples),...await canvasOfflineScenarios(samples)];}catch(err){errors.push('Offline measurement failed: '+err.message);}
  if(options.has('--emulator')){
   blocked=await Q.emulatorBlock('spark');
   if(!blocked){

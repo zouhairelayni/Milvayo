@@ -76,7 +76,7 @@ function rehomeBoards(boards,projectId,taskIds){return (boards||[]).map(board=>n
 function createBoard({id,projectId,title='Untitled canvas',now}){return normalizeBoard({id,projectId,title,ownerId:LOCAL_OWNER,schemaVersion:1,revision:0,createdAt:now,updatedAt:now,archivedAt:null,viewport:{x:32,y:32,scale:1},objects:[],connectors:[],threads:[]},projectId);}
 function createObject({id,boardId,type='note',x=0,y=0,text:body='',now,...extra}){return {id,boardId,type,x,y,width:240,height:144,zIndex:0,locked:false,groupId:'',text:body,createdAt:now,updatedAt:now,...extra};}
 function assertAccess(board,projectId,actor=LOCAL_OWNER){if(board.projectId!==projectId||board.ownerId!==actor||actor!==LOCAL_OWNER)throw Error('Canvas access unavailable');}
-function changeBoard(board,command,now,actor=LOCAL_OWNER){
+function applyBoardCommand(board,command,now,actor=LOCAL_OWNER){
  assertAccess(board,board.projectId,actor);let next={...board,objects:board.objects,connectors:board.connectors,threads:board.threads};
  const chosen=new Set(command.ids||[]),find=id=>{const value=board.objects.find(o=>o.id===id);if(!value)throw Error('Canvas object missing');return value;};
  const editable=id=>{const value=find(id);if(value.locked)throw Error('Unlock the object before editing');return value;};
@@ -110,7 +110,10 @@ function changeBoard(board,command,now,actor=LOCAL_OWNER){
   case 'restore':next={...next,...copy(command.content)};break;
   default:throw Error('Unknown Canvas command');
  }
- return normalizeBoard({...next,id:board.id,projectId:board.projectId,ownerId:board.ownerId,createdAt:board.createdAt,revision:board.revision+1,updatedAt:now},board.projectId);
+ return {...next,id:board.id,projectId:board.projectId,ownerId:board.ownerId,createdAt:board.createdAt,revision:board.revision+1,updatedAt:now};
+}
+function changeBoard(board,command,now,actor=LOCAL_OWNER){
+ return normalizeBoard(applyBoardCommand(board,command,now,actor),board.projectId);
 }
 function contentOf(board){return copy({title:board.title,objects:board.objects,connectors:board.connectors,threads:board.threads});}
 function saveBoard(project,board,expectedRevision){
@@ -134,4 +137,4 @@ function selectionBoard(board,ids){
 }
 function exportBoard(board){return JSON.stringify({format:'milvayo.canvas.v1',board:normalizeBoard(board,board.projectId)});}
 function importBoard(text,options){if(typeof text!=='string'||tooBig(text,MAX_BYTES+10000))throw Error('Canvas import exceeds 2 MB');const raw=JSON.parse(text.replace(/^\uFEFF/,''));if(raw.format!=='milvayo.canvas.v1')throw Error('Unsupported Canvas backup');return duplicateBoard(raw.board,options);}
-module.exports={VERSION,LOCAL_OWNER,MAX_BYTES,TYPES,SOURCE_TYPES,normalizeObject:object,normalizeBoard,normalizeBoards,rehomeBoards,createBoard,createObject,assertAccess,changeBoard,contentOf,saveBoard,saveViewport,deleteBoard,duplicateBoard,exportBoard,importBoard,selectionBoard,viewport,projection};
+module.exports={VERSION,LOCAL_OWNER,MAX_BYTES,TYPES,SOURCE_TYPES,normalizeObject:object,normalizeBoard,normalizeBoards,rehomeBoards,createBoard,createObject,assertAccess,changeBoard,applyBoardCommand,contentOf,saveBoard,saveViewport,deleteBoard,duplicateBoard,exportBoard,importBoard,selectionBoard,viewport,projection};

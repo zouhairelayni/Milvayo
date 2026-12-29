@@ -24,7 +24,7 @@ function DrawingStroke({points,color,width,eraser,pose}){
  const props=useAnimatedProps(()=>({d:points.get().map((p,i)=>`${i?'L':'M'} ${p.x} ${p.y}`).join(' '),strokeWidth:eraser?24/pose.get().scale:width}));
  return <Stroke animatedProps={props} d="" fill="none" stroke={color} strokeWidth={width} opacity={eraser?.25:1} strokeLinecap="round" strokeLinejoin="round"/>;
 }
-export default function CanvasSurface({camera,board,project,scope,selected,selectedEdge,mode,initialPose,request,viewport,onSelect,onMove,onPose,onDraw,onEditObject,onEditEdge,onResize,onConnect,onStartConnect,onInteractionStart,markers=[],onComment,onPlaceComment,brushWidth=2,brushColor,onErase}){
+export default function CanvasSurface({camera,board,project,scope,selected,selectedEdge,mode,initialPose,request,viewport,onSelect,onMove,onPose,onDraw,onEditObject,onEditEdge,onResize,onConnect,onStartConnect,onTransformStart,onInteractionStart,markers=[],onComment,onPlaceComment,brushWidth=2,brushColor,onErase}){
  const {c}=useTheme(),localPose=useSharedValue(initialPose),pose=camera?.pose||localPose,localDrag=useSharedValue(null),drag=camera?.drag||localDrag,link=useSharedValue(null),stroke=useSharedValue([]),start=useSharedValue(initialPose),pinching=useSharedValue(false),wait=useSharedValue(false),anchor=useSharedValue({x:0,y:0}),factor=useSharedValue(1),pointers=useSharedValue(0),kind=useSharedValue('');
  const revision=board.revision,objects=useMemo(()=>routingObjects(board.objects),[board.objects]),connections=useMemo(()=>(board.connectors||[]).map(({id,from,to,style})=>({id,from,to,style})),[board.connectors]);
  const routes=useMemo(()=>connectionGeometry(objects,board.connectors||[]),[objects,board.connectors]);
@@ -33,9 +33,25 @@ export default function CanvasSurface({camera,board,project,scope,selected,selec
  const frames=useSharedValue({count:0,max:0,slow:0});
  useFrameCallback(frame=>{if((!kind.value&&!pinching.value)||frame.timeSincePreviousFrame==null)return;const gap=frame.timeSincePreviousFrame,old=frames.value;frames.value={count:old.count+1,max:Math.max(old.max,gap),slow:old.slow+(gap>32?1:0)};});
  const reportFrames=useCallback(value=>diagnosticMonitor.recordAction(`canvas UI frame intervals: ${value.count} samples; max ${value.max.toFixed(1)}ms; over32ms ${value.slow}; not native FPS`),[]);
- const current=useRef({board,onSelect,onMove,onPose,onDraw,onEditObject,onEditEdge,onResize,onConnect,onStartConnect,onInteractionStart,onErase,onComment,onPlaceComment});current.current={board,onSelect,onMove,onPose,onDraw,onEditObject,onEditEdge,onResize,onConnect,onStartConnect,onInteractionStart,onErase,onComment,onPlaceComment};
+ const current=useRef({board,onSelect,onMove,onPose,onDraw,onEditObject,onEditEdge,onResize,onConnect,onStartConnect,onTransformStart,onInteractionStart,onErase,onComment,onPlaceComment});current.current={board,onSelect,onMove,onPose,onDraw,onEditObject,onEditEdge,onResize,onConnect,onStartConnect,onTransformStart,onInteractionStart,onErase,onComment,onPlaceComment};
  const select=useCallback(id=>current.current.onSelect(id),[]);
- const commit=useCallback((d,points,p,connection,action)=>{if(d&&(d.kind==='move'||d.kind==='resize')){let ok;if(d.kind==='resize'){const o=d.base['$'+d.id];if(o){const box=resizeBox(o,d.dx,d.dy);ok=current.current.onResize?.(d.id,box.width,box.height,d)??false;}}else ok=current.current.onMove(d.ids,d.dx,d.dy,d);const accepted=typeof ok==='object'?ok.accepted:ok!==false,revision=typeof ok==='object'?ok.revision:current.current.board.revision+1;scheduleOnUI(()=>{drag.value=acknowledgeTransform(drag.value,d.operation,revision,accepted);});}if(connection?.target&&connection.target!==connection.from)current.current.onConnect?.(connection.from,connection.target);link.set(null);if(action==='erase'&&points.length)current.current.onErase?.(points);else if(points.length>1)current.current.onDraw(points);stroke.set([]);current.current.onPose(p);},[drag,link,stroke]);
+ const commit=useCallback((d,points,p,connection,action)=>{if(d&&(d.kind==='move'||d.kind==='resize')){let ok;if(d.kind==='resize'){const o=d.base['$'+d.id];if(o){const box=resizeBox(o,d.dx,d.dy);ok=current.current.onResize?.(d.id,box.width,box.height,d)??false;}}else ok=current.current.onMove(d.ids,d.dx,d.dy,d);const acknowledge=result=>{const accepted=result?.accepted??result!==false;
+   const revision=result?.revision??current.current.board.revision+1;
+   const operation=d.operation;
+   if(accepted)scheduleOnUI(()=>{drag.value=acknowledgeTransform(drag.value,operation,revision,true);});
+   else {
+    const board=current.current.board;
+    const objects=routingObjects(board.objects);
+    const canonicalRevision=board.revision;
+    scheduleOnUI(()=>{
+     if(drag.value?.operation!==operation)return;
+     drag.value=reconcileGeometry(acknowledgeTransform(drag.value,operation,revision,false),objects,canonicalRevision);
+    });
+   }
+  };
+   if(ok?.persistence)void ok.persistence.then(acknowledge,()=>acknowledge(false));else acknowledge(ok);}if(connection?.target&&connection.target!==connection.from)current.current.onConnect?.(connection.from,connection.target);link.set(null);if(action==='erase'&&points.length)current.current.onErase?.(points);else if(points.length>1)current.current.onDraw(points);stroke.set([]);current.current.onPose(p);},[drag,link,stroke]);
+ const sharedTransform=!!onTransformStart;
+ const startTransform=useCallback((operation,ids)=>current.current.onTransformStart?.(operation,ids),[]);
  const activity=useCallback(()=>current.current.onInteractionStart?.(),[]);
  const openComment=useCallback(id=>current.current.onComment?.(id),[]),placeComment=useCallback(point=>current.current.onPlaceComment?.(point),[]);
  const eraseAt=useCallback(points=>current.current.onErase?.(points),[]);
@@ -56,10 +72,10 @@ export default function CanvasSurface({camera,board,project,scope,selected,selec
    if(wait.value||pinching.value)return;scheduleOnRN(activity);frames.value={count:0,max:0,slow:0};start.value=pose.value;
    const projected=objects.map(o=>previewBox(o,drag.value)),x=e.x-e.translationX,y=e.y-e.translationY,hit=hitObject(projected,x,y,pose.value),resize=(mode==='select')?hitResize(projected,selected,x,y,pose.value):null,dot=(mode==='select'||mode==='connect')?hitConnect(projected,selected,x,y,pose.value):null;
    if(dot){kind.value='connect';const p=worldPoint(e.x,e.y,pose.value);link.value={from:dot.id,x:p.x,y:p.y,target:''};}
-   else if(resize){kind.value='resize';drag.value=beginTransform(drag.value,objects,revision,'resize',movingIds(objects,[resize.id]),resize.id);}
+   else if(resize){kind.value='resize';drag.value=beginTransform(drag.value,objects,revision,'resize',movingIds(objects,[resize.id]),resize.id);if(sharedTransform)scheduleOnRN(startTransform,drag.value.operation,drag.value.ids);}
    else if(mode==='draw'||mode==='erase'){kind.value=mode;stroke.value=[worldPoint(e.x,e.y,pose.value)];}
    else if(mode==='select'&&hit&&!hit.locked){const ids=movingIds(objects,selected.indexOf(hit.id)>=0?selected:[hit.id]);let locked=false;for(let i=0;i<objects.length;i++)if(ids.indexOf(objects[i].id)>=0&&objects[i].locked)locked=true;
-    if(!locked){kind.value='move';drag.value=beginTransform(drag.value,objects,revision,'move',ids);if(selected.indexOf(hit.id)<0)scheduleOnRN(select,hit.id);}else kind.value='pan';
+    if(!locked){kind.value='move';drag.value=beginTransform(drag.value,objects,revision,'move',ids);if(sharedTransform)scheduleOnRN(startTransform,drag.value.operation,ids);if(selected.indexOf(hit.id)<0)scheduleOnRN(select,hit.id);}else kind.value='pan';
    }else kind.value='pan';
   },
   onUpdate:e=>{if(wait.value||pinching.value||e.numberOfPointers!==1)return;
@@ -68,7 +84,7 @@ export default function CanvasSurface({camera,board,project,scope,selected,selec
    else if((kind.value==='draw'||kind.value==='erase')&&stroke.value.length<2000)stroke.value=[...stroke.value,worldPoint(e.x,e.y,pose.value)];
    else if(kind.value==='pan')pose.value={...start.value,x:start.value.x+e.translationX,y:start.value.y+e.translationY};
   },
-  onFinalize:e=>{if(e?.state===1||e?.state===3){drag.value=cancelTransform(drag.value);link.value=null;stroke.value=[];}else if(kind.value){if(kind.value==='move'||kind.value==='resize')drag.value={...drag.value,pending:true};scheduleOnRN(commit,kind.value==='move'||kind.value==='resize'?transformCommand(drag.value):null,stroke.value,pose.value,link.value,kind.value);scheduleOnRN(reportFrames,frames.value);}kind.value='';},
+  onFinalize:e=>{if(e?.state===1||e?.state===3){drag.value=cancelTransform(drag.value);link.value=null;stroke.value=[];}else if(kind.value){if(kind.value==='move'||kind.value==='resize')drag.value={...drag.value,pending:true,persisting:sharedTransform};scheduleOnRN(commit,kind.value==='move'||kind.value==='resize'?transformCommand(drag.value):null,stroke.value,pose.value,link.value,kind.value);scheduleOnRN(reportFrames,frames.value);}kind.value='';},
   onTouchesCancel:()=>{drag.value=cancelTransform(drag.value);link.value=null;stroke.value=[];kind.value='';},
  });
  const tap=useTapGesture({cancelsJSResponder:false,enabled:mode!=='editing',onDeactivate:e=>{if(wait.value||pinching.value||mode==='editing')return;if(mode==='comment'){scheduleOnRN(placeComment,worldPoint(e.x,e.y,pose.value));return;}const thread=hitComment(markers,e.x,e.y,pose.value,drag.value);if(thread&&mode!=='draw'&&mode!=='erase'){scheduleOnRN(openComment,thread);return;}if(mode==='erase'&&!wait.value&&!pinching.value){scheduleOnRN(eraseAt,[worldPoint(e.x,e.y,pose.value)]);return;}if(!wait.value&&!pinching.value&&mode!=='draw'&&mode!=='erase'){const dot=(mode==='select'||mode==='connect')?hitConnect(objects,selected,e.x,e.y,pose.value):null,hit=hitObject(objects,e.x,e.y,pose.value);if(dot)scheduleOnRN(startConnect,dot.id);else if(hit)scheduleOnRN(select,hit.id);else{const edge=hitConnector(connections,objects.map(o=>previewBox(o,drag.value)),e.x,e.y,pose.value);if(edge)scheduleOnRN(edit,edge.id,true);else scheduleOnRN(select,'');}}}});

@@ -51,17 +51,17 @@ Caller paths below are static source hits for literal dispatcher action names. D
 | `billingHistory` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Remove with legacy parity | Open |
 | `bootstrap` | `service.cjs` | `cloud/session.cjs` | Redesign for Spark | Open |
 | `commit` | `service.cjs` | `cloud/journal.cjs`, `cloud/v4Writes.cjs`, `screens/workspace/CloudRecovery.js` | Remove with legacy parity | Open |
-| `createCanvasBoard` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
-| `createCanvasConnector` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
-| `createCanvasObject` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
-| `createCanvasThread` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
+| `createCanvasBoard` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
+| `createCanvasConnector` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
+| `createCanvasObject` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
+| `createCanvasThread` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `createProject` | `patch.cjs` | `cloud/v4Writes.cjs` | Direct Firestore | C2 creation and C3 bounded publication · [Typed publication](TYPED-PUBLICATION-CHECKPOINT.md) · Partial |
 | `createProjectRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
 | `createTask` | `patch.cjs` | `cloud/session.cjs`, `cloud/v4Writes.cjs` | Transaction or atomic batch | C2 title/priority journal · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
-| `deleteCanvasBoard` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
-| `deleteCanvasConnector` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
-| `deleteCanvasObjects` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
-| `deleteCanvasThread` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
+| `deleteCanvasBoard` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
+| `deleteCanvasConnector` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
+| `deleteCanvasObjects` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
+| `deleteCanvasThread` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `deleteProject` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
 | `deleteProjectRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
 | `deleteTask` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
@@ -91,10 +91,10 @@ Caller paths below are static source hits for literal dispatcher action names. D
 | `organizationCreate` | `service.cjs` | `screens/workspace/CloudOrganization.js` | Remove with legacy parity | Open |
 | `organizationStructure` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Execute locally | Open |
 | `patch` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | C2 title/priority journal · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
-| `patchCanvas` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
-| `patchCanvasBoard` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
-| `patchCanvasConnector` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
-| `patchCanvasThread` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
+| `patchCanvas` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
+| `patchCanvasBoard` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
+| `patchCanvasConnector` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
+| `patchCanvasThread` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `patchDependencies` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
 | `patchProjectRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
 | `platform` | `service.cjs` | `screens/workspace/CloudPanel.js` | Remove with legacy parity | Open |

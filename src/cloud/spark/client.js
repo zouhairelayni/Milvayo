@@ -90,3 +90,51 @@ export async function prepareSparkPublication(project, expectedUid, {resume=fals
     source:()=>archive??migrationSourceFromWorkspace({projects:[project]}),
   });
 }
+
+const {createCanvasTransport}=require('./canvasTransport.cjs');
+const {openCanvasSync}=require('./canvasSync.cjs');
+const {openCanvasStage}=require('./canvasStage.cjs');
+
+export function openSparkCanvas(expectedUid) {
+  const {controller,emulator}=getSparkAccount();
+  if(!controller||!emulator)throw Error('Shared Canvas requires the Spark demo emulators');
+  const scope=controller.captureVerifiedScope();
+  if(scope.uid!==expectedUid)throw Error('Account changed');
+  const db=getDemoFirestore(emulator);
+  const transport=createCanvasTransport({db,sdk,scope});
+  return {
+    ...transport,
+    async session(projectId,boardId) {
+      scope.assertCurrent();
+      const session=await openCanvasSync({controller,db,sdk,storage:AsyncStorage,projectId,boardId,acquireWriter:acquireLocalWriter});
+      try {scope.assertCurrent();return session;}
+      catch(error){await session.close();throw error;}
+    },
+    async pendingHeaders(projectId) {
+      scope.assertCurrent();
+      const prefix=scope.key+':canvas:';
+      const suffix=':milvayo-spark-pilot-v1:'+scope.uid+':'+projectId+':canvas-v1';
+      const keys=(await AsyncStorage.getAllKeys()).filter(key=>key.startsWith(prefix)&&key.endsWith(suffix));
+      const entries=keys.length?await AsyncStorage.multiGet(keys):[];
+      scope.assertCurrent();
+      return entries.flatMap(([,raw])=>{
+        const item=JSON.parse(raw??'[]')[0];
+        return item?.intent?.kind==='canvas-header'?[item]:[];
+      });
+    },
+    stage:(projectId,boardId,archive,projectEpoch)=>openCanvasStage({scope,projectId,boardId,archive,projectEpoch,storage:AsyncStorage,
+      acquireWriter:acquireLocalWriter,transport}),
+    async loadViewport(projectId,boardId) {
+      scope.assertCurrent();
+      const raw=await AsyncStorage.getItem(scope.key+':canvas-viewport:'+projectId+':'+boardId);
+      scope.assertCurrent();
+      return raw ? require('../../domain/canvas.cjs').viewport(JSON.parse(raw)) : {x:32,y:32,scale:1};
+    },
+    async saveViewport(projectId,boardId,value) {
+      scope.assertCurrent();
+      const pose=require('../../domain/canvas.cjs').viewport(value);
+      await AsyncStorage.setItem(scope.key+':canvas-viewport:'+projectId+':'+boardId,JSON.stringify(pose));
+      scope.assertCurrent();
+    },
+  };
+}

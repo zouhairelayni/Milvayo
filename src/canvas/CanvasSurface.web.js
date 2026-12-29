@@ -34,6 +34,24 @@ export default function CanvasSurface(props){
   const pinch=()=>{const [a,b]=[...touches.current.values()];return {focal:{x:(a.x+b.x)/2,y:(a.y+b.y)/2},distance:Math.hypot(b.x-a.x,b.y-a.y)};};
   const paintEdge=(edge,path)=>{node.querySelector(`#${CSS.escape('canvas-edge-'+edge.id)}`)?.setAttribute('d',path);if(edge.label){const at=pathLabel(path),label=node.querySelector(`#${CSS.escape('canvas-edge-label-'+edge.id)}`);label?.setAttribute('x',at.x);label?.setAttribute('y',at.y);}};
   const resetDrag=()=>{geometry.current=cancelTransform(geometry.current);paintOverlay();const b=current.current.board;for(const o of b.objects){const next=previewBox(o,geometry.current);node.querySelector(`#${CSS.escape('canvas-object-'+o.id)}`)?.setAttribute('transform',`translate(${next.x},${next.y}) scale(${next.width/o.width},${next.height/o.height})`);}for(let i=0;i<b.connectors.length;i++)paintEdge(b.connectors[i],current.current.routes[i]?.d||'');node.querySelector('#canvas-drawing-stroke')?.setAttribute('d','');node.querySelector('#canvas-connection-preview')?.setAttribute('d','');node.querySelector('#canvas-connection-target')?.setAttribute('width','0');};
+  const finishTransform=submit=>{
+   const operation=geometry.current.operation;
+   geometry.current={...geometry.current,pending:true,persisting:!!current.current.onTransformStart};
+   const receipt=submit(geometry.current);
+   const acknowledge=result=>{
+    if(host.current!==node||geometry.current?.operation!==operation)return;
+    geometry.current=acknowledgeTransform(geometry.current,operation,
+     result?.revision??current.current.board.revision+1,result?.accepted??result!==false);
+    if(result===false||result?.accepted===false){
+     const board=current.current.board;
+     geometry.current=reconcileGeometry(geometry.current,board.objects,board.revision);
+     resetDrag();
+    }
+   };
+   if(receipt?.persistence)void receipt.persistence.then(acknowledge,()=>acknowledge(false));
+   else acknowledge(receipt);
+  };
+
   const down=e=>{
    if(current.current.mode==='editing'||e.button!==0&&e.pointerType==='mouse')return;current.current.onInteractionStart?.();e.preventDefault();node.setPointerCapture?.(e.pointerId);const p=point(e);touches.current.set(e.pointerId,p);
    if(touches.current.size>=2){resetDrag();session.current={kind:'pinch',start:pose.current,...pinch()};return;}
@@ -41,7 +59,7 @@ export default function CanvasSurface(props){
    let ids=hit?movingIds(board.objects,selected.includes(hit.id)?selected:[hit.id]):[];
    const resize=mode==='select'?hitResize(board.objects.map(o=>previewBox(o,geometry.current)),selected,p.x,p.y,pose.current):null,dot=mode==='select'||mode==='connect'?hitConnect(board.objects,selected,p.x,p.y,pose.current):null;
    const kind=dot?'connect':resize?'resize':mode==='draw'?'draw':mode==='erase'?'erase':mode==='select'&&hit&&!board.objects.some(o=>ids.includes(o.id)&&o.locked)?'move':'pan';
-   if(resize)ids=movingIds(board.objects,[resize.id]);const transform=kind==='move'||kind==='resize'?beginTransform(geometry.current,board.objects,board.revision,kind,ids,resize?.id):null;if(transform)geometry.current=transform;
+   if(resize)ids=movingIds(board.objects,[resize.id]);const transform=kind==='move'||kind==='resize'?beginTransform(geometry.current,board.objects,board.revision,kind,ids,resize?.id):null;if(transform){geometry.current=transform;current.current.onTransformStart?.(transform.operation,ids);}
    session.current={transform,kind,point:p,start:pose.current,ids,boxes:board.objects.filter(o=>kind==='resize'?o.id===resize.id:ids.includes(o.id)).map(o=>({x:o.x,y:o.y,width:o.width,height:o.height})),hit,resize,dot,target:'',dx:0,dy:0,points:[worldPoint(p.x,p.y,pose.current)]};
   };
   const move=e=>{
@@ -60,9 +78,9 @@ export default function CanvasSurface(props){
   const end=e=>{
    if(!touches.current.has(e.pointerId))return;touches.current.delete(e.pointerId);const s=session.current;if(node.hasPointerCapture?.(e.pointerId))node.releasePointerCapture(e.pointerId);
    if(s&&e.type!=='pointercancel'){
-    if(s.kind==='resize'&&(Math.abs(s.dx)+Math.abs(s.dy)>2)){const next=resizeBox(s.resize,s.dx,s.dy);geometry.current={...geometry.current,pending:true};const receipt=current.current.onResize?.(s.resize.id,next.width,next.height,geometry.current);geometry.current=acknowledgeTransform(geometry.current,geometry.current.operation,receipt?.revision??current.current.board.revision+1,receipt?.accepted??receipt!==false);if(receipt===false||receipt?.accepted===false)resetDrag();}
+    if(s.kind==='resize'&&(Math.abs(s.dx)+Math.abs(s.dy)>2)){const next=resizeBox(s.resize,s.dx,s.dy);finishTransform(gesture=>current.current.onResize?.(s.resize.id,next.width,next.height,gesture));}
     else if(s.kind==='connect'){if(s.target)current.current.onConnect?.(s.dot.id,s.target);else if(Math.abs(s.dx)+Math.abs(s.dy)<=2)current.current.onStartConnect?.(s.dot.id);resetDrag();}
-    else if(s.kind==='move'&&(Math.abs(s.dx)+Math.abs(s.dy)>2)){geometry.current={...geometry.current,pending:true};const receipt=current.current.onMove(s.ids,s.dx,s.dy,geometry.current);geometry.current=acknowledgeTransform(geometry.current,geometry.current.operation,receipt?.revision??current.current.board.revision+1,receipt?.accepted??receipt!==false);if(receipt===false||receipt?.accepted===false)resetDrag();}
+    else if(s.kind==='move'&&(Math.abs(s.dx)+Math.abs(s.dy)>2)){finishTransform(gesture=>current.current.onMove(s.ids,s.dx,s.dy,gesture));}
     else if(s.kind==='erase'){current.current.onErase?.(s.points);resetDrag();}
     else if(s.kind==='draw'&&s.points.length>1){current.current.onDraw(s.points);resetDrag();}
     else if(s.kind!=='pinch'&&s.kind!=='wait'&&Math.abs(s.dx||0)+Math.abs(s.dy||0)<=2){const thread=hitComment(current.current.markers||[],s.point.x,s.point.y,pose.current,geometry.current);if(current.current.mode==='comment')current.current.onPlaceComment?.(worldPoint(s.point.x,s.point.y,pose.current));else if(thread)current.current.onComment?.(thread);else if(s.hit)current.current.onSelect(s.hit.id);else{const b=current.current.board,edge=hitConnector(b.connectors,b.objects.map(o=>previewBox(o,geometry.current)),s.point.x,s.point.y,pose.current);if(edge)current.current.onEditEdge?.(edge.id);else current.current.onSelect('');}}

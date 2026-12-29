@@ -3,17 +3,29 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {load}=require('../helpers/diagram-harness.cjs'),{lifecycleHarness}=require('../helpers/lifecycle-harness.cjs'),{nodes,control}=require('../helpers/screen-harness.cjs');
 const model=require('../../src/domain/model.cjs'),canvas=require('../../src/domain/canvas.cjs');
-function setup(){
+function setup(sharedEnabled=false){
  const h=lifecycleHarness(),workspace={selectedId:'p',projects:[model.makeProject({id:'p',name:'Project A'})]};let editorLoads=0,saveOK=true;
  const store={workspace,workspaceId:'local',saveCanvas(board,expected){if(!saveOK)return false;workspace.projects=[canvas.saveBoard(workspace.projects[0],board,expected)];return true;},flush:async()=>true,createSnapshot:()=>true,deleteCanvas(){}};
  const mocks={react:h.hooks,'react-native':{View:'View'},'../../ui/ui':new Proxy({},{get:(_,k)=>k}),'../../store/store':{useStore:()=>store},'../../ui/theme/theme':{useTheme:()=>({c:{danger:'#f88'}})},'../../canvas/importBoardFile':{importBoardFile:async()=>null}};
  Object.defineProperty(mocks,'./CanvasEditor',{get(){editorLoads++;return {__esModule:true,default:'Editor'};}});
+ mocks['./SharedCanvas']={__esModule:true,default:'SharedCanvas'};
  const mod=load('src/screens/canvas/CanvasLibrary.js',mocks,['template']);
- return {h,render:()=>h.render(mod.default,{}),workspace,get editorLoads(){return editorLoads;},fail:()=>{saveOK=false;},mod};
+ return {h,render:()=>h.render(mod.default,{sharedEnabled}),workspace,get editorLoads(){return editorLoads;},fail:()=>{saveOK=false;},mod};
 }
 test('Canvas library stays lightweight, creates durable project boards and loads the editor only on entry',async()=>{
  const s=setup();let tree=s.render();assert.equal(s.editorLoads,0);control(tree,'New canvas').props.onPress();tree=s.render();nodes(tree).find(n=>n.props.accessibilityLabel==='Canvas name').props.onChangeText('Delivery map');tree=s.render();
  await control(tree,'Create canvas').props.onPress();tree=s.render();assert.equal(s.workspace.projects[0].canvases.length,1);assert.equal(tree.type,'Editor');assert.equal(tree.props.board.title,'Delivery map');assert.equal(s.editorLoads,1);assert.equal(s.workspace.projects[0].tasks.length,0);
+});
+test('shared Canvas selection is explicit and leaves local project boards alone',()=>{
+ const s=setup(true);
+ let tree=s.render();
+ assert.equal(s.editorLoads,0);
+ control(tree,'Shared canvas').props.onPress();
+ tree=s.render();
+ assert.equal(tree.type,'SharedCanvas');
+ assert.equal(s.workspace.projects[0].canvases.length,0);
+ tree.props.onBack();
+ assert.ok(control(s.render(),'New canvas'));
 });
 test('rejected creation keeps its draft and error visible, and all templates normalize without canonical mutation',async()=>{
  const s=setup();s.fail();let tree=s.render();control(tree,'New canvas').props.onPress();tree=s.render();nodes(tree).find(n=>n.props.accessibilityLabel==='Canvas name').props.onChangeText('Keep this draft');tree=s.render();await control(tree,'Create canvas').props.onPress();tree=s.render();assert.equal(nodes(tree).find(n=>n.props.accessibilityLabel==='Canvas name').props.value,'Keep this draft');assert.equal(s.workspace.projects[0].canvases.length,0);assert.equal(s.editorLoads,0);

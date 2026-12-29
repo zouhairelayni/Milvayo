@@ -83,7 +83,8 @@ const SCREENS = {
   activity: Activity,
   settings: Settings,
   more: More,
-  canvas: function CanvasRoute(props) { const Canvas = require('../screens/canvas/CanvasLibrary').default; return <Canvas {...props}/>; },
+  canvas: function CanvasRoute(props) { const Canvas = require('../screens/canvas/CanvasLibrary').default; return <Canvas {...props} sharedEnabled={process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_PROJECT_ID==='demo-milvayo-spark' &&
+    process.env.EXPO_PUBLIC_MILVAYO_AUTH_EMULATOR==='true'}/>; },
 };
 
 // Phone bottom bar: Home, Work, Projects, More (plus the centre Create button). Each section's views sit in the pill under the header.
