@@ -188,7 +188,10 @@ test('versioned typed copies edit one canonical record and preserve verified exp
   } });
   assert.equal((await concurrentExport.exportProject(pid)).records.find(row => row.kind === 'tasks').data.title, old.title);
   assert.equal((await owner.api.getTask(pid, 'task', 1)).title, 'Changed after readback');
-  assert.deepEqual((await sdk.getDocFromServer(root)).data(), rootAfterMembership);
+  assert.deepEqual((await sdk.getDocFromServer(root)).data(), {...rootAfterMembership,
+    aclRevision: (rootAfterMembership.aclRevision ?? 0) + 2,
+    inviteEpoch: (rootAfterMembership.inviteEpoch ?? 0) + 1,
+  });
   await assert.rejects(peer.api.openProject(pid), { code: 'permission-denied' });
   await assert.rejects(owner.api.openProject('typed-nonexistent-project'), { code: 'permission-denied' });
 

@@ -7,7 +7,7 @@ import ProjectPublication from './ProjectPublication';
 
 // Only a verified emulator account can mount a shared editor. No Firestore
 // call or listener is made by this launcher on local, guest or live screens.
-export default function SharedWork({active=true,timeOnly=false,localProject=null}) {
+export default function SharedWork({active=true,timeOnly=false,localProject=null,governanceMode=null}) {
   const [account,setAccount]=useState(null);
   const [open,setOpen]=useState(false);
   const [snapshot,setSnapshot]=useState(null);
@@ -41,7 +41,9 @@ export default function SharedWork({active=true,timeOnly=false,localProject=null
     setOpen(false);
   }
   if(!active||!account)return null;
-  const label=timeOnly?'Shared time entries':'Shared tasks';
+  const label=governanceMode?{projects:'Shared governance',delivery:'Shared delivery',discussion:'Shared discussion'}[governanceMode]:
+    timeOnly?'Shared time entries':'Shared tasks';
+  const Governance=open&&governanceMode?require('./SharedGovernance').default:null;
   return <>
     <Button label={label} variant="secondary" onPress={()=>{setSnapshot(null);setOpen(true);}}/>
     {open?<Sheet visible onClose={requestClose} title={label} footer={<>
@@ -49,8 +51,10 @@ export default function SharedWork({active=true,timeOnly=false,localProject=null
       <Button label="Done" onPress={requestClose}/>
     </>}>
       <T muted size={13}>Demo emulator only. Publishing a project requires explicit approval here.</T>
+      {Governance?<Governance key={account} uid={account} mode={governanceMode} dismissalGuard={dismissalGuard}/>:<>
       {!timeOnly?<ProjectPublication key={account+':'+localProject?.id} uid={account} project={localProject} selection={snapshot}/>:null}
       <SparkCollaboration key={account} uid={account} dismissalGuard={dismissalGuard} timeOnly={timeOnly} onSnapshot={timeOnly?null:setSnapshot}/>
+      </>}
     </Sheet>:null}
   </>;
 }

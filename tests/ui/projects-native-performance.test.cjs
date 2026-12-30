@@ -17,7 +17,7 @@ function setup(platform='android',count=100){
   '../../ui/theme/theme':{useTheme:()=>({c:{surface:'#17191C',line:'#333333',muted:'#bbbbbb'}})},'../../governance/store':{useStore:()=>({})},
   '../../governance/pm':{HEALTH_COLOR:{}},'./pm/PmDocs':{},'./pm/PmRisks':{},'./pm/PmWbs':{},'./CreateProjectSheet':'CreateProjectSheet',
   '../../components/inline/TaskMarkdown':'TaskMarkdown','../../components/charts/StudioCharts':{CompletionArc:'CompletionArc',BudgetComparison:'BudgetComparison'},'./pm/pmui':{},
- },['ProjectCard']);
+ },['ProjectCard'],{process:{env:{}}});
  return {h,store,actions,mod,allow:value=>{allowed=value;},render:props=>h.render(mod.Projects,props||{})};
 }
 test('native Projects bounds initial cards and batches while web and embedded management retain their existing pagination',()=>{

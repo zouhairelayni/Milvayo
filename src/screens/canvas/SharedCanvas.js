@@ -10,7 +10,7 @@ import CanvasEditor from './CanvasEditor';
 const {id,iso}=require('../../domain/model.cjs');
 const {blocksCanvasDismissal}=require('../../cloud/spark/canvasSync.cjs');
 const {incarnation}=require('../../cloud/spark/model.cjs');
-const {captureEditBasis,adaptEditorCommand,inverseCommand,planWrites,projectBoard,rowKey,MAX_BOARD_BYTES,MAX_ROW_BYTES,planImport}=require('../../cloud/spark/canvasModel.cjs');
+const {canvasSourceKey,captureEditBasis,adaptEditorCommand,inverseCommand,planWrites,projectBoard,rowKey,MAX_BOARD_BYTES,MAX_ROW_BYTES,planImport}=require('../../cloud/spark/canvasModel.cjs');
 
 export default function SharedCanvas({onBack,template}) {
  const [uid,setUid]=useState(null);
@@ -221,6 +221,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
  const failed=useRef(null),draftReader=useRef(null);
  const history=useRef({undo:[],redo:[],direction:new Map()});
  const [sourceTasks,setSourceTasks]=useState([]),[sourceCursor,setSourceCursor]=useState();
+ const [sources,setSources]=useState([]),[governanceCursor,setGovernanceCursor]=useState();
  const [readonly,setReadonly]=useState(false),[review,setReview]=useState(null),[historyOpen,setHistoryOpen]=useState(false);
  function renderRecords(value) {
   if(value.inaccessible)return;
@@ -325,7 +326,8 @@ function SharedEditor({api,uid,project,header,onClose}) {
   }finally{pending.current=false;}
  }
  function taskEpochs() {
-  return Object.fromEntries(sourceTasks.map(task=>['task-'+task.id,task.epoch]));
+  return Object.fromEntries([...sourceTasks.map(task=>['task-'+task.id,task.epoch]),
+   ...sources.map(row=>[canvasSourceKey(row.kind==='pm-doc'?'document':row.kind,row.id),incarnation(row.lifecycle).epoch])]);
  }
  function makeIntent(command,original,board) {
   const mutationId=id('canvas-op');
@@ -357,6 +359,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
   setCursor(undefined);
   setJournal(null);
   setSourceTasks([]);
+  setSources([]);
   setNotice(error.message);
  }
  function requestClose() {
@@ -471,7 +474,11 @@ function SharedEditor({api,uid,project,header,onClose}) {
 
  const phase=readonly?'Read only':!state.current?.complete?'Partial board':journal?.awaiting.length?'Awaiting verification':
   journal?.journal.length?'Local changes pending':state.current.records.size>=100?'All pages loaded · earlier pages cached':'Verified board';
- const scopedProject={id:project.id,name:project.name,description:'',tasks:sourceTasks,phases:[],governance:{risks:[],wbs:[],docs:[]},sprints:[]};
+ const fromSources=kind=>sources.filter(row=>row.kind===kind).map(row=>({...row.data,id:row.id}));
+ const scopedProject={id:project.id,name:project.name,description:'',sharedGovernanceSources:state.current?.project.editVersion===1,tasks:sourceTasks,phases:[],
+  governance:{risks:fromSources('risk'),wbs:fromSources('wbs').map(row=>({...row,hours:row.hours/100})),
+   docs:Object.fromEntries(fromSources('pm-doc').map(row=>[row.id,{status:row.status,values:{}}]))},
+  sprints:fromSources('sprint')};
  return <View style={{flex:1}}>
   {notice?<T accessibilityRole="alert">{notice}</T>:null}
   {!readonly?<Button label={sourceCursor?'Load more task sources':'Refresh task sources'} variant="secondary" onPress={async()=>{
@@ -485,6 +492,18 @@ function SharedEditor({api,uid,project,header,onClose}) {
     }
    }catch(error){if(state.current===value)setNotice(error.message);}
   }}/>:null}
+  {state.current?.project.editVersion===1?<Button label={governanceCursor?'Load more governance sources':'Refresh governance sources'}
+   variant="secondary" onPress={async()=>{
+    const value=state.current;
+    if(!value||value.inaccessible)return;
+    try{
+     const page=await api.sourceGovernance(project.id,governanceCursor);
+     if(state.current===value&&!value.inaccessible){
+      setSources(previous=>governanceCursor?[...previous,...page.rows]:page.rows);
+      setGovernanceCursor(page.next);
+     }
+    }catch(error){if(state.current===value)setNotice(error.message);}
+   }}/>:null}
   {cursor?<Button label="Load next page" variant="secondary" onPress={()=>watch(state.current,cursor)}/>:null}
   {view.unavailable.length?<Button label="Archived and unavailable records" variant="secondary" onPress={()=>setHistoryOpen(true)}/>:null}
   {historyOpen?<Sheet visible title="Canvas history" onClose={()=>setHistoryOpen(false)}>
@@ -550,7 +569,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
    }catch(error){setNotice(error.message);}
   }}/>:null}
   <CanvasEditor board={view.board} project={scopedProject} scope={uid+':'+project.id+':'+header.id}
-   onClose={requestClose} shared={{draftReader,commit,retry,saveViewport,travel,exportBackup,status:phase,sourceComplete:!sourceCursor&&sourceTasks.length>0,
+   onClose={requestClose} shared={{governanceSources:state.current?.project.editVersion===1,draftReader,commit,retry,saveViewport,travel,exportBackup,status:phase,sourceComplete:!sourceCursor&&sourceTasks.length>0,
     capture:(board,targets)=>captureEditBasis(view.basis,board,targets,uid,taskEpochs()),
     canUndo:history.current.undo.length>0,canRedo:history.current.redo.length>0}}/>
  </View>;

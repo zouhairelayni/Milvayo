@@ -50,6 +50,11 @@
     { "collectionGroup": "canvasRows", "fieldPath": "lifecycle", "indexes": [] },
     { "collectionGroup": "canvasRows", "fieldPath": "createdAt", "indexes": [] },
     { "collectionGroup": "canvasRows", "fieldPath": "updatedAt", "indexes": [] },
-    { "collectionGroup": "canvasRows", "fieldPath": "resolvedAt", "indexes": [] }
+    { "collectionGroup": "canvasRows", "fieldPath": "resolvedAt", "indexes": [] },
+    { "collectionGroup": "governanceRecords", "fieldPath": "data", "indexes": [] },
+    { "collectionGroup": "governanceRecords", "fieldPath": "lastMutation", "indexes": [] },
+    { "collectionGroup": "governanceRecords", "fieldPath": "lifecycle", "indexes": [] },
+    { "collectionGroup": "governanceRecords", "fieldPath": "createdAt", "indexes": [] },
+    { "collectionGroup": "governanceRecords", "fieldPath": "updatedAt", "indexes": [] }
   ]
 }

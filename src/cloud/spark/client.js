@@ -36,6 +36,7 @@ export function openSparkCollaboration(expectedUid) {
     createProject:bind(pilot.createProject),
     listProjects:bind(pilot.listProjects),
     openProject:bind(pilot.openProject),
+    getTask:bind(pilot.getTask),
     grant:bind(pilot.grant),
     sendInvitation:bind(pilot.sendInvitation),
     acceptInvitation:bind(pilot.acceptInvitation),

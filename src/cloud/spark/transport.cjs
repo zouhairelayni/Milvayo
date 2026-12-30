@@ -17,6 +17,7 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
     ...row.data, protocol: M.PROTOCOL, editVersion: 1, projectId: p,
     revision: Math.max(row.edit?.revision ?? 1, row.lifecycle?.revision ?? 1), lastMutation: row.edit,
     ...(row.lifecycle === undefined ? {} : { lifecycle: row.lifecycle }),
+    ...(row.delivery ? {delivery:row.delivery} : {}),
   } : null;
   async function createProject(p, name) {
     const record = M.makeProject(p, uid, name);
@@ -33,12 +34,13 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
       const next = M.changeMember(old.data(), uid, target, role);
       const current = old.data();
       if (JSON.stringify(next.roles) === JSON.stringify(current.roles) && JSON.stringify(next.memberUids) === JSON.stringify(current.memberUids)) return { outcome: 'noop' };
+      const removed = next.memberUids.length < current.memberUids.length;
       if (current.protocol === 2) {
         if (current.editVersion !== 1 || current.state !== 'published') throw Error('Editable copy required');
-        tx.update(ref, next);
+        tx.update(ref, {...next,aclRevision:(current.aclRevision??0)+1,
+          ...(removed?{inviteEpoch:(current.inviteEpoch??0)+1}:{})});
         return { outcome: 'write' };
       }
-      const removed = next.memberUids.length < current.memberUids.length;
       const epoch = removed ? { inviteEpoch: (current.inviteEpoch ?? 0) + 1 } : {};
       tx.update(ref, { ...next, ...epoch, revision: current.revision + 1 });
       return { outcome: 'write' };
@@ -141,17 +143,18 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
     return { rows, ...(snapshots.length ? { snapshots } : {}),
       nextCursor: snapshot.size === pageLimit ? snapshot.docs.at(-1).id : null };
   }
-  async function openProject(p) {
+  async function openProject(p, { includeMembers = false } = {}) {
     const snapshot = await sdk.getDocFromServer(root(p));
     const state = snapshot.data();
     if (!state || !(state.protocol === 1 ||
         (state.protocol === 2 && state.editVersion === 1 && state.state === 'published'))) {
       throw Error('Shared task editing is unavailable for this project');
     }
-    return { role: state.ownerUid === uid ? 'owner' : state.roles[uid], editVersion: state.editVersion, ...(state.lifecycle ? { lifecycle: state.lifecycle } : {}), ...(state.lifecycle || state.revision > 1 ? { revision: state.revision ?? state.lifecycle.revision } : {}) };
+    return { ...(includeMembers ? { memberUids: state.memberUids } : {}), role: state.ownerUid === uid ? 'owner' : state.roles[uid], editVersion: state.editVersion, ...(state.lifecycle ? { lifecycle: state.lifecycle } : {}), ...(state.lifecycle || state.revision > 1 ? { revision: state.revision ?? state.lifecycle.revision } : {}) };
   }
-  async function getTask(project, taskId, editVersion) {
+  async function getTask(project, taskId, editVersion, { requireVerified = false } = {}) {
     const snapshot = await sdk.getDocFromServer((editVersion === 1 ? typedTask : task)(project, taskId));
+    if(requireVerified&&(snapshot.metadata?.fromCache||snapshot.metadata?.hasPendingWrites))throw Error('Task revision is not server confirmed');
     return editVersion === 1 ? typedView(project, snapshot.data()) : snapshot.data() ?? null;
   }
   // Scope and unsubscribe this listener with the active view. No polling/heads,

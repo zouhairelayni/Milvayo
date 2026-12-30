@@ -31,7 +31,16 @@ test('shared Canvas rejects malformed, lossy or oversized canonical fields', () 
   assert.throws(() => validateData('object', diagram([root, { ...leaf, parent: leaf.id }])));
   assert.throws(() => validateData('object', { ...note, type: 'draw', payload: '{' }));
   assert.throws(() => validateData('object', { ...note, type: 'linked', sourceType: 'risk',
-    sourceMode: 'live', sourceId: 'risk', payload: '{}' }));
+    sourceMode: 'live', sourceId: 'register', payload: '{}' }));
+});
+
+test('shared Canvas accepts live governance rows but excludes synthetic source entries', () => {
+  for (const sourceType of ['risk', 'wbs', 'sprint', 'document']) {
+    const data = { ...note, type: 'linked', sourceType, sourceMode: 'live', sourceId: 'record', payload: '{}' };
+    assert.deepEqual(validateData('object', data), data);
+  }
+  assert.throws(() => validateData('object', { ...note, type: 'linked', sourceType: 'wbs',
+    sourceMode: 'live', sourceId: 'w0', payload: '{}' }));
 });
 
 test('shared Canvas checks typed references and refuses duplicate or cross-board rows', () => {

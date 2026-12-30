@@ -45,6 +45,7 @@ function sourceOptions(project){
  const link=(sourceType,sourceId,title)=>({title,sourceType,sourceId,projectId:project.id,mode:'live'});
  return [link('project',project.id,'Project details · '+project.name),link('wbs','w0','WBS diagram'),link('risk','register','Risk register'),link('roadmap',project.id,'Project roadmap'),link('roadmap',project.id,'Milestones roadmap')].map((o,i)=>i===4?{...o,scopeType:'milestones'}:o).concat(
   project.tasks.map(t=>link('task',t.id,t.title)),project.governance.risks.map(r=>link('risk',r.id,r.title)),
+  (project.sharedGovernanceSources?project.governance.wbs.filter(row=>row.id!=='w0').map(row=>link('wbs',row.id,row.name)):[]),
   stakeholderRows(project).map(s=>link('stakeholder',s.id,s.name||'Unnamed stakeholder')),
   Object.keys(project.governance.docs).map(id=>link('document',id,id)),project.sprints.map(s=>link('sprint',s.id,s.name)),
   project.phases.map(p=>({...link('roadmap',project.id,`${p.name} roadmap`),scopeType:'phase',scopeId:p.id})),

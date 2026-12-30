@@ -6,6 +6,11 @@ const { validateWbs } = require('../../domain/governanceCore.cjs');
 const { utf8Bytes } = require('../../store/importFiles.cjs');
 const { id, canonicalText } = require('./model.cjs');
 
+const governanceSourceKinds = {risk:'risk',wbs:'wbs',sprint:'sprint',document:'pm-doc'};
+function canvasSourceKey(type, sourceId) {
+  return id((governanceSourceKinds[type] ?? type)+'-'+id(sourceId));
+}
+
 const MAX_ROWS = 1000;
 const MAX_BOARD_BYTES = 8 * 1024 * 1024;
 const MAX_ROW_BYTES = 64 * 1024;
@@ -170,7 +175,9 @@ function validateData(kind, data) {
         id(data.sourceId);
         requireValid(SOURCE_TYPES.includes(data.sourceType) &&
           (data.sourceMode === 'snapshot' ||
-            (data.sourceMode === 'live' && ['task', 'project'].includes(data.sourceType))), 'source');
+            (data.sourceMode === 'live' && (['task','project','risk','wbs','sprint','document'].includes(data.sourceType) &&
+              !(data.sourceType === 'risk' && data.sourceId === 'register') &&
+              !(data.sourceType === 'wbs' && data.sourceId === 'w0')))), 'source');
       }
       decodePayload(data);
       break;
@@ -222,7 +229,7 @@ function validateWorkingSet(rows, projectId, boardId) {
   return byKey;
 }
 module.exports = { MAX_ROWS, MAX_BOARD_BYTES, MAX_ROW_BYTES, MAX_PAYLOAD_BYTES,
-  rowKey, stable, validateData, decodePayload, validateWorkingSet };
+  rowKey, canvasSourceKey, stable, validateData, decodePayload, validateWorkingSet };
 
 const Canvas = require('../../domain/canvas.cjs');
 const { incarnation } = require('./model.cjs');
@@ -371,8 +378,8 @@ function captureEditBasis({ project, header, records, complete }, board, targets
     for (const reference of referenceKeys(row.kind, row.data, records)) capture(reference);
     if (row.kind === 'object') {
       for (const member of row.data.members) capture(rowKey('object', member));
-      if (row.data.sourceMode === 'live' && row.data.sourceType === 'task') {
-        const source = 'task-' + row.data.sourceId;
+      if (row.data.sourceMode === 'live' && row.data.sourceType !== 'project') {
+        const source = canvasSourceKey(row.data.sourceType,row.data.sourceId);
         if (Object.hasOwn(sourceEpochs, source)) sources[source] = sourceEpochs[source];
       }
     }
@@ -424,7 +431,7 @@ function planCommand({ project, header, records, actor, mutationId, changes, sou
         if (desired.sourceType === 'project') {
           requireValid(desired.sourceId === project.id, 'cross-project source');
         } else {
-          const key = 'task-' + id(desired.sourceId);
+          const key = canvasSourceKey(desired.sourceType,desired.sourceId);
           requireValid(Object.hasOwn(sourceEpochs, key), 'unverified source');
           references[key] = sourceEpochs[key];
         }

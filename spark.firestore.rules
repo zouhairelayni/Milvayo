@@ -33,6 +33,24 @@ service cloud.firestore {
         validTitle(p.name) && p.revision is int && p.revision >= 1 && p.revision <= 9007199254740991 && p.state == 'active' && memberShape(p);
     }
     function inviteEpoch(p) { return p.get('inviteEpoch', 0); }
+    function effectiveInviteEpoch(p) {
+      return inviteEpoch(p) + (editableRoot(p) ? lifecycleEpoch(p) : 0);
+    }
+    function inviteEligible(p) { return p.protocol == 1 && p.state == 'active' || editableRoot(p); }
+    function inviteMatchesProject(invitation, p) {
+      return inviteEligible(p) && invitation.get('protocol',1) == p.protocol &&
+        invitation.epoch == effectiveInviteEpoch(p);
+    }
+    function typedAclUpdate(pid, old, next) {
+      let removed = old.memberUids.toSet().difference(next.memberUids.toSet()).size() > 0;
+      return editableRoot(old) && live(old) && memberShape(next) &&
+        next.aclRevision is int && next.aclRevision == old.get('aclRevision',0) + 1 &&
+        next.aclRevision <= 9007199254740991 && inviteEpoch(next) is int &&
+        inviteEpoch(next) >= 0 && inviteEpoch(next) <= 9007199254740991 &&
+        (owner(old) ? inviteEpoch(next) == inviteEpoch(old) + (removed ? 1 : 0) &&
+          next.diff(old).affectedKeys().hasOnly(['roles','memberUids','aclRevision','inviteEpoch']) :
+          signedIn() && acceptsMembership(pid,next,old));
+    }
     function invitePath(pid, iid) {
       return /databases/$(database)/documents/sparkProjects/$(pid)/invitations/$(iid);
     }
@@ -91,6 +109,7 @@ service cloud.firestore {
     function typedLifecycle(pid, key, p, old, next) {
       return editableRoot(p) && taskModerator(p) && old.kind == 'task' && old.key == key &&
         key == 'task-' + old.data.id && projectFence(pid, p, next) &&
+        old.get('delivery',{}).get('sprintId','') == '' && old.get('delivery',{}).get('releaseId','') == '' &&
         next.diff(old).affectedKeys().hasOnly(['lifecycle','projectEpoch']) &&
         lifecycleChange(old, next, typedRevision(old));
     }
@@ -102,8 +121,9 @@ service cloud.firestore {
     }
     function inviteId(iid) { return iid.matches('^[a-f0-9]{64}$'); }
     function validInvitation(i) {
-      return i.keys().hasOnly(['email', 'role', 'state', 'epoch', 'expiresAt', 'acceptedBy']) &&
+      return i.keys().hasOnly(['email', 'role', 'state', 'epoch', 'expiresAt', 'acceptedBy','protocol']) &&
         i.keys().hasAll(['email', 'role', 'state', 'epoch', 'expiresAt', 'acceptedBy']) &&
+        (!('protocol' in i) || i.protocol is int && i.protocol == 2) &&
         i.email is string && i.email.size() <= 254 && i.email.matches('^[^@ ]+@[^@ ]+$') &&
         i.email == i.email.lower() && i.role in ['viewer', 'commenter', 'contributor', 'manager'] &&
         i.state in ['pending', 'accepted', 'revoked'] && i.epoch is int && i.epoch >= 0 &&
@@ -129,7 +149,7 @@ service cloud.firestore {
       let claim = getAfter(claimPath(pid, request.auth.uid)).data;
       return claim.claimedAt == request.time && consumesInvitation(pid, claim.inviteId) &&
         onlyAddsRecipient(n, o, get(invitePath(pid, claim.inviteId)).data.role) &&
-        n.diff(o).affectedKeys().hasOnly(['roles', 'memberUids', 'revision']);
+        n.diff(o).affectedKeys().hasOnly(['roles','memberUids', o.protocol == 2 ? 'aclRevision' : 'revision']);
     }
     function ownerUpdate(n, o) {
       let removed = o.memberUids.toSet().difference(n.memberUids.toSet()).size() > 0;
@@ -139,14 +159,15 @@ service cloud.firestore {
     function acceptsInvitation(pid, i, n) {
       let before = project(pid);
       let after = getAfter(projectPath(pid)).data;
-      return live(before) && live(after) && recipient(i) && i.expiresAt > request.time && i.epoch == inviteEpoch(before) &&
+      return live(before) && live(after) && recipient(i) && i.expiresAt > request.time && inviteMatchesProject(i,before) &&
         n.state == 'accepted' && n.acceptedBy == request.auth.uid && onlyAddsRecipient(after, before, i.role);
     }
     function validClaim(pid, uid, claim) {
       return signedIn() && request.auth.uid == uid &&
         claim.keys().hasOnly(['inviteId', 'claimedAt']) && claim.keys().hasAll(['inviteId', 'claimedAt']) &&
         claim.inviteId is string && inviteId(claim.inviteId) &&
-        claim.claimedAt == request.time && consumesInvitation(pid, claim.inviteId);
+        claim.claimedAt == request.time && consumesInvitation(pid, claim.inviteId) &&
+        inviteMatchesProject(get(invitePath(pid,claim.inviteId)).data,project(pid));
     }
     function canComment(p) {
       return activeMember(p) &&
@@ -256,9 +277,8 @@ service cloud.firestore {
          (before.state == 'aborting' && after.state == 'aborting' && diff.hasOnly(['next']) &&
           legacyCleanup(pid, before, after)) ||
          (before.state == 'aborting' && after.state == 'aborted' && diff.hasOnly(['state']) && before.next == 0) ||
-         (before.state == 'published' && diff.hasOnly(['roles', 'memberUids']) &&
-          memberShape(after) && after.roles.values().hasOnly(
-            before.get('editVersion', 0) == 1 ? ['viewer', 'contributor', 'manager'] : ['viewer'])));
+         (before.state == 'published' && before.get('editVersion',0) == 0 &&
+          diff.hasOnly(['roles','memberUids']) && memberShape(after) && after.roles.values().hasOnly(['viewer'])));
     }
     // Protocol 3 uses the same projectRecords collection with an immutable
     // ordinal. The root holds at most one three-key witness. Keep new writes
@@ -420,6 +440,8 @@ service cloud.firestore {
         live(old) && fence(edit, 'taskEpoch', lifecycleEpoch(old)) &&
         next.diff(old).affectedKeys().hasOnly(['data', 'edit']) &&
         fields.size() > 0 && fields.hasOnly(['title', 'description', 'status', 'priority']) &&
+        (!('delivery' in old) || fields.hasOnly(['priority']) ||
+          old.delivery.sprintId == '' && old.delivery.releaseId == '' && !old.delivery.verified && !old.delivery.merged) &&
         typedTitle(next.data.title) && typedText(next.data.description, 12000) &&
         next.data.status in ['Backlog', 'In progress', 'Validation', 'Done'] && validPriority(next.data.priority) &&
         edit is map && edit.keys().hasOnly(['version', 'revision', 'actor', 'id', 'baseRevision', 'before', 'patch', 'projectEpoch', 'taskEpoch']) &&
@@ -512,7 +534,9 @@ service cloud.firestore {
         canvasText(d.text,12000) && canvasColor(d.color) && typedText(d.payload,12000) &&
         (linked ? validId(d.sourceId) &&
           (d.sourceMode == 'snapshot' && d.sourceType in ['task','project','wbs','risk','stakeholder','document','roadmap','sprint','taskDiagram'] ||
-            d.sourceMode == 'live' && d.sourceType in ['task','project'] && d.payload == '{}') :
+            d.sourceMode == 'live' && d.sourceType in ['task','project','risk','wbs','sprint','document'] &&
+            !(d.sourceType == 'risk' && d.sourceId == 'register') &&
+            !(d.sourceType == 'wbs' && d.sourceId == 'w0') && d.payload == '{}') :
           d.type in ['draw','diagram'] || d.payload == '');
     }
     function canvasData(n) {
@@ -548,12 +572,23 @@ service cloud.firestore {
         (parent.data.objectId == '' ? refs.size() == 1 :
           refs.size() == 2 && canvasObjectRef(pid,bid,parent.data.objectId,refs,create));
     }
+    function canvasGovernanceSource(pid, p, d, refs) {
+      let key = (d.sourceType == 'document' ? 'pm-doc' : d.sourceType) + '-' + d.sourceId;
+      let path = /databases/$(database)/documents/sparkProjects/$(pid)/governanceRecords/$(key);
+      let epoch = refs.get(key,-1);
+      return editableRoot(p) && d.sourceType in ['risk','wbs','sprint','document'] &&
+        validId(key) && epoch is int && epoch >= 0 && epoch % 2 == 0 &&
+        lifecycleEpoch(get(path).data) == epoch && lifecycleEpoch(getAfter(path).data) == epoch;
+    }
     function canvasSource(pid, p, d, refs) {
-      let key = 'task-' + d.get('sourceId','none');
-      let path = p.protocol == 1 ? taskPath(pid,d.get('sourceId','none')) :
+      let source = d.get('sourceId','none');
+      let key = 'task-' + source;
+      let path = p.protocol == 1 ? taskPath(pid,source) :
         /databases/$(database)/documents/sparkProjects/$(pid)/projectRecords/$(key);
       return d.type != 'linked' || d.sourceMode != 'live' ||
-        (d.sourceType == 'project' ? d.sourceId == pid : canvasReference(path,refs.get(key,-1),false));
+        (d.sourceType == 'project' ? source == pid :
+          d.sourceType == 'task' ? canvasReference(path,refs.get(key,-1),false) :
+          canvasGovernanceSource(pid,p,d,refs));
     }
     function canvasThreadStart(pid,bid,n) {
       let refs = n.lastMutation.references;
@@ -645,7 +680,7 @@ service cloud.firestore {
     function canvasFrameChildRefs(pid, d, refs, frameKey, frameEpoch) {
       return refs.get(frameKey,-1) == frameEpoch &&
         (d.type != 'linked' || d.sourceMode != 'live' ? refs.size() == 1 :
-          refs.size() == (d.sourceType == 'task' ? 2 : 1) && canvasSource(pid,project(pid),d,refs));
+          refs.size() == (d.sourceType == 'project' ? 1 : 2) && canvasSource(pid,project(pid),d,refs));
     }
     // A membership-only patch inherits the parent and ACL fence from the
     // frame write in the same atomic request. It cannot change geometry or locks.
@@ -795,6 +830,17 @@ service cloud.firestore {
         (members.size() < 2 || canvasGroupMember(pid,bid,n,members,1)) &&
         (members.size() < 3 || canvasGroupMember(pid,bid,n,members,2));
     }
+    function canvasLiveObject(pid,p,d,refs) {
+      return d.keys().hasOnly(['type','x','y','width','height','zIndex','locked','groupId','members','text',
+          'color','payload','sourceType','sourceMode','sourceId']) &&
+        d.x is number && d.y is number && d.width is number && d.height is number && canvasGeometry(d) &&
+        d.zIndex is int && d.zIndex >= -1000000000 && d.zIndex <= 1000000000 && d.locked is bool &&
+        d.members == [] && d.groupId == '' && d.payload == '{}' &&
+        deliveryText(d.text,12000) && canvasColor(d.color) && validId(d.sourceId) &&
+        !(d.sourceType == 'risk' && d.sourceId == 'register') &&
+        !(d.sourceType == 'wbs' && d.sourceId == 'w0') &&
+        refs.size() == (d.sourceType == 'project' ? 0 : 1) && canvasSource(pid,p,d,refs);
+    }
     function canvasCreateRow(pid,bid,key,p) {
       let n = request.resource.data;
       let path = canvasBoardPath(pid,bid);
@@ -811,11 +857,15 @@ service cloud.firestore {
         m.references is map && m.references.size() <= 3 &&
         m == {'id':m.id,'actor':request.auth.uid,'baseRevision':0,'projectEpoch':n.projectEpoch,
           'boardEpoch':n.boardEpoch,'rowEpoch':0,'action':'create','references':m.references} &&
-        (n.kind in ['object','connector'] ? canvasEditor(p) : canvasCommenter(p)) &&
-        canvasData(n) && (n.kind != 'thread' ? !('resolvedAt' in n) : !n.data.resolved) &&
-        (n.kind != 'message' || n.data.authorUid == request.auth.uid) &&
-        (n.kind != 'object' || n.data.groupId == '' || canvasGroup(pid,bid,n,null)) &&
-        canvasRefs(pid,bid,p,n,true);
+        (p.ownerUid == request.auth.uid || p.roles.get(request.auth.uid,'') in ['contributor','manager'] ||
+          !(n.kind in ['object','connector']) && p.roles.get(request.auth.uid,'') == 'commenter') &&
+        (n.kind == 'object' && n.data.type == 'linked' && n.data.sourceMode == 'live' &&
+          n.data.groupId == '' ?
+          !('resolvedAt' in n) && canvasLiveObject(pid,p,n.data,m.references) :
+          canvasData(n) && (n.kind != 'thread' ? !('resolvedAt' in n) : !n.data.resolved) &&
+          (n.kind != 'message' || n.data.authorUid == request.auth.uid) &&
+          (n.kind != 'object' || n.data.groupId == '' || canvasGroup(pid,bid,n,null)) &&
+          canvasRefs(pid,bid,p,n,true));
     }
     function canvasLinkedUpdate(pid,bid,p) {
       let o = resource.data;
@@ -978,6 +1028,605 @@ service cloud.firestore {
             n.resolvedAt == (n.data.resolved ? request.time : null)) &&
           canvasStagedContent(pid,bid,n,first,next));
     }
+    function governanceDate(value) {
+      return value is string && (value == '' ||
+        value.matches('^[1-9][0-9]{3}-((01|03|05|07|08|10|12)-(0[1-9]|[12][0-9]|3[01])|(04|06|09|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))$') ||
+        value.matches('^([1-9][0-9](0[48]|[2468][048]|[13579][26])|([2468][048]|[13579][26])00)-02-29$'));
+    }
+    function governanceInfo(n, d) {
+      return n.id == 'main' && d.keys().hasOnly(['code','sponsor','manager','customer','phase','health','objective','start','end']) &&
+        canvasText(d.code,100) && canvasText(d.sponsor,150) && canvasText(d.manager,150) &&
+        canvasText(d.customer,150) && canvasText(d.objective,3000) &&
+        d.phase in ['Initiating','Planning','Executing','Monitoring and controlling','Closing'] &&
+        d.health in ['On track','At risk','Off track'] && governanceDate(d.start) && governanceDate(d.end) &&
+        (d.start == '' || d.end == '' || int(d.start.replace('-', '')) <= int(d.end.replace('-', '')));
+    }
+    function governanceMoney(value) {
+      return value is int && value >= 0 && value <= 1000000000000;
+    }
+    function governanceBudget(pid, n, d) {
+      let path = /databases/$(database)/documents/sparkProjects/$(pid)/projectRecords/settings;
+      return d.currency in ['USD','EUR','GBP','CAD','AUD','NZD','CHF'] &&
+        get(path).data.data.budget.currency == d.currency && getAfter(path).data == get(path).data &&
+        (n.kind == 'budget-config' ? n.id == 'main' &&
+          d.keys().hasOnly(['currency','contingencyBps']) && d.contingencyBps is int &&
+          d.contingencyBps >= 0 && d.contingencyBps <= 10000 :
+          d.keys().hasOnly(['category','currency','planned','committed','actual']) && canvasText(d.category,150) &&
+          governanceMoney(d.planned) && governanceMoney(d.committed) && governanceMoney(d.actual));
+    }
+    function governanceApproval(p, o, n) {
+      return n.kind != 'pm-doc' ||
+        (n.data.status != 'Approved' && (o == null || o.data.status != 'Approved')) ||
+        taskModerator(p);
+    }
+    function governancePmField(pid, p, n) {
+      let d = n.data;
+      let key = 'pm-doc-' + d.docKey;
+      let path = /databases/$(database)/documents/sparkProjects/$(pid)/governanceRecords/$(key);
+      let value = d.value;
+      let refs = n.lastMutation.references;
+      return d.keys().hasOnly(['docKey','fieldKey','itemId','value']) && value is map &&
+        n.id == d.docKey + '-' + d.fieldKey + (d.itemId == '' ? '' : '-' + d.itemId) &&
+        refs.size() == 1 && canvasReference(path,refs.get(key,-1),false) &&
+        ((get(path).data.data.status != 'Approved' && getAfter(path).data.data.status != 'Approved') || taskModerator(p)) &&
+        (
+        (d.docKey == 'businessCase' && (
+          (d.fieldKey in ['summary','problem','recommendation','approval'] && d.itemId == '' && value.keys().hasOnly(['text']) &&
+            canvasText(value.text,6000)) ||
+          (d.fieldKey in ['objectives','assumptions','constraints','risks','criteria'] && validId(d.itemId) && value.keys().hasOnly(['text']) &&
+            canvasText(value.text,2000)) ||
+          (d.fieldKey in ['options'] && validId(d.itemId) && value.keys().hasOnly(['name','description','cost','benefit','verdict']) &&
+            canvasText(value.name,2000) && canvasText(value.description,2000) && (value.cost is int && value.cost >= 0 && value.cost <= 1000000000000) && (value.benefit is int && value.benefit >= 0 && value.benefit <= 1000000000000) && value.verdict in ['Considered','Rejected','Recommended']) ||
+          (d.fieldKey in ['benefits'] && validId(d.itemId) && value.keys().hasOnly(['benefit','measure','target','owner']) &&
+            canvasText(value.benefit,2000) && canvasText(value.measure,2000) && canvasText(value.target,2000) && canvasText(value.owner,2000)) ||
+          (d.fieldKey in ['finance'] && d.itemId == '' && value.keys().hasOnly(['cost','annualBenefit','years','rate']) &&
+            (value.cost is int && value.cost >= 0 && value.cost <= 1000000000000) && (value.annualBenefit is int && value.annualBenefit >= 0 && value.annualBenefit <= 1000000000000) && (value.years is int && value.years >= 0 && value.years <= 100) && (value.rate is int && value.rate >= 0 && value.rate <= 10000)))) ||
+        (d.docKey == 'charter' && (
+          (d.fieldKey in ['purpose','description','riskSummary','stakeholderSummary','approvalReqs','exit','authority','sponsor'] && d.itemId == '' && value.keys().hasOnly(['text']) &&
+            canvasText(value.text,6000)) ||
+          (d.fieldKey in ['objectives'] && validId(d.itemId) && value.keys().hasOnly(['objective','criterion','approver']) &&
+            canvasText(value.objective,2000) && canvasText(value.criterion,2000) && canvasText(value.approver,2000)) ||
+          (d.fieldKey in ['requirements','deliverables','boundaries','assumptions','constraints'] && validId(d.itemId) && value.keys().hasOnly(['text']) &&
+            canvasText(value.text,2000)) ||
+          (d.fieldKey in ['milestones'] && validId(d.itemId) && value.keys().hasOnly(['milestone','date']) &&
+            canvasText(value.milestone,2000) && governanceDate(value.date)))) ||
+        (d.docKey == 'stakeholders' && (
+          (d.fieldKey in ['register'] && validId(d.itemId) && value.keys().hasOnly(['name','role','influence','interest','attitude','strategy']) &&
+            canvasText(value.name,2000) && canvasText(value.role,2000) && value.influence in ['Low','Medium','High'] && value.interest in ['Low','Medium','High'] && value.attitude in ['Supportive','Neutral','Resistant'] && canvasText(value.strategy,2000)))) ||
+        (d.docKey == 'scope' && (
+          (d.fieldKey in ['description'] && d.itemId == '' && value.keys().hasOnly(['text']) &&
+            canvasText(value.text,6000)) ||
+          (d.fieldKey in ['deliverables','acceptance','exclusions','assumptions','constraints'] && validId(d.itemId) && value.keys().hasOnly(['text']) &&
+            canvasText(value.text,2000)))) ||
+        (d.docKey == 'risks' && (
+          (d.fieldKey in ['method','roles','scales','appetite','reporting'] && d.itemId == '' && value.keys().hasOnly(['text']) &&
+            canvasText(value.text,6000)) ||
+          (d.fieldKey in ['categories'] && validId(d.itemId) && value.keys().hasOnly(['text']) &&
+            canvasText(value.text,2000)))) ||
+        (d.docKey == 'comms' && (
+          (d.fieldKey in ['plan'] && validId(d.itemId) && value.keys().hasOnly(['audience','info','method','frequency','owner']) &&
+            canvasText(value.audience,2000) && canvasText(value.info,2000) && canvasText(value.method,2000) && value.frequency in ['Daily','Weekly','Fortnightly','Monthly','On event'] && canvasText(value.owner,2000)))) ||
+        (d.docKey == 'changes' && (
+          (d.fieldKey in ['log'] && validId(d.itemId) && value.keys().hasOnly(['change','requester','impact','status','date']) &&
+            canvasText(value.change,2000) && canvasText(value.requester,2000) && value.impact in ['Scope','Schedule','Cost','Quality'] && value.status in ['Submitted','Approved','Rejected','Deferred'] && governanceDate(value.date)))) ||
+        (d.docKey == 'lessons' && (
+          (d.fieldKey in ['log'] && validId(d.itemId) && value.keys().hasOnly(['category','what','advice']) &&
+            value.category in ['Scope','Schedule','Cost','Quality','Team','Process','Risk'] && canvasText(value.what,2000) && canvasText(value.advice,2000)) ||
+          (d.fieldKey in ['closure'] && d.itemId == '' && value.keys().hasOnly(['text']) &&
+            canvasText(value.text,6000)))));
+    }
+    function governanceNonblank(value) {
+      return value.matches('(?s).*[^\\x{0009}-\\x{000D}\\x{0020}\\x{00A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}].*');
+    }
+    function governanceRequired(value,max) {
+      return canvasText(value,max) && governanceNonblank(value);
+    }
+    function deliveryText(value, max) {
+      return value is string && ((value.size() <= max &&
+        value.matches('^[\\x{0009}\\x{000A}\\x{000D}\\x{0020}-\\x{007E}]*$')) || canvasText(value,max));
+    }
+    function deliveryCheck(check) {
+      return check.keys().hasOnly(['id','title','result','evidence']) &&
+        check.id.matches('^[A-Za-z0-9_-]{1,100}$') && !check.id.matches('^__.*__$') && !(check.id in ['constructor','prototype']) && deliveryText(check.title,500) && governanceNonblank(check.title) &&
+        check.result in ['pending','passed','failed','blocked'] && deliveryText(check.evidence,2000);
+    }
+    function deliveryChecks(checks) {
+      return checks is list && checks.size() <= 4 &&
+        (checks.size() < 1 || deliveryCheck(checks[0])) &&
+        (checks.size() < 2 || deliveryCheck(checks[1]) && checks[1].id != checks[0].id) &&
+        (checks.size() < 3 || deliveryCheck(checks[2]) && !(checks[2].id in [checks[0].id,checks[1].id])) &&
+        (checks.size() < 4 || deliveryCheck(checks[3]) && !(checks[3].id in [checks[0].id,checks[1].id,checks[2].id]));
+    }
+    function deliveryPassed(checks, index) {
+      return index >= checks.size() ||
+        checks[index].result == 'passed' && governanceNonblank(checks[index].evidence);
+    }
+    function deliveryGate(d) {
+      return d.checks.size() > 0 && governanceNonblank(d.evidence) && governanceNonblank(d.actual) &&
+        deliveryPassed(d.checks,0) && deliveryPassed(d.checks,1) &&
+        deliveryPassed(d.checks,2) && deliveryPassed(d.checks,3);
+    }
+    function deliveryDefault() {
+      return {'phaseId':'','phaseEpoch':0,'sprintId':'','sprintEpoch':0,'releaseId':'','releaseEpoch':0,
+        'repo':'','branch':'','commit':'','mainSha':'','evidence':'','expected':'','actual':'','rollback':'',
+        'checks':[],'verified':false,'merged':false};
+    }
+    function deliveryShape(pid, old, d) {
+      let previous = 'delivery' in old ? old.delivery : deliveryDefault();
+      let diff = d.diff(previous);
+      let changed = diff.affectedKeys();
+      return diff.addedKeys().size() == 0 && diff.removedKeys().size() == 0 &&
+        (!changed.hasAny(['sprintId','sprintEpoch']) ||
+          (d.sprintId == '' ? d.sprintEpoch == 0 :
+            validId('sprint-' + d.sprintId) && d.sprintEpoch is int && d.sprintEpoch >= 0 && d.sprintEpoch % 2 == 0)) &&
+        (!changed.hasAny(['releaseId','releaseEpoch']) ||
+          (d.releaseId == '' ? d.releaseEpoch == 0 :
+            validId('release-' + d.releaseId) && d.releaseEpoch is int && d.releaseEpoch >= 0 && d.releaseEpoch % 2 == 0)) &&
+        deliveryPhase(pid,d) &&
+        (!changed.hasAny(['repo','branch','commit','mainSha','evidence','expected','actual','rollback','checks']) ||
+          deliveryEvidenceFields(d,changed));
+    }
+    function deliveryPhase(pid, d) {
+      let key = 'phase-' + d.phaseId;
+      let path = /databases/$(database)/documents/sparkProjects/$(pid)/governanceRecords/$(key);
+      return d.phaseId == '' ? d.phaseEpoch == 0 : validId(key) && canvasReference(path,d.phaseEpoch,false);
+    }
+    function deliveryEvidenceFields(d, changed) {
+      return (!changed.hasAny(['repo']) || deliveryText(d.repo,120)) &&
+        (!changed.hasAny(['branch']) || deliveryText(d.branch,200)) &&
+        (!changed.hasAny(['commit']) || deliveryText(d.commit,120)) &&
+        (!changed.hasAny(['mainSha']) || deliveryText(d.mainSha,120)) &&
+        (!changed.hasAny(['evidence']) || deliveryText(d.evidence,4000)) &&
+        (!changed.hasAny(['expected']) || deliveryText(d.expected,4000)) &&
+        (!changed.hasAny(['actual']) || deliveryText(d.actual,4000)) &&
+        (!changed.hasAny(['rollback']) || deliveryText(d.rollback,4000)) &&
+        d.verified is bool && d.merged is bool && (!changed.hasAny(['checks']) || deliveryChecks(d.checks));
+    }
+    function deliveryEvidenceOnly(pid, old, next) {
+      let changed = next.delivery.diff(old.delivery);
+      return next.edit.action == 'patch' && old.data == next.data && next.edit.peers == {} &&
+        (deliveryReady(old) && old.delivery.releaseId != '' ?
+          next.edit.releasePeers.size() == 1 && deliveryReleasePeer(pid,old.delivery.releaseId,next.edit,old.delivery.releaseEpoch) :
+          next.edit.releasePeers == {}) &&
+        changed.removedKeys().size() == 0 && changed.addedKeys().size() == 0 && changed.affectedKeys().hasOnly(
+          ['repo','branch','commit','mainSha','evidence','expected','actual','rollback','checks','verified','merged']) &&
+        !next.delivery.verified && !next.delivery.merged &&
+        deliveryPhase(pid,next.delivery) && deliveryEvidenceFields(next.delivery,changed.affectedKeys());
+    }
+    function deliveryAssertion(pid, p, old, next) {
+      let d = next.delivery;
+      let action = next.edit.action;
+      let changed = d.diff(old.delivery);
+      return action in ['verify','merge'] && (p.ownerUid == request.auth.uid || p.roles.get(request.auth.uid,'') == 'manager') &&
+        next.data.status == 'Done' && changed.affectedKeys().hasOnly(['verified','merged']) &&
+        d.verified == true && deliveryGate(d) &&
+        deliveryPhase(pid,d) &&
+        (action == 'verify' ? d.merged == false :
+          old.data.status == 'Done' && old.delivery.verified && d.merged == true && governanceNonblank(d.mainSha));
+    }
+    function typedDelivery(pid, key, p, old, next) {
+      let edit = next.edit;
+      let revision = typedRevision(old);
+      return editableRoot(p) && isMember(p) &&
+        (p.ownerUid == request.auth.uid || p.roles.get(request.auth.uid,'') in ['manager','contributor']) &&
+        projectFence(pid,p,edit) &&
+        old.kind == 'task' && old.key == key && key == 'task-' + old.data.id && live(old) &&
+        next.diff(old).affectedKeys().hasOnly(['data','edit','delivery']) &&
+        next.data.diff(old.data).affectedKeys().hasOnly(['status']) &&
+        next.data.status in ['Backlog','In progress','Validation','Done'] &&
+        validId(edit.id) && edit.id != old.get('edit',{'id':''}).id &&
+        edit.revision is int && edit.revision <= 9007199254740991 &&
+        edit == {'version':2,'revision':revision+1,'baseRevision':revision,'actor':request.auth.uid,
+          'id':edit.id,'projectEpoch':edit.projectEpoch,'taskEpoch':lifecycleEpoch(old),'action':edit.action,
+          'peers':edit.peers,'releasePeers':edit.releasePeers} &&
+        edit.peers.size() + edit.releasePeers.size() <= 2 &&
+        (edit.action == 'patch' ?
+          ('delivery' in old && deliveryEvidenceOnly(pid,old,next) ||
+            next.delivery.verified == false && next.delivery.merged == false && deliveryShape(pid,old,next.delivery) &&
+            deliveryLinks(pid,old,next)) :
+          deliveryAssertion(pid,p,old,next) &&
+          (old.data.status == 'Done' ? edit.peers == {} : deliverySprintLinks(pid,old,next)) &&
+          (edit.action == 'verify' && !old.delivery.merged ?
+            edit.releasePeers == {} : deliveryReleaseLinks(pid,old,next)));
+    }
+    function deliveryLinks(pid, old, next) {
+      let previous = old.get('delivery',{});
+      let d = next.delivery;
+      let sprint = previous.get('sprintId','');
+      let release = previous.get('releaseId','');
+      return (sprint == d.sprintId || release == d.releaseId) &&
+        (sprint == '' && d.sprintId == '' ? next.edit.peers == {} : deliverySprintLinks(pid,old,next)) &&
+        (release == '' && d.releaseId == '' ? next.edit.releasePeers == {} : deliveryReleaseLinks(pid,old,next));
+    }
+    function deliverySprintPeer(pid, sid, edit, allowFrozen, epoch) {
+      let path = /databases/$(database)/documents/sparkProjects/$(pid)/governanceRecords/$('sprint-' + sid);
+      let old = get(path).data;
+      let next = getAfter(path).data;
+      return edit.peers.get(sid,-1) == epoch &&
+        (old.data.state == 'completed' ? allowFrozen && lifecycleEpoch(old) == epoch && next == old :
+          old.lastMutation.id != edit.id && next.lastMutation.id == edit.id &&
+          next.lastMutation.rowEpoch == epoch && next.lastMutation.action == 'sprint-member');
+    }
+    function deliverySprintLinks(pid, old, next) {
+      let previous = old.get('delivery',{});
+      let from = previous.get('sprintId','');
+      let to = next.delivery.sprintId;
+      let edit = next.edit;
+      let changed = from != to || (old.data.status == 'Done') != (next.data.status == 'Done');
+      return edit.peers is map && (from != to ||
+        previous.get('sprintEpoch',0) == next.delivery.sprintEpoch) &&
+        (!changed ? edit.peers.size() == 0 : from == to ?
+          (to == '' ? edit.peers.size() == 0 : edit.peers.size() == 1 &&
+            deliverySprintPeer(pid,to,edit,true,next.delivery.sprintEpoch)) :
+          edit.peers.size() == (from == '' || to == '' ? 1 : 2) &&
+          (from == '' || deliverySprintPeer(pid,from,edit,true,previous.sprintEpoch)) &&
+          (to == '' || deliverySprintPeer(pid,to,edit,false,next.delivery.sprintEpoch)));
+    }
+    function sprintTaskDelta(old, next, taskId, before, after) {
+      let beforeAssigned = before.get('delivery',{}).get('sprintId','') == old.id;
+      let afterAssigned = after.delivery.sprintId == old.id;
+      let oldDone = before.data.status == 'Done';
+      let newDone = after.data.status == 'Done';
+      let d = next.data;
+      let prior = old.data;
+      return (beforeAssigned || afterAssigned) &&
+        d.diff(prior).affectedKeys().hasOnly(['members','total','remaining','history']) &&
+        d.members.diff(prior.members).affectedKeys() == [taskId].toSet() &&
+        (beforeAssigned ? prior.members.get(taskId,null) == oldDone : !(taskId in prior.members)) &&
+        (afterAssigned ? d.members.get(taskId,null) == newDone : !(taskId in d.members)) &&
+        d.total is int && d.remaining is int && d.total <= 100 && d.total >= 0 &&
+        d.total == prior.total + (afterAssigned ? 1 : 0) - (beforeAssigned ? 1 : 0) &&
+        d.remaining == prior.remaining + (afterAssigned && !newDone ? 1 : 0) - (beforeAssigned && !oldDone ? 1 : 0) &&
+        (prior.state == 'active' ? sprintAppendHistory(prior,d,499) : d.history == prior.history);
+    }
+    function sprintMemberMutation(pid, old, next) {
+      let refs = next.lastMutation.references;
+      let key = refs.keys()[0];
+      let path = importedRecordPath(pid,key);
+      let before = get(path).data;
+      let after = getAfter(path).data;
+      return live(old) && old.data.state in ['planned','active'] &&
+        refs.size() == 1 && key == 'task-' + before.data.id && before.kind == 'task' &&
+        live(before) && lifecycleEpoch(before) == refs[key] &&
+        after.edit.version == 2 && after.edit.revision == typedRevision(before)+1 &&
+        after.edit.id == next.lastMutation.id && after.edit.actor == request.auth.uid &&
+        after.edit.projectEpoch == next.projectEpoch && after.edit.taskEpoch == refs[key] &&
+        after.edit.peers.get(old.id,-1) == lifecycleEpoch(old) &&
+        next.diff(old).affectedKeys().hasOnly(['revision','projectEpoch','updatedAt','lastMutation','data']) &&
+        sprintTaskDelta(old,next,before.data.id,before,after);
+    }
+    // Verified and merged flags can only be written after validation of the
+    // task gate, and relevant evidence/status mutations clear both flags.
+    function deliveryReady(row) {
+      return row.data.status == 'Done' && row.get('delivery',{}).get('merged',false);
+    }
+    function deliveryReleasePeer(pid, rid, edit, epoch) {
+      let path = /databases/$(database)/documents/sparkProjects/$(pid)/governanceRecords/$('release-' + rid);
+      let old = get(path).data;
+      let next = getAfter(path).data;
+      return edit.releasePeers.get(rid,-1) == epoch &&
+        old.lastMutation.id != edit.id && next.lastMutation.id == edit.id &&
+        next.lastMutation.rowEpoch == epoch && next.lastMutation.action == 'release-member';
+    }
+    function deliveryReleaseLinks(pid, old, next) {
+      let previous = old.get('delivery',{});
+      let from = previous.get('releaseId','');
+      let to = next.delivery.releaseId;
+      let edit = next.edit;
+      let changed = from != to || deliveryReady(old) != deliveryReady(next);
+      return edit.releasePeers is map &&
+        (from != to || previous.get('releaseEpoch',0) == next.delivery.releaseEpoch) &&
+        (!changed ? edit.releasePeers.size() == 0 : from == to ?
+          (to == '' ? edit.releasePeers.size() == 0 : edit.releasePeers.size() == 1 &&
+            deliveryReleasePeer(pid,to,edit,next.delivery.releaseEpoch)) :
+          edit.releasePeers.size() == (from == '' || to == '' ? 1 : 2) &&
+          (from == '' || deliveryReleasePeer(pid,from,edit,previous.releaseEpoch)) &&
+          (to == '' || deliveryReleasePeer(pid,to,edit,next.delivery.releaseEpoch)));
+    }
+    function releaseTaskDelta(old, next, taskId, before, after) {
+      let beforeAssigned = before.get('delivery',{}).get('releaseId','') == old.id;
+      let afterAssigned = after.delivery.releaseId == old.id;
+      let oldReady = deliveryReady(before);
+      let newReady = deliveryReady(after);
+      let d = next.data;
+      let prior = old.data;
+      return (beforeAssigned || afterAssigned) &&
+        d.diff(prior).affectedKeys().hasOnly(['members','total','ready','status']) &&
+        d.members.diff(prior.members).affectedKeys() == [taskId].toSet() &&
+        (beforeAssigned ? prior.members.get(taskId,null) == oldReady : !(taskId in prior.members)) &&
+        (afterAssigned ? d.members.get(taskId,null) == newReady : !(taskId in d.members)) &&
+        d.total is int && d.ready is int && d.total <= 100 && d.total >= 0 &&
+        d.total == prior.total + (afterAssigned ? 1 : 0) - (beforeAssigned ? 1 : 0) &&
+        d.ready == prior.ready + (afterAssigned && newReady ? 1 : 0) - (beforeAssigned && oldReady ? 1 : 0) &&
+        d.status == (prior.status in ['Ready','Released'] && (d.total == 0 || d.ready != d.total) ? 'Testing' : prior.status);
+    }
+    function releaseMemberMutation(pid, old, next) {
+      let refs = next.lastMutation.references;
+      let key = refs.keys()[0];
+      let path = importedRecordPath(pid,key);
+      let before = get(path).data;
+      let after = getAfter(path).data;
+      return live(old) && refs.size() == 1 && key == 'task-' + before.data.id &&
+        before.kind == 'task' && live(before) && lifecycleEpoch(before) == refs[key] &&
+        after.edit.version == 2 && after.edit.revision == typedRevision(before)+1 &&
+        after.edit.id == next.lastMutation.id && after.edit.actor == request.auth.uid &&
+        after.edit.projectEpoch == next.projectEpoch && after.edit.taskEpoch == refs[key] &&
+        after.edit.releasePeers.get(old.id,-1) == lifecycleEpoch(old) &&
+        next.diff(old).affectedKeys().hasOnly(['revision','projectEpoch','updatedAt','lastMutation','data']) &&
+        releaseTaskDelta(old,next,before.data.id,before,after);
+    }
+    function sprintDay(value) {
+      let parts = value.split('-');
+      return timestamp.date(int(parts[0]),int(parts[1]),int(parts[2]));
+    }
+    function sprintDetails(d) {
+      return governanceRequired(d.name,100) && canvasText(d.goal,1200) &&
+        governanceDate(d.start) && d.start != '' && governanceDate(d.end) && d.end != '' &&
+        sprintDay(d.end) >= sprintDay(d.start) && sprintDay(d.end) - sprintDay(d.start) <= duration.value(89,'d');
+    }
+    function sprintPlanShape(d) {
+      return d.keys().hasOnly(['name','goal','start','end','state','startedAt','completedAt',
+          'members','total','remaining','history']) &&
+        d.state == 'planned' && d.startedAt == null && d.completedAt == null &&
+        d.history == {} && d.members is map && d.members.size() <= 100 &&
+        d.total == d.members.size() && d.remaining is int && d.remaining >= 0 && d.remaining <= d.total &&
+        sprintDetails(d);
+    }
+    function sprintAppendHistory(old, next, limit) {
+      let ordinal = string(old.history.size());
+      let diff = next.history.diff(old.history);
+      return old.history.size() < limit && diff.addedKeys() == [ordinal].toSet() &&
+        diff.changedKeys().size() == 0 && diff.removedKeys().size() == 0 &&
+        next.history[ordinal] == {'at':request.time,'total':next.total,'remaining':next.remaining};
+    }
+    function sprintTransitionData(old, next, action) {
+      let last = string(old.history.size() - 1);
+      return next.diff(old).affectedKeys().hasOnly(['state','startedAt','completedAt','history']) &&
+        (action == 'start' ? old.state == 'planned' && old.history == {} &&
+          next.state == 'active' && next.startedAt == request.time && next.completedAt == null &&
+          sprintAppendHistory(old,next,499) :
+          old.state == 'active' && old.history.size() > 0 && next.state == 'completed' &&
+          next.startedAt == old.startedAt && next.completedAt == request.time &&
+          (old.history[last].total == next.total && old.history[last].remaining == next.remaining ?
+            next.history == old.history : sprintAppendHistory(old,next,500)));
+    }
+    function sprintControlPath(pid) {
+      return /databases/$(database)/documents/sparkProjects/$(pid)/governanceControl/sprint;
+    }
+    function sprintPointerDelta(old, next, row, action) {
+      let previous = old == null ? {'activeId':'','revision':0} : old;
+      return previous.activeId == (action == 'start' ? '' : row.id) &&
+        next == {'activeId':action == 'start' ? row.id : '', 'revision':previous.revision + 1,
+          'projectEpoch':row.projectEpoch,'lastMutation':{'id':row.lastMutation.id,'actor':request.auth.uid,
+            'sprintId':row.id,'action':action}};
+    }
+    function sprintTransition(pid, p, old, next, action) {
+      let control = sprintControlPath(pid);
+      return taskModerator(p) && live(old) &&
+        next.diff(old).affectedKeys().hasOnly(['revision','projectEpoch','updatedAt','lastMutation','data']) &&
+        sprintTransitionData(old.data,next.data,action) &&
+        sprintPointerDelta(exists(control) ? get(control).data : null,getAfter(control).data,next,action);
+    }
+    function sprintControlWrite(pid, p, next) {
+      let operation = next.lastMutation;
+      let key = 'sprint-' + operation.sprintId;
+      let path = /databases/$(database)/documents/sparkProjects/$(pid)/governanceRecords/$(key);
+      let old = get(path).data;
+      let row = getAfter(path).data;
+      return editableRoot(p) && isMember(p) && taskModerator(p) && projectFence(pid,p,next) &&
+        validId(key) && row.kind == 'sprint' && row.id == operation.sprintId &&
+        row.revision == old.revision + 1 && row.lastMutation.action in ['start','finish'] &&
+        row.updatedAt == request.time && row.lastMutation.id != old.lastMutation.id &&
+        sprintPointerDelta(resource == null ? null : resource.data,next,row,row.lastMutation.action);
+    }
+    function releaseData(d) {
+      return d.keys().hasOnly(['name','status','repo','version','mainSha','notes','members','total','ready','lastReleasedAt']) &&
+        governanceRequired(d.name,180) && d.status in ['Planned','Testing','Ready','Released'] &&
+        canvasText(d.repo,120) && canvasText(d.version,40) && canvasText(d.mainSha,120) && canvasText(d.notes,3000) &&
+        d.members is map && d.total is int && d.total == d.members.size() && d.total <= 100 &&
+        d.ready is int && d.ready >= 0 && d.ready <= d.total &&
+        (d.lastReleasedAt == null || d.lastReleasedAt is timestamp) &&
+        (!(d.status in ['Ready','Released']) || d.total > 0 && d.ready == d.total && governanceRequired(d.mainSha,120));
+    }
+    function releasePatch(p, old, next) {
+      let status = next.status;
+      return next.diff(old).affectedKeys().hasOnly(['name','status','repo','version','mainSha','notes','lastReleasedAt']) &&
+        (!(status in ['Ready','Released']) || status == old.status || taskModerator(p)) &&
+        next.lastReleasedAt == (status == 'Released' && old.status != 'Released' ? request.time : old.lastReleasedAt);
+    }
+    function wbsData(n) {
+      let d = n.data;
+      return n.id != 'w0' && d.keys().hasOnly(['name','owner','hours','note','parent','depth','activeChildCount']) &&
+        governanceRequired(d.name,300) && canvasText(d.owner,120) && canvasText(d.note,2000) &&
+        d.hours is int && d.hours >= 0 && d.hours <= 10000000 &&
+        validId(d.parent) && d.parent != n.id && d.depth is int && d.depth >= 1 && d.depth <= 3 &&
+        (d.parent == 'w0') == (d.depth == 1) &&
+        d.activeChildCount is int && d.activeChildCount >= 0 && d.activeChildCount <= 500;
+    }
+    function wbsPath(pid, key) {
+      return /databases/$(database)/documents/sparkProjects/$(pid)/governanceRecords/$(key);
+    }
+    function wbsParent(pid, parentId, row, delta, depth) {
+      let key = 'wbs-' + parentId;
+      let path = wbsPath(pid,key);
+      let before = get(path).data;
+      let after = getAfter(path).data;
+      return before.kind == 'wbs' && live(before) && live(after) &&
+        row.lastMutation.references.get(key,-1) == lifecycleEpoch(before) &&
+        lifecycleEpoch(after) == lifecycleEpoch(before) && (depth == 0 || depth == before.data.depth + 1) &&
+        (delta == 0 ? before == after : after.revision == before.revision+1 &&
+          after.lastMutation.action == 'wbs-count' && after.lastMutation.id == row.lastMutation.id &&
+          after.updatedAt == request.time && after.data.activeChildCount == before.data.activeChildCount + delta &&
+          after.lastMutation.references.size() == 1 &&
+          after.lastMutation.references.get('wbs-' + row.id,-1) == row.lastMutation.rowEpoch);
+    }
+    function wbsRelationships(pid, old, row, action) {
+      let from = old == null ? 'w0' : old.data.parent;
+      let to = row.data.parent;
+      let refs = row.lastMutation.references;
+      return from == to ?
+        (to == 'w0' ? refs.size() == 0 :
+          refs.size() == 1 && wbsParent(pid,to,row,action == 'archive' ? -1 : action == 'restore' ? 1 : 0,row.data.depth)) :
+        refs.size() == (from == 'w0' || to == 'w0' ? 1 : 2) &&
+        (from == 'w0' || wbsParent(pid,from,row,-1,old.data.depth)) &&
+        (to == 'w0' || wbsParent(pid,to,row,1,row.data.depth));
+    }
+    function wbsCountMutation(pid, old, next) {
+      let refs = next.lastMutation.references;
+      let key = refs.keys()[0];
+      let path = wbsPath(pid,key);
+      let before = exists(path) ? get(path).data : null;
+      let after = getAfter(path).data;
+      let oldMember = before != null && live(before) && before.data.parent == old.id;
+      let newMember = live(after) && after.data.parent == old.id;
+      return live(old) && refs.size() == 1 && key == 'wbs-' + after.id &&
+        after.kind == 'wbs' && before != after && oldMember != newMember &&
+        refs[key] == (before == null ? 0 : lifecycleEpoch(before)) &&
+        after.lastMutation.id == next.lastMutation.id && after.updatedAt == request.time &&
+        after.lastMutation.action in ['create','patch','archive','restore'] && after.projectEpoch == next.projectEpoch &&
+        after.lastMutation.references.get('wbs-' + old.id,-1) == lifecycleEpoch(old) &&
+        (newMember ? after.data.depth == old.data.depth+1 : before.data.depth == old.data.depth+1) &&
+        next.diff(old).affectedKeys().hasOnly(['revision','projectEpoch','updatedAt','lastMutation','data']) &&
+        next.data.diff(old.data).affectedKeys().hasOnly(['activeChildCount']) &&
+        next.data.activeChildCount is int && next.data.activeChildCount >= 0 && next.data.activeChildCount <= 500 &&
+        next.data.activeChildCount == old.data.activeChildCount + (newMember ? 1 : -1);
+    }
+    function governanceTaskRef(pid,id,refs) {
+      let key = 'task-' + id;
+      return validId(id) && validId(key) &&
+        canvasReference(importedRecordPath(pid,key),refs.get(key,-1),false);
+    }
+    function governanceMessage(pid, p, n) {
+      let d = n.data;
+      let refs = n.lastMutation.references;
+      let parentKey = 'message-' + d.parentMessageId;
+      let parent = /databases/$(database)/documents/sparkProjects/$(pid)/governanceRecords/$(parentKey);
+      return d.keys().hasOnly(['body','taskId','taskEpoch','mentions','actorUid','parentMessageId','parentEpoch']) &&
+        governanceRequired(d.body,4000) && d.actorUid == request.auth.uid &&
+        d.mentions is list && d.mentions.size() <= 3 && d.mentions.size() == d.mentions.toSet().size() &&
+        d.mentions.hasOnly(p.memberUids) &&
+        (d.taskId == '' ? d.taskEpoch == 0 : governanceTaskRef(pid,d.taskId,refs) &&
+          refs.get('task-' + d.taskId,-1) == d.taskEpoch) &&
+        (d.parentMessageId == '' ? d.parentEpoch == 0 :
+          validId(d.parentMessageId) && validId(parentKey) && d.parentMessageId != n.id &&
+          refs.get(parentKey,-1) == d.parentEpoch && canvasReference(parent,d.parentEpoch,false) &&
+          get(parent).data.data.taskId == d.taskId && get(parent).data.data.parentMessageId == '') &&
+        refs.size() == (d.taskId == '' ? 0 : 1) + (d.parentMessageId == '' ? 0 : 1);
+    }
+    function governanceReminder(pid,n) {
+      let d = n.data;
+      return d.keys().hasOnly(['taskId','date','note','done']) &&
+        d.date != '' && governanceDate(d.date) && canvasText(d.note,500) && d.done is bool &&
+        n.lastMutation.references.size() == 1 && governanceTaskRef(pid,d.taskId,n.lastMutation.references);
+    }
+    function governanceData(pid, p, n) {
+      let d = n.data;
+      return d is map && (n.kind == 'sprint' ? sprintPlanShape(d) :
+        n.kind == 'release' ? releaseData(d) :
+        n.kind == 'wbs' ? wbsData(n) :
+        n.kind == 'reminder' ? governanceReminder(pid,n) :
+        n.kind == 'message' ? governanceMessage(pid,p,n) :
+        n.kind == 'info' ? governanceInfo(n,d) :
+        n.kind == 'pm-field' ? governancePmField(pid,p,n) :
+        n.kind in ['budget-config','budget-line'] ? governanceBudget(pid,n,d) :
+        n.kind == 'pm-doc' ? n.id in ['businessCase','charter','stakeholders','scope','risks','comms','changes','lessons'] &&
+          d.keys().hasOnly(['status']) && d.status in ['Not started','Draft','In review','Approved'] :
+        n.kind == 'change' ? d.keys().hasOnly(['message']) && governanceRequired(d.message,3000) :
+        n.kind == 'risk' ?
+        d.keys().hasOnly(['title','category','type','prob','impact','strategy','response','owner','status']) &&
+        governanceRequired(d.title,300) && canvasText(d.category,80) &&
+        d.type in ['Threat','Opportunity'] && d.prob is int && d.prob >= 1 && d.prob <= 5 &&
+        d.impact is int && d.impact >= 1 && d.impact <= 5 && canvasText(d.strategy,80) &&
+        canvasText(d.response,2000) && canvasText(d.owner,150) && canvasText(d.status,80) :
+        n.kind == 'phase' ?
+          d.keys().hasOnly(['name','stage','description','goal','exit']) &&
+          canvasText(d.name,180) && typedTitle(d.name) && d.stage in ['Development','Testing','Production'] &&
+          canvasText(d.description,4000) && canvasText(d.goal,4000) && canvasText(d.exit,4000) :
+          n.kind == 'schema' ?
+            d.keys().hasOnly(['name','description','content']) && canvasText(d.name,180) && typedTitle(d.name) &&
+            canvasText(d.description,12000) && canvasText(d.content,20000) :
+            n.kind in ['api','playbook'] &&
+            d.keys().hasOnly(['name','description']) && canvasText(d.name,180) && typedTitle(d.name) &&
+            canvasText(d.description,12000));
+    }
+    function governanceReceipt(n, revision, epoch, action) {
+      let m = n.lastMutation;
+      return validId(m.id) && n.revision is int && n.revision == revision + 1 &&
+        n.revision <= 9007199254740991 && n.updatedAt == request.time &&
+        m.references is map && (n.kind in ['pm-field','wbs','reminder','message'] || n.kind == 'sprint' && action == 'sprint-member' || n.kind == 'release' && action == 'release-member' || m.references.size() == 0) &&
+        m == {'id':m.id,'actor':request.auth.uid,'baseRevision':revision,'projectEpoch':n.projectEpoch,
+          'rowEpoch':epoch,'action':action,'references':m.references};
+    }
+    function governanceCreate(pid, key, p, n) {
+      return editableRoot(p) && isMember(p) &&
+        (n.kind == 'message' ? canvasCommenter(p) : canvasEditor(p)) && projectFence(pid,p,n) &&
+        n.keys().hasOnly(['governanceVersion','projectId','kind','id','revision','creatorUid','createdAt',
+          'updatedAt','projectEpoch','data','lastMutation']) && n.governanceVersion is int && n.governanceVersion == 1 &&
+        validId(key) && validId(n.id) && key == n.kind + '-' + n.id && n.projectId == pid &&
+        n.creatorUid == request.auth.uid && n.createdAt == request.time &&
+        governanceReceipt(n,0,0,'create') && governanceData(pid,p,n) && governanceApproval(p,null,n) &&
+        (n.kind != 'sprint' || n.data.total == 0) &&
+        (n.kind != 'release' || n.data.total == 0 && n.data.status == 'Planned' && n.data.lastReleasedAt == null) &&
+        (n.kind != 'wbs' || n.data.activeChildCount == 0 && wbsRelationships(pid,null,n,'create'));
+    }
+    function governanceReadMarker(pid, old, next) {
+      let key = 'message-' + next.lastReadId;
+      let path = /databases/$(database)/documents/sparkProjects/$(pid)/governanceRecords/$(key);
+      let row = get(path).data;
+      return validId(next.lastReadId) && validId(key) && row.kind == 'message' && live(row) &&
+        getAfter(path).data == row && next.lastReadAt == row.createdAt && next.lastReadAt <= request.time &&
+        (old.lastReadAt == null || next.lastReadAt > old.lastReadAt ||
+          next.lastReadAt == old.lastReadAt && next.lastReadId >= old.lastReadId);
+    }
+    function governancePreference(pid, uid, p, previous, next) {
+      let old = previous == null ?
+        {'revision':0,'watching':false,'lastReadId':'','lastReadAt':null,'lastMutation':{'id':''}} : previous;
+      let action = next.lastMutation.action;
+      return editableRoot(p) && isMember(p) && uid == request.auth.uid && projectFence(pid,p,next) &&
+        next.keys().hasOnly(['watching','lastReadId','lastReadAt','projectEpoch','revision','lastMutation']) &&
+        next.revision is int && next.revision == old.revision+1 && next.revision <= 9007199254740991 &&
+        next.watching is bool && validId(next.lastMutation.id) && next.lastMutation.id != old.lastMutation.id &&
+        next.lastMutation == {'id':next.lastMutation.id,'actor':uid,'action':action,'baseRevision':old.revision} &&
+        (action == 'watch' ? next.watching != old.watching && next.lastReadId == old.lastReadId &&
+          next.lastReadAt == old.lastReadAt :
+          action == 'read' && next.watching == old.watching && governanceReadMarker(pid,old,next));
+    }
+    function governancePeerUpdate(pid, old, next, action) {
+      return signedIn() && old.governanceVersion == 1 && next.lastMutation.id != old.lastMutation.id &&
+        governanceReceipt(next,old.revision,lifecycleEpoch(old),action) &&
+        (action == 'wbs-count' ? old.kind == 'wbs' && wbsCountMutation(pid,old,next) :
+          action == 'sprint-member' ? old.kind == 'sprint' && sprintMemberMutation(pid,old,next) :
+          old.kind == 'release' && releaseMemberMutation(pid,old,next));
+    }
+    function governanceUpdate(pid, p, o, n) {
+      let action = n.lastMutation.action;
+      return editableRoot(p) && isMember(p) && projectFence(pid,p,n) &&
+        o.governanceVersion == 1 && n.lastMutation.id != o.lastMutation.id &&
+        governanceReceipt(n,o.revision,lifecycleEpoch(o),action) &&
+        (o.kind == 'sprint' && action in ['start','finish'] ? sprintTransition(pid,p,o,n,action) :
+          action == 'patch' ? canvasEditor(p) && live(o) && !(o.kind in ['change','message']) &&
+          n.diff(o).affectedKeys().hasOnly(['revision','projectEpoch','updatedAt','lastMutation','data']) &&
+          (o.kind == 'wbs' && o.data.parent != n.data.parent ?
+            n.data.diff(o.data).affectedKeys().hasOnly(['parent','depth']) && validId(n.data.parent) &&
+            n.data.parent != n.id && n.data.depth is int && n.data.depth >= 1 && n.data.depth <= 3 &&
+            (n.data.parent == 'w0') == (n.data.depth == 1) :
+            governanceData(pid,p,n) && governanceApproval(p,o,n)) &&
+          (o.kind != 'sprint' || o.data.state == 'planned' &&
+            n.data.diff(o.data).affectedKeys().hasOnly(['name','goal','start','end'])) &&
+          (o.kind != 'release' || releasePatch(p,o.data,n.data)) &&
+          (o.kind != 'reminder' || o.data.taskId == n.data.taskId) &&
+          (o.kind != 'wbs' || o.data.activeChildCount == n.data.activeChildCount &&
+            (o.data.parent == n.data.parent ? o.data.depth == n.data.depth : o.data.activeChildCount == 0) &&
+            wbsRelationships(pid,o,n,'patch')) :
+          (taskModerator(p) || o.kind == 'message' && action == 'archive' && canvasCommenter(p) &&
+            o.creatorUid == request.auth.uid) && action == (live(o) ? 'archive' : 'restore') &&
+          n.diff(o).affectedKeys().hasOnly(['revision','projectEpoch','updatedAt','lastMutation','lifecycle']) &&
+          lifecycleChange(o,n,o.revision) && n.lifecycle.operationId == n.lastMutation.id &&
+          (n.kind != 'pm-field' || governancePmField(pid,p,n)) &&
+          (o.kind != 'sprint' || o.data.state == 'planned' && o.data.total == 0) &&
+          (o.kind != 'release' || o.data.total == 0) &&
+          (o.kind != 'wbs' || o.data.activeChildCount == 0 && wbsRelationships(pid,o,n,action)));
+    }
     match /sparkProjects/{pid} {
       // Query discovery must include array-contains(request.auth.uid).
       allow get: if isMember(resource.data);
@@ -992,9 +1641,30 @@ service cloud.firestore {
          (live(resource.data) && acceptsMembership(pid, request.resource.data, resource.data)));
       allow update: if request.resource.data.diff(resource.data).affectedKeys().hasAny(['lifecycle']) &&
         rootLifecycle(resource.data, request.resource.data);
-      allow update: if resource.data.protocol == 2 && importUpdate(pid, resource.data, request.resource.data);
+      allow update: if resource.data.protocol == 2 &&
+        (editableRoot(resource.data) ? typedAclUpdate(pid,resource.data,request.resource.data) :
+          importUpdate(pid,resource.data,request.resource.data));
       allow update: if resource.data.protocol == 3 && compactUpdate(pid, resource.data, request.resource.data);
       allow delete: if false;
+      match /governancePreferences/{uid} {
+        allow get: if editableRoot(project(pid)) && isMember(project(pid)) && live(project(pid)) && uid == request.auth.uid;
+        allow create, update: if governancePreference(pid,uid,project(pid),
+          resource == null ? null : resource.data,request.resource.data);
+      }
+      match /governanceControl/sprint {
+        allow get: if editableRoot(project(pid)) && isMember(project(pid));
+        allow create, update: if sprintControlWrite(pid,project(pid),request.resource.data);
+      }
+      match /governanceRecords/{key} {
+        allow get: if editableRoot(project(pid)) && isMember(project(pid)) &&
+          (resource != null || live(project(pid)) &&
+            (canvasEditor(project(pid)) || key.matches('^message-.*') && canvasCommenter(project(pid))));
+        allow list: if request.query.limit <= 100 && editableRoot(project(pid)) && isMember(project(pid));
+        allow create: if governanceCreate(pid,key,project(pid),request.resource.data);
+        allow update: if request.resource.data.lastMutation.action in ['sprint-member','release-member','wbs-count'] ?
+          governancePeerUpdate(pid,resource.data,request.resource.data,request.resource.data.lastMutation.action) :
+          governanceUpdate(pid,project(pid),resource.data,request.resource.data);
+      }
       match /canvasBoards/{bid} {
         allow get: if resource == null ?
           canvasEligible(project(pid)) && isMember(project(pid)) && canvasEditor(project(pid)) && live(project(pid)) :
@@ -1040,17 +1710,20 @@ service cloud.firestore {
         allow get: if importRead(project(pid));
         allow list: if request.query.limit <= 100 && importRead(project(pid));
         allow create: if appendImportRecord(pid, key);
-        allow update: if projectFence(pid, project(pid), request.resource.data.edit) &&
-          typedTaskEdit(project(pid), key, resource.data, request.resource.data);
-        allow update: if typedLifecycle(pid, key, project(pid), resource.data, request.resource.data);
+        allow update: if request.resource.data.diff(resource.data).affectedKeys().hasAny(['edit']) &&
+          (request.resource.data.edit.version == 2 ? typedDelivery(pid,key,project(pid),resource.data,request.resource.data) :
+            projectFence(pid,project(pid),request.resource.data.edit) &&
+            typedTaskEdit(project(pid),key,resource.data,request.resource.data));
+        allow update: if request.resource.data.diff(resource.data).affectedKeys().hasAny(['lifecycle']) &&
+          typedLifecycle(pid,key,project(pid),resource.data,request.resource.data);
         allow delete: if removeImportRecord(pid, key);
       }
       match /invitations/{iid} {
         allow get: if (resource != null && recipient(resource.data)) || owner(project(pid));
         allow list: if request.query.limit <= 100 && owner(project(pid));
         allow create: if inviteId(iid) && validInvitation(request.resource.data) &&
-          owner(project(pid)) && live(project(pid)) && getAfter(projectPath(pid)).data == project(pid) && project(pid).protocol == 1 && request.resource.data.state == 'pending' &&
-          request.resource.data.epoch == inviteEpoch(project(pid)) &&
+          owner(project(pid)) && live(project(pid)) && getAfter(projectPath(pid)).data == project(pid) &&
+          request.resource.data.state == 'pending' && inviteMatchesProject(request.resource.data,project(pid)) &&
           request.resource.data.expiresAt > request.time &&
           request.resource.data.expiresAt <= request.time + duration.value(7, 'd');
         allow update: if validInvitation(request.resource.data) && resource.data.state == 'pending' &&

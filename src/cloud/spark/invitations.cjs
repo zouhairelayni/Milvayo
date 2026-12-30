@@ -57,8 +57,10 @@ function createInvitations({ db, sdk, uid, root, pageConstraints }) {
       if (lifecycle.state !== 'active' || lifecycle.epoch !== (projectEpoch ?? 0)) {
         throw Object.assign(Error('Project incarnation changed'), { code: 'conflict' });
       }
+      const typed=project.protocol===2&&project.state==='published'&&project.editVersion===1;
+      if(!typed&&project.protocol!==1)throw Error('Invitations require an editable shared project');
       tx.set(ref, { email, role, expiresAt: sdk.Timestamp.fromMillis(expiryMs),
-        epoch: project.inviteEpoch ?? 0, state: 'pending', acceptedBy: '' });
+        ...(typed?{protocol:2}:{}),epoch:(project.inviteEpoch??0)+(typed?lifecycle.epoch:0),state:'pending',acceptedBy:'' });
       return { outcome: 'write' };
     });
   }
@@ -74,7 +76,7 @@ function createInvitations({ db, sdk, uid, root, pageConstraints }) {
         tx.update(root(projectId), {
           ['roles.' + uid]: memberRole(invitation.role),
           memberUids: sdk.arrayUnion(uid),
-          revision: sdk.increment(1),
+          [invitation.protocol===2?'aclRevision':'revision']: sdk.increment(1),
         });
         tx.set(sdk.doc(db, 'sparkProjects', id(projectId), 'inviteClaims', uid),
           { inviteId: token, claimedAt: sdk.serverTimestamp() });

@@ -108,6 +108,7 @@ export function Collaboration({openTask}){
  const [taskId,setTaskId]=useState(''),[date,setDate]=useState(today()),[note,setNote]=useState('');
  const [composing,setComposing]=useState(false),[view,setView]=useState('reminders');
  return <Page title="Keep work connected" subtitle="Local comments and reminders, with cloud conversations when an emulator workspace is connected." actions={<Button label="New reminder" icon="plus" onPress={()=>setComposing(true)}/>}>
+  {process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_PROJECT_ID==='demo-milvayo-spark'?<SharedGovernanceEntry mode="discussion"/>:null}
   <CloudDiscussion project={p} openTask={openTask}/>
   <Segmented fill options={[{value:'reminders',label:'Reminders'},{value:'comments',label:'Comments'}]} value={view} onChange={setView}/>
   <Sheet visible={composing} title="New reminder" onClose={()=>setComposing(false)}>
@@ -159,4 +160,9 @@ export function Specifications(){
  <Segmented options={groups.map(([value,label])=>({value,label}))} value={active} onChange={setActive}/>
  {groups.map(([kind,title])=><View key={kind} style={{display:active===kind?'flex':'none'}}><SpecGroup kind={kind} title={title} items={p[kind]||[]} initial={kind==='phases'}/></View>)}
  </Page>;
+}
+
+function SharedGovernanceEntry({mode}){
+ const SharedWork=require('../workspace/SharedWork').default;
+ return <SharedWork governanceMode={mode}/>;
 }

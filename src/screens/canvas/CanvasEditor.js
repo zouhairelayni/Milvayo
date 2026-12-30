@@ -144,6 +144,8 @@ export default function CanvasEditor({board,project,scope,onClose,go,openTask,op
  const patch=changes=>{if(!object)return false;let patch=changes;if(object.type==='frame'&&draft.objects.some(o=>o.groupId===object.id)&&('width' in changes||'height' in changes)){const scale='width' in changes?changes.width/object.width:changes.height/object.height;patch={...changes,width:object.width*scale,height:object.height*scale};}if(object.type==='diagram'&&('diagramType' in changes||'direction' in changes||'nodes' in changes||'text' in changes)||object.type==='linked'&&changes.sourceLink&&['wbs','taskDiagram'].includes(changes.sourceLink.sourceType)){const previous=objectScene(object,project,scope),next=fittedDiagram({...object,...changes},previous.scale||1);patch={...changes,width:next.width,height:next.height};}return perform({type:'patch',id:object.id,patch});};
 
  const options=useMemo(()=>panel==='source'?sourceOptions(project).filter(source=>!shared||['project','task'].includes(source.sourceType)||
+   (shared.governanceSources&&(['sprint','document'].includes(source.sourceType)||
+     source.sourceType==='wbs'&&source.sourceId!=='w0'||source.sourceType==='risk'&&source.sourceId!=='register'))||
    (shared.sourceComplete&&['roadmap','taskDiagram'].includes(source.sourceType))).filter(o=>`${o.title} ${o.sourceType}`.toLowerCase().includes(query.toLowerCase())):[],[project,query,panel]);
  const insert=option=>{
   const now=model.iso(),point=insertionPoint(pose.current,viewport);let link={...option,view:option.view||'tree',direction:'right'};

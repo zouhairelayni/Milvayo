@@ -44,9 +44,9 @@ Caller paths below are static source hits for literal dispatcher action names. D
 
 | Action | Handler module | Literal callers in app source | Intended disposition | Parity evidence and retirement |
 | --- | --- | --- | --- | --- |
-| `accept` | `service.cjs` | `screens/workspace/CloudPanel.js` | Redesign for Spark | C2 atomic invitation claim · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
+| `accept` | `service.cjs` | `screens/workspace/CloudPanel.js` | Redesign for Spark | Typed or protocol-1 email-bound acceptance via `invitations.cjs`; explicit verified recipient and bounded project ACL. C7 cost and acceptance pending. [C7 evidence](GOVERNANCE-C7.md) |
 | `addComment` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | C2 task comments · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
-| `admin` | `service.cjs` | `screens/workspace/CloudPanel.js` | Redesign for Spark | C2 invitation administration subset · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
+| `admin` | `service.cjs` | `screens/workspace/CloudPanel.js` | Redesign for Spark | Project-scoped roles and invitations in Shared Tasks via `transport.cjs` and `invitations.cjs`. Legacy organization administration remains separate. [C7 evidence](GOVERNANCE-C7.md) |
 | `backup` | `service.cjs` | `screens/workspace/CloudPanel.js`, `store/backupJobCore.cjs` | Execute locally | C3 bounded verified export · [Typed publication](TYPED-PUBLICATION-CHECKPOINT.md) · Partial |
 | `billingHistory` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Remove with legacy parity | Open |
 | `bootstrap` | `service.cjs` | `cloud/session.cjs` | Redesign for Spark | Open |
@@ -56,47 +56,47 @@ Caller paths below are static source hits for literal dispatcher action names. D
 | `createCanvasObject` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `createCanvasThread` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `createProject` | `patch.cjs` | `cloud/v4Writes.cjs` | Direct Firestore | C2 creation and C3 bounded publication · [Typed publication](TYPED-PUBLICATION-CHECKPOINT.md) · Partial |
-| `createProjectRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
+| `createProjectRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | `SharedGovernance` and `governanceTransport` create bounded named records. Emulator proof covers ordinary creation and typed PMI and WBS validation. [C7 evidence](GOVERNANCE-C7.md) |
 | `createTask` | `patch.cjs` | `cloud/session.cjs`, `cloud/v4Writes.cjs` | Transaction or atomic batch | C2 title/priority journal · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
 | `deleteCanvasBoard` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `deleteCanvasConnector` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `deleteCanvasObjects` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `deleteCanvasThread` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `deleteProject` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
-| `deleteProjectRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
+| `deleteProjectRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | `SharedGovernance` archives and restores named governance records, including PMI fields, through the same journal. It preserves the original scalar ID without rewriting the parent or project root. Unsupported types remain outside this profile. [C7 evidence](GOVERNANCE-C7.md) |
 | `deleteTask` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
 | `deleteTaskNote` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | C2 comment branch · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
 | `deleteWorkspaceRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Execute locally | Open |
-| `directory` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Redesign for Spark | Open |
+| `directory` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Redesign for Spark | Shared discussion derives mention choices from the verified project ACL. No organization-wide directory parity. [C7 evidence](GOVERNANCE-C7.md) |
 | `directoryV4` | `feed.cjs` | `cloud/changeFeed.cjs`, `cloud/session.cjs` | Direct Firestore | C2 project-scoped discovery · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
-| `finishSprint` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
-| `grant` | `service.cjs` | `screens/workspace/CloudPanel.js` | Transaction or atomic batch | Project-level pilot and snapshot viewer grant · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
+| `finishSprint` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | `SharedGovernance` and `governanceTransport` finish via sprint and singleton using an explicitly verified control basis. The screen and emulator exercise exact replay, separate revision confirmation and frozen ordinal history. [C7 evidence](GOVERNANCE-C7.md) |
+| `grant` | `service.cjs` | `screens/workspace/CloudPanel.js` | Transaction or atomic batch | Shared Tasks bounded typed project ACL update via `transport.cjs`. Role grants retain project scope and generation fences. [C7 evidence](GOVERNANCE-C7.md) |
 | `groupDelete` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Execute locally | Open |
 | `groupSave` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Execute locally | Open |
-| `history` | `service.cjs` | Dynamic, tool-only or no literal hit | Redesign for Spark | Open |
+| `history` | `service.cjs` | Dynamic, tool-only or no literal hit | Redesign for Spark | `governanceTransport` preserves scoped change records, source attribution and frozen sprint events. Generic organization-wide historical reconstruction remains pending. [C7 evidence](GOVERNANCE-C7.md) |
 | `importBegin` | `service.cjs` | `cloud/client.js` | Redesign for Spark | C3 private checkpoint · [Typed publication](TYPED-PUBLICATION-CHECKPOINT.md) · Partial |
 | `importChunk` | `service.cjs` | `cloud/client.js` | Redesign for Spark | C3 one-record atomic checkpoints · [Typed publication](TYPED-PUBLICATION-CHECKPOINT.md) · Partial |
 | `importExtras` | `service.cjs` | `cloud/client.js` | Redesign for Spark | Private stage only · [Local stage](MIGRATION-STAGING-CHECKPOINT.md) · Partial |
 | `importFinalize` | `service.cjs` | `cloud/client.js` | Redesign for Spark | C3 bounded finalization and reopen · [Typed publication](TYPED-PUBLICATION-CHECKPOINT.md) · Partial |
-| `invite` | `service.cjs` | `screens/workspace/CloudPanel.js` | Redesign for Spark | C2 email-bound project invitation · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
+| `invite` | `service.cjs` | `screens/workspace/CloudPanel.js` | Redesign for Spark | Shared Tasks uses the existing email-bound invitation transport for editable typed projects. Real email and device acceptance pending. [C7 evidence](GOVERNANCE-C7.md) |
 | `latencyProbe` | `patch.cjs` | Dynamic, tool-only or no literal hit | Remove with legacy parity | Open |
 | `logTime` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | C2 self-time only · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
-| `memberRole` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Redesign for Spark | Open |
-| `message` | `collaboration.cjs` | `cloud/session.cjs` | Redesign for Spark | Open |
-| `messages` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Direct Firestore | Open |
+| `memberRole` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Redesign for Spark | Shared Tasks bounded owner-only project role changes via `transport.cjs`. No shared organization-wide role provisioning. [C7 evidence](GOVERNANCE-C7.md) |
+| `message` | `collaboration.cjs` | `cloud/session.cjs` | Redesign for Spark | `SharedGovernance` posts immutable, actor-bound project or task messages with explicit bounded mentions; uses the existing scoped outbox. [C7 evidence](GOVERNANCE-C7.md) |
+| `messages` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Direct Firestore | `SharedGovernance` pages authorized project messages from governance records. Organization chat remains separate. [C7 evidence](GOVERNANCE-C7.md) |
 | `mockWebhook` | `service.cjs` | `screens/workspace/CloudOrganization.js` | Remove with legacy parity | Open |
 | `moveTask` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
-| `notificationRead` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Transaction or atomic batch | Open |
-| `notifications` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Redesign for Spark | Open |
+| `notificationRead` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Transaction or atomic batch | `SharedGovernance` writes a private read marker referencing the named authoritative message timestamp. Focused permission test passed. [C7 evidence](GOVERNANCE-C7.md) |
+| `notifications` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Redesign for Spark | `SharedGovernance` projects bounded mention/read state. No server fan-out, global alerts or delivery guarantee. [C7 evidence](GOVERNANCE-C7.md) |
 | `organizationCreate` | `service.cjs` | `screens/workspace/CloudOrganization.js` | Remove with legacy parity | Open |
 | `organizationStructure` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Execute locally | Open |
-| `patch` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | C2 title/priority journal · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
+| `patch` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | C4 task edit path and C7 delivery proof path share authoritative typed records. Coupled task+sprint+release correction passed focused emulator execution. [C7 evidence](GOVERNANCE-C7.md) |
 | `patchCanvas` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `patchCanvasBoard` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `patchCanvasConnector` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `patchCanvasThread` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | [C6 candidate](CANVAS-PARITY-C6.md). Parity pending. |
 | `patchDependencies` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
-| `patchProjectRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | Open |
+| `patchProjectRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Transaction or atomic batch | `SharedGovernance` and `governanceTransport` patch named typed fields. Security proof covers active PMI parents and WBS leaf counts. The screen keeps independent confirmation barriers for coupled edits. [C7 evidence](GOVERNANCE-C7.md) |
 | `platform` | `service.cjs` | `screens/workspace/CloudPanel.js` | Remove with legacy parity | Open |
 | `platformConfigure` | `administration.cjs` | `screens/workspace/CloudPlatform.js` | Remove with legacy parity | Open |
 | `platformOperations` | `administration.cjs` | `screens/workspace/CloudPlatform.js` | Remove with legacy parity | Open |
@@ -107,15 +107,15 @@ Caller paths below are static source hits for literal dispatcher action names. D
 | `pullV4` | `feed.cjs` | `cloud/changeFeed.cjs` | Redesign for Spark | C2 title/priority page and listener · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
 | `restoreTask` | `patch.cjs` | `cloud/session.cjs` | Redesign for Spark | Open |
 | `retention` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Execute locally | Open |
-| `revoke` | `service.cjs` | `screens/workspace/CloudPanel.js` | Transaction or atomic batch | Project-level pilot and snapshot viewer revoke · [Shared screens](SHARED-SCREENS-CHECKPOINT.md) · Partial |
+| `revoke` | `service.cjs` | `screens/workspace/CloudPanel.js` | Transaction or atomic batch | Shared Tasks owner role revocation via bounded ACL updates. Existing invitation epoch fencing is preserved. [C7 evidence](GOVERNANCE-C7.md) |
 | `saveWorkspaceRecord` | `patch.cjs` | `cloud/v4Writes.cjs` | Execute locally | Open |
 | `seatAllocation` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Remove with legacy parity | Open |
 | `seatCap` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Remove with legacy parity | Open |
 | `seatRelease` | `administration.cjs` | `screens/workspace/CloudOrganization.js` | Remove with legacy parity | Open |
-| `startSprint` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | Open |
+| `startSprint` | `patch.cjs` | `cloud/v4Writes.cjs` | Redesign for Spark | `SharedGovernance` and `governanceTransport` start one active sprint atomically. The integrated screen verifies control once and retains stale transition intents for review. Emulator coverage rejects invalid ordinal history and a second active sprint. [C7 evidence](GOVERNANCE-C7.md) |
 | `subscription` | `service.cjs` | `screens/workspace/CloudPanel.js` | Remove with legacy parity | Open |
-| `summaries` | `service.cjs` | `screens/workspace/CloudPanel.js` | Direct Firestore | Open |
-| `watch` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Transaction or atomic batch | Open |
+| `summaries` | `service.cjs` | `screens/workspace/CloudPanel.js` | Direct Firestore | `SharedGovernance` derives a subtotal for the currently verified page. Organization-wide summaries remain separate. [C7 evidence](GOVERNANCE-C7.md) |
+| `watch` | `collaboration.cjs` | `screens/management/CloudDiscussion.js` | Transaction or atomic batch | `SharedGovernance` writes only the current member private preference. Focused emulator verifies isolation. [C7 evidence](GOVERNANCE-C7.md) |
 | `workspaceControl` | `patch.cjs` | Dynamic, tool-only or no literal hit | Redesign for Spark | Open |
 
 - Narrow C4 adds editable-copy coverage for the title, description, status and priority portions of `patch` and `pullV4`. The shared editor uses canonical task rows and the existing scoped outbox. Immutable imports and existing pilot workflows retain their adapters. Rich task and relationship edits, time privacy, device acceptance and legacy retirement remain open. [Typed editing QA](EDITABLE-TASKS-C4.md)

@@ -117,7 +117,7 @@ function screenHarness(file, store, extra = {}) {
     if (id === './today.cjs') return require('../../src/screens/overview/today.cjs');
     throw Error('Unmocked screen import: ' + id);
   };
-  vm.runInNewContext('(function(require,module,exports){' + code + '\n})', {setTimeout,clearTimeout,...extra.globals,requestAnimationFrame: fn => { frames.set(++frameSerial, fn); return frameSerial; }, cancelAnimationFrame: id => frames.delete(id) })(req, m, m.exports);
+  vm.runInNewContext('(function(require,module,exports){' + code + '\n})', {setTimeout,clearTimeout,process:{env:{}},...extra.globals,requestAnimationFrame: fn => { frames.set(++frameSerial, fn); return frameSerial; }, cancelAnimationFrame: id => frames.delete(id) })(req, m, m.exports);
   return {
     headers,
     flushFrames() { const pending = [...frames.values()]; frames.clear(); pending.forEach(fn => fn()); },

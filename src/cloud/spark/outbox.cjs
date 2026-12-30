@@ -3,6 +3,8 @@
 const M = require('./model.cjs');
 const { transitionIntent, epochFields } = require('./lifecycle.cjs');
 const { makeCommentIntent, makeCommentRemoval } = require('./taskNotes.cjs');
+const { normalizeDeliveryIntent } = require('./governanceDelivery.cjs');
+const { normalizeIntent: normalizeGovernanceIntent, normalizePreferenceIntent } = require('./governanceModel.cjs');
 const { makeTimeIntent } = require('./taskTime.cjs');
 // Pilot-only serial writer; caller must acquire an exclusive local lease before
 // opening a second instance for the same account/project.
@@ -16,6 +18,11 @@ async function openOutbox({ storage, uid, projectId, transport, codec }) {
     throw Error('Invalid outbox; retain data for recovery');
   }
   if (codec) queue.forEach(row => codec.normalize(row.intent));
+  else for (const {intent} of queue) {
+    if (intent.kind === 'governance') normalizeGovernanceIntent(intent);
+    if (intent.kind === 'delivery') normalizeDeliveryIntent(intent);
+    if (intent.kind === 'governance-preference') normalizePreferenceIntent(intent);
+  }
   let chain = Promise.resolve();
   const serial = fn => {
     const next = chain.then(fn);
@@ -29,6 +36,9 @@ async function openOutbox({ storage, uid, projectId, transport, codec }) {
   const clone = x => JSON.parse(JSON.stringify(x));
   function normalizeIntent(intent) {
     if (codec) return codec.normalize(intent);
+    if (intent.kind === 'governance') return normalizeGovernanceIntent(intent);
+    if (intent.kind === 'delivery') return normalizeDeliveryIntent(intent);
+    if (intent.kind === 'governance-preference') return normalizePreferenceIntent(intent);
     if (['tombstone', 'restore'].includes(intent.kind)) return transitionIntent(intent);
     if (intent.kind === 'create') return { ...M.makeCreateIntent(intent.projectId, intent.taskId, intent.actor,
       intent.desired?.title, intent.desired?.priority, intent.mutationId), ...epochFields(intent, ['projectEpoch']) };
@@ -47,7 +57,7 @@ async function openOutbox({ storage, uid, projectId, transport, codec }) {
       const rows = intents.map(intent => {
         if (!intent || intent.actor !== uid || intent.projectId !== projectId) throw Error('Intent scope mismatch');
         M.id(intent.mutationId);
-        if (!codec && (intent.taskId !== undefined || !['tombstone', 'restore'].includes(intent.kind))) M.id(intent.taskId);
+        if (!codec && !['governance','governance-preference'].includes(intent.kind) && (intent.taskId !== undefined || !['tombstone', 'restore'].includes(intent.kind))) M.id(intent.taskId);
         if (ids.has(intent.mutationId)) throw Error('Mutation already queued');
         ids.add(intent.mutationId);
         const clean = normalizeIntent(intent);
@@ -77,6 +87,9 @@ async function openOutbox({ storage, uid, projectId, transport, codec }) {
           const intent = normalizeIntent(row.intent);
           if (codec) result = await transport.apply(intent, { uncertain });
           else switch (intent.kind) {
+            case 'governance-preference':
+            case 'delivery':
+            case 'governance': result = await transport.governance(intent, { uncertain }); break;
             case 'tombstone':
             case 'restore': result = await transport.transition(intent); break;
             case 'create': result = await transport.create(intent); break;

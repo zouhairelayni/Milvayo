@@ -379,10 +379,10 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
       })}/>
       {!timeOnly&&projectRole==='owner'?<Button label={rootLife.state==='active'?'Archive project':'Restore project'} variant="secondary" disabled={busy||!projectRecord||projectRecord.revisionUnknown} onPress={()=>archive()}/>:null}
       {!timeOnly&&projectRole==='owner'?<>
-      {!editVersion&&inviteUrl&&rootLife.state==='active'?<Input accessibilityLabel="Invite email" placeholder="Invite email" keyboardType="email-address" value={email} onChangeText={setEmail} editable={!busy}/>:null}
+      {inviteUrl&&rootLife.state==='active'?<Input accessibilityLabel="Invite email" placeholder="Invite email" keyboardType="email-address" value={email} onChangeText={setEmail} editable={!busy}/>:null}
       <Input accessibilityLabel="Member account ID" placeholder="Member account ID" value={target} onChangeText={setTarget} editable={!busy}/>
-      <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{roles.filter(value=>!editVersion||value!=='commenter').map(value=><Button key={value} label={value[0].toUpperCase()+value.slice(1)} variant={value===role?'primary':'secondary'} disabled={busy} onPress={()=>setRole(value)}/>)}</View>
-      {!editVersion&&inviteUrl&&rootLife.state==='active'?<Button label="Create invitation link" variant="secondary" disabled={busy||!email.trim()} onPress={()=>submit(async(api,_active,id)=>{
+      <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{roles.map(value=><Button key={value} label={value[0].toUpperCase()+value.slice(1)} variant={value===role?'primary':'secondary'} disabled={busy} onPress={()=>setRole(value)}/>)}</View>
+      {inviteUrl&&rootLife.state==='active'?<Button label="Create invitation link" variant="secondary" disabled={busy||!email.trim()} onPress={()=>submit(async(api,_active,id)=>{
         const recipient=email.trim().toLowerCase();
         const draft=invite?.email===recipient && invite.role===role && (invite.projectEpoch??0)===rootLife.epoch ? invite : api.prepareInvitation(id,recipient,role,rootLife.epoch);
         const shareUrl=api.invitationLink(inviteUrl,id,draft.invitationId);
@@ -400,7 +400,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
       {invite?<Button label="Revoke last invitation" variant="ghost" disabled={busy} onPress={()=>submit(async(api,_active,id)=>{
         await api.revokeInvitation(id,invite.invitationId);setInvite(null);setShareUrl('');
       })}/>:null}
-      {!editVersion?<Button label="Read owner invitations" variant="secondary" disabled={busy} onPress={()=>submit(async(api,_active,id)=>{
+      {rootLife.state==='active'?<Button label="Read owner invitations" variant="secondary" disabled={busy} onPress={()=>submit(async(api,_active,id)=>{
         setIssued(null);
         setIssued(await api.listInvitations(id));
       })}/>:null}

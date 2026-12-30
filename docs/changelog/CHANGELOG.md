@@ -1,3 +1,8 @@
+## Unreleased — C7 governance development
+
+- Add demo shared governance, PMI fields, delivery proofs, release gates, discussion preferences and supplemental backup verification through the scoped journal. Sprint progress stores authoritative timestamps in an append-only ordinal map and exports them in chronological event order. C7 passed the full application and emulator suites and all 293 operation-cost budgets. The development candidate awaits independent review.
+- Verify sprint control once per workflow. Paginate shared delivery tasks and confirm each changed record separately. Archive and restore PMI fields with their original IDs through the durable journal.
+
 ## Unreleased — C6 shared Canvas candidate
 
 - Add a demo-only shared board library and an adapter to the existing Canvas editor. Shared commands use independent typed rows and the scoped outbox.

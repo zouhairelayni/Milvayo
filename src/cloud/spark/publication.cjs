@@ -158,6 +158,7 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
     });
     const ordered = editable ? rows.map(row => {
       if (!row) return row;
+      if(row.delivery)throw Error('This task-only backup cannot retain shared delivery evidence');
       const { edit, lifecycle: marker, projectEpoch, ...record } = row;
       if (projectEpoch !== undefined && (!marker || !Number.isSafeInteger(projectEpoch) || projectEpoch < 0)) throw Error('Invalid lifecycle project epoch');
       if (marker !== undefined) {
@@ -290,7 +291,9 @@ function createPublication({ db, sdk, scope, enableCompact = false }) {
       const roles = { ...state.roles };
       if (enabled) roles[target] = 'viewer';
       else delete roles[target];
-      if (!S.equal(roles, state.roles)) tx.update(ref, { roles, memberUids: [uid, ...Object.keys(roles)] });
+      if (!S.equal(roles,state.roles)) tx.update(ref,{roles,memberUids:[uid,...Object.keys(roles)],
+        ...(state.protocol===2 && state.editVersion===1 ?
+          {aclRevision:(state.aclRevision??0)+1,...(!enabled?{inviteEpoch:(state.inviteEpoch??0)+1}:{})} : {})});
     });
     scope.assertCurrent();
   }

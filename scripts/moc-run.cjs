@@ -4,6 +4,7 @@ const fs=require('node:fs'),path=require('node:path');
 const Q=require('./qa-runner-common.cjs'),S=require('./moc-scenarios.cjs');
 const {estimate,QUOTA}=require('../src/cloud/spark/cost.cjs');
 const {canvasOfflineScenarios,canvasEmulatorScenarios}=require('./moc-canvas.cjs');
+const {governanceEmulatorScenarios,governanceOfflineScenarios}=require('./moc-governance.cjs');
 function aggregate(rows){
  const groups=new Map();
  for(const r of rows){const k=r.mode+':'+r.name;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);}
@@ -38,7 +39,7 @@ async function emulatorRows(samples){
   const taskRows=await S.scenarios({db,sdk},samples,'emulator');
   const { sharedScreenScenarios } = require('./moc-shared-screens.cjs');
   const { publicationScenarios } = require('./moc-publication.cjs');
-  return [...taskRows,...await S.invitationScenarios(env,sdk,samples),...await sharedScreenScenarios(env,sdk,samples),...await publicationScenarios(env,sdk,samples),...await S.lifecycleScenarios(env,sdk,samples),...await canvasEmulatorScenarios(env,sdk,samples)];
+  return [...taskRows,...await S.invitationScenarios(env,sdk,samples),...await sharedScreenScenarios(env,sdk,samples),...await publicationScenarios(env,sdk,samples),...await S.lifecycleScenarios(env,sdk,samples),...await canvasEmulatorScenarios(env,sdk,samples),...await governanceEmulatorScenarios(env,sdk,samples)];
  }
  finally{await env.cleanup();}
 }
@@ -57,7 +58,7 @@ async function main(){
  }
  const e=Q.evidence('operation-cost');
  let rows=[],blocked=null,errors=[];
- try{rows=[...await S.scenarios(S.offlineSdk(),samples,'offline-sdk-double'),...await S.authScenarios(samples),...await canvasOfflineScenarios(samples)];}catch(err){errors.push('Offline measurement failed: '+err.message);}
+ try{rows=[...await S.scenarios(S.offlineSdk(),samples,'offline-sdk-double'),...await S.authScenarios(samples),...await canvasOfflineScenarios(samples),...await governanceOfflineScenarios(samples)];}catch(err){errors.push('Offline measurement failed: '+err.message);}
  if(options.has('--emulator')){
   blocked=await Q.emulatorBlock('spark');
   if(!blocked){
@@ -71,11 +72,18 @@ async function main(){
  try{errors.push(...compare(summary,JSON.parse(fs.readFileSync(baselinePath,'utf8'))));}catch(err){errors.push('Baseline: '+err.message);}
  const workloads=[100,1000,100000].map(users=>({users,assumptions:{opensPerUser:1,docsPerOpen:5,editsPerUser:2,watchersPerEdit:1,averageDocBytes:512},estimate:estimate({users,opensPerUser:1,docsPerOpen:5,editsPerUser:2,watchersPerEdit:1,averageDocBytes:512})}));
  const status=errors.length?'FAIL':blocked?'BLOCKED':'PASS';
- const report={status,sourceFingerprint:Q.fingerprint(e.out),samples,emulator:options.has('--emulator')?(blocked||'requested; inspect results'):'not requested',errors,summary,workloads,quotaModel:QUOTA,unsupported:['Canvas writes','task deletes','full project synchronization','native Google'],limitations:['SDK-level counts, not invoiced Firestore operations','JSON payload bytes, not wire bandwidth; excludes protocol/auth overhead','Offline latency is local execution only; emulator latency is not production','Auth API call counts are mock-based; Auth network bytes unavailable','Listener callback payloads are not billable reads; Security Rules/index reads estimated only','Shared-screen scenarios drive the session API, with emulator network toggles and a simulated account transition. Browser and native rendering, real provider flows and wire reconnect counts are outside these measurements','Default baseline is a candidate budget, not owner-accepted production baseline']};
+ const report={status,sourceFingerprint:Q.fingerprint(e.out),samples,emulator:options.has('--emulator')?(blocked||'requested; inspect results'):'not requested',errors,summary,workloads,quotaModel:QUOTA,unsupported:['Unrestricted shared Canvas and governance profiles','Full project synchronization','Native Google device acceptance'],limitations:['SDK-level counts, not invoiced Firestore operations','JSON payload bytes, not wire bandwidth; excludes protocol/auth overhead','Offline latency is local execution only; emulator latency is not production','Auth API call counts are mock-based; Auth network bytes unavailable','Listener callback payloads are not billable reads; Security Rules/index reads estimated only','Shared-screen scenarios drive the session API, with emulator network toggles and a simulated account transition. Browser and native rendering, real provider flows and wire reconnect counts are outside these measurements','Default baseline is a candidate budget, not owner-accepted production baseline']};
  fs.writeFileSync(path.join(e.out,'report.json'),JSON.stringify(report,null,2));fs.writeFileSync(path.join(e.out,'samples.json'),JSON.stringify(rows,null,2));
  const md=['# Milvayo operation-cost report','', 'Result: '+status,'Requested samples for standard scenarios: '+samples,'Emulator: '+report.emulator,'','| Scenario | Reads | Writes | Deletes | Retries | Listener start/stop/peak (max) | JSON up/down bytes (max) | p95 ms |','|---|---:|---:|---:|---:|---:|---:|---:|',...summary.map(r=>'| '+r.key+' | '+r.max.reads+' | '+r.max.writes+' | '+r.max.deletes+' | '+r.max.retries+' | '+r.max.listenerStarts+'/'+r.max.listenerStops+'/'+r.max.peakListeners+' | '+r.max.uploadPayloadBytes+'/'+r.max.downloadPayloadBytes+' | '+r.latencyMs.p95.toFixed(3)+' |'),'','## Regression findings',...(errors.length?errors:['None against the supplied candidate budget']),'','## Limitations',...report.limitations.map(s=>'- '+s),'','Unsupported: '+report.unsupported.join(', '),'','## Scenario estimates (not measured)',...workloads.map(w=>JSON.stringify(w))];
  fs.writeFileSync(path.join(e.out,'EVIDENCE.md'),md.join('\n')+'\n');console.log(md.join('\n'));
  const zipped=Q.zipEvidence(e);process.exitCode=status==='PASS'&&zipped?0:status==='BLOCKED'?2:1;
 }
-if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=2;});
+if(require.main===module)main().catch(error=>{
+ if(process.argv.includes('--emulator-child')){
+  process.stderr.write((error.stack||error.message)+'\n',()=>process.exit(2));
+ }else{
+  console.error(error.message);
+  process.exitCode=2;
+ }
+});
 module.exports={aggregate,compare};

@@ -102,6 +102,9 @@ async function publicationScenarios(env, sdk, samples) {
     const raw = createSparkPilot({ db, sdk, uid, projectId });
     await raw.grant(pid, 'moc-typed-competitor', 'contributor');
     const granted = (await sdk.getDocFromServer(root)).data();
+    assert.deepEqual(granted, { ...unchanged, aclRevision: (unchanged.aclRevision ?? 0) + 1,
+      roles: { ...unchanged.roles, 'moc-typed-competitor': 'contributor' },
+      memberUids: [...unchanged.memberUids, 'moc-typed-competitor'] });
 
     for (const kind of ['disjoint', 'overlap', 'same-revision']) {
       const name = 'typed-denial-' + (kind === 'same-revision' ? kind : 'recovery-' + kind);
@@ -170,7 +173,8 @@ async function publicationScenarios(env, sdk, samples) {
       assert.deepEqual((await sdk.getDocFromServer(root)).data(), granted);
     }
     await raw.grant(pid, 'moc-typed-competitor', null);
-    assert.deepEqual((await sdk.getDocFromServer(root)).data(), unchanged);
+    assert.deepEqual((await sdk.getDocFromServer(root)).data(), { ...unchanged,
+      aclRevision: (unchanged.aclRevision ?? 0) + 2, inviteEpoch: (unchanged.inviteEpoch ?? 0) + 1 });
   }
 
   async function lifecycleExport(pid,total) {

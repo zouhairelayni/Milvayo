@@ -304,6 +304,16 @@ function createCanvasTransport({ db, sdk, scope }) {
     },
     exportBoard,
     openProject: pid => checked(async () => (await sdk.getDocFromServer(root(pid))).data()),
+    sourceGovernance(pid, after) {
+      return checked(async()=>{
+        const collection=sdk.collection(db,'sparkProjects',id(pid),'governanceRecords');
+        const result=await sdk.getDocsFromServer(sdk.query(collection,sdk.orderBy(sdk.documentId()),
+          ...(after?[sdk.startAfter(id(after))]:[]),sdk.limit(100)));
+        const rows=result.docs.map(doc=>doc.data()).filter(row=>
+          ['risk','wbs','sprint','pm-doc'].includes(row.kind)&&row.projectId===pid&&incarnation(row.lifecycle).state==='active');
+        return {rows,next:result.size===100?result.docs.at(-1).id:undefined};
+      });
+    },
     async sourceTasks(pid, typed, cursor) {
       id(pid);
       return checked(async () => {
