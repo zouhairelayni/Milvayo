@@ -148,7 +148,7 @@ test('transition acknowledgement survives a failed journal save and replays the 
     payloads.push(intent);
     return { outcome: 'duplicate', confirmedRevision: 2 };
   } });
-  assert.equal((await second.flushOne()).outcome, 'duplicate');
+  assert.equal((await second.flushOne({explicitRetry:true})).outcome, 'duplicate');
   assert.deepEqual(payloads, [remove, remove]);
   assert.deepEqual(JSON.parse(value), []);
 });

@@ -367,7 +367,7 @@ test('archived shared task history stays selectable and restore waits for the op
   assert.equal(listeners,1);
 });
 
-function correctionScreen({project, row, refresh, timeOnly=false, retainDraft, flushOne, grant}) {
+function correctionScreen({project, row, refresh, timeOnly=false, retainDraft, flushOne, grant, outbox}) {
   const {screenHarness,control,nodes}=harness;
   const observed=[], queue=[], enqueued=[];
   let opens=0, listens=0, mutations=0, deliver;
@@ -385,6 +385,7 @@ function correctionScreen({project, row, refresh, timeOnly=false, retainDraft, f
     },
     retainDraft, listTime:async()=>({rows:[]}),listComments:async()=>({rows:[]}),
   };
+  if(outbox)Object.assign(active,{journal:outbox.snapshot,enqueue:outbox.enqueue,flushOne:outbox.flushOne});
   const api={
     listProjects:async()=>({rows:[project,{id:'other',name:'Other',role:'viewer'}]}),
     openProject:async()=>{opens++;return refresh?.();},
@@ -780,4 +781,32 @@ test('account replacement closes the guarded editor and releases its session', {
   assert.equal(ui.render().sheet,undefined);
   ui.switchAccount(null);
   assert.equal(ui.render().sheet,undefined);
+});
+
+test('another task save pauses behind a failed send until one deliberate Retry', {skip:unavailable},async()=>{
+  const sent=[];
+  const outbox=await require('../../src/cloud/spark/outbox.cjs').openOutbox({
+    uid:'alice',projectId:'p',storage:{getItem:()=>null,setItem:()=>{}},
+    transport:{create(intent){
+      sent.push(intent);
+      if(sent.length===1)throw Object.assign(Error('synthetic-token'),{code:'resource-exhausted'});
+      return {outcome:'duplicate'};
+    }}
+  });
+  const ui=correctionScreen({project:{id:'p',name:'Fixture',role:'owner'},outbox});
+  await ui.press('Find my demo projects');await ui.press('Fixture');
+  for(const title of ['First','Second']){
+    ui.input('New task title').props.onChangeText(title);
+    await ui.press('Create task');
+    const message=harness.text(ui.render());
+    assert.match(message,/Sync paused/);
+    assert.doesNotMatch(message,/synthetic-token|acknowledged/);
+  }
+  ui.deliver({rows:[]});ui.render();
+  assert.equal(sent.length,1);
+  assert.deepEqual(outbox.snapshot().map(row=>row.state),['attempted','pending']);
+  const retry=ui.button('Retry queued edits (2)').props.onPress;
+  await Promise.all([retry(),retry()]);
+  assert.deepEqual(sent,[sent[0],sent[0]]);
+  assert.equal(outbox.snapshot()[0].intent.desired.title,'Second');
 });

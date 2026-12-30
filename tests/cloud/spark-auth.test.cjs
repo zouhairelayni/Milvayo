@@ -32,6 +32,8 @@ test('missing config preserves guest mode; reject legacy/RIVNA projects and remo
  assert.equal(resolveConfig({projectId:'demo-milvayo-spark',emulator:'true'}).emulatorUrl,'http://127.0.0.1:9198');
  const env={projectId:'milvayo-test',apiKey:'key',appId:'app',authDomain:'milvayo-test.firebaseapp.com'};
  assert.equal(resolveConfig(env).emulatorUrl,null);
+ assert.throws(()=>resolveConfig({...env,host:'localhost'}),/dedicated/);
+ assert.throws(()=>resolveConfig({...env,projectId:'demo-milvayo-spark',emulator:'true'}),/Mixed/);
  assert.throws(()=>resolveConfig({...env,authDomain:'wrong.firebaseapp.com'}),/domain/);
 });
 test('signup creates Auth profile and verification without Firestore or local workspace mutation',async()=>{
@@ -98,4 +100,29 @@ test('signing in never loads cloud SDKs other than auth, and Spark rules require
   assert.doesNotMatch(s,/firebase\/(firestore|functions|storage|database)/);
  }
  assert.match(fs.readFileSync('spark.firestore.rules','utf8'),/request\.auth\.token\.email_verified == true/);
+});
+
+test('service failures redact SDK details and distinguish explicit retry from permission loss',()=>{
+ const {syncNotice}=require('../../src/cloud/spark/outbox.cjs');
+ for(const code of ['resource-exhausted','unavailable','deadline-exceeded','permission-denied','unknown']){
+  const notice=syncNotice({code,message:'sensitive payload',name:'FirebaseError'});
+  assert.doesNotMatch(notice,/sensitive/);
+  if(code==='permission-denied')assert.match(notice,/Access denied/);
+  else if(code!=='unknown')assert.match(notice,/Retry/);
+ }
+});
+
+test('shared notices reject raw payloads and keep exact recovery guidance',()=>{
+ const {syncNotice}=require('../../src/cloud/spark/outbox.cjs');
+ const secret='private@example.invalid/token/synthetic';
+ for(const error of [null,undefined,secret,Error(secret),{code:'other',message:secret},
+   {get code(){throw Error(secret);}}, {message:{toString(){throw Error(secret);}}}]){
+   assert.equal(syncNotice(error),'Sync failed. Review your queued changes.');
+ }
+ for(const code of ['conflict','needs-review','permission-denied','unavailable','deadline-exceeded','resource-exhausted','auth/account-changed','workspace-in-use']){
+   const notice=syncNotice({name:'FirebaseError',message:secret,code});
+   assert.ok(!notice.includes(secret));
+   assert.match(notice,/Review your queued edit|permissions|Sync paused|Account changed|another tab/);
+ }
+ assert.equal(syncNotice(Error('Enter between 0.01 and 24 hours')),'Enter between 0.01 and 24 hours');
 });

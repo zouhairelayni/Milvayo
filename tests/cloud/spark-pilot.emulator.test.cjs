@@ -35,6 +35,16 @@ test('Spark pilot Security Rules deny cross-project reads, privilege escalation 
   await assertFails(root(a).update({ memberUids: ['a', 'b', 'c'], revision: 3 }));
   await assertFails(root(b).update({ ownerUid: 'b', revision: 3 }));
   const record = { ...M.makeTask('p', 't', 'b', 'Task', 'Medium', 'create-1'), updatedAt: stamp() };
+  await assertFails(task(c).set({...M.makeTask('p','t','c','Task','Medium','create-1'),updatedAt:stamp()}));
+  await assertFails(a.collection('sparkProjects/p/tasks').get());
+  await assertFails(a.collectionGroup('tasks').limit(1).get());
+  await assertFails(root(a).update({ extra: true, revision: 3 }));
+  await assertFails(root(c).set({ ...project, ownerUid:'c', roles:{a:'viewer'}, memberUids:['c','a'], revision:3 }));
+  const batch=c.batch();
+  batch.update(root(c),{roles:{b:'contributor',c:'manager'},memberUids:['a','b','c'],revision:3});
+  batch.set(task(c),{...M.makeTask('p','t','c','Task','Medium','create-1'),updatedAt:stamp()});
+  await assertFails(batch.commit());
+  assert.equal((await task(a).get()).exists,false);
   await assertSucceeds(task(b).set(record));
   await assertFails(task(c).get()); await assertFails(task(guest).get());
   await assertFails(task(b).set(record));

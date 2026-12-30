@@ -253,7 +253,7 @@ test('shared Canvas validates board and row writes in Spark Rules', {
     await session.close();
     session = await open();
     assert.deepEqual(session.snapshot().journal[0].intent, input);
-    assert.equal((await session.flushOne()).outcome, 'duplicate');
+    assert.equal((await session.flushOne({explicitRetry:true})).outcome, 'duplicate');
     assert.deepEqual(session.snapshot().journal, []);
     await session.close();
     assert.equal(writes, 1);

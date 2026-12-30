@@ -1,4 +1,5 @@
 // /src/screens/canvas/CanvasExports.js
+const {syncNotice}=require('../../cloud/spark/outbox.cjs');
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { Button, T, downloadText } from '../../ui/ui';
@@ -18,7 +19,7 @@ export default function CanvasExports({board,project,scope,onClose,sharedBackup}
  const scene=useMemo(()=>exportScene(board,project,scope),[board,project,scope]);
  const csv=useMemo(()=>structuredCSV(board,project),[board,project]);
  return <View style={{gap:8}}><View style={{flexDirection:'row',flexWrap:'wrap',gap:8,alignItems:'center'}}>
-  <Button label="Board backup" icon="download" variant="secondary" onPress={async()=>{if(sharedBackup){try{await sharedBackup();setMessage('Verified board backup prepared');}catch(error){setMessage(error.message);}return;}setMessage(await downloadText(`${board.id}.json`,exportBoard(board),'application/json')?'Board backup prepared':'Backup could not be exported');}}/>
+  <Button label="Board backup" icon="download" variant="secondary" onPress={async()=>{if(sharedBackup){try{await sharedBackup();setMessage('Verified board backup prepared');}catch(error){setMessage(syncNotice(error));}return;}setMessage(await downloadText(`${board.id}.json`,exportBoard(board),'application/json')?'Board backup prepared':'Backup could not be exported');}}/>
  </View>
  <DiagramExports scene={scene} name={board.title} kind="outline" fileKind="canvas" subject="canvas" inline onClose={onClose} getCSV={csv?()=>csv:undefined}/>{message?<T accessibilityLiveRegion="polite">{message}</T>:null}</View>;
 }

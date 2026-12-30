@@ -1,4 +1,5 @@
 // /src/screens/workspace/SparkCollaboration.js
+const {syncNotice,pausedNotice}=require('../../cloud/spark/outbox.cjs');
 import {Fragment,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Share,View} from 'react-native';
 import * as Crypto from 'expo-crypto';
@@ -69,12 +70,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
     setNotice('');
     return Promise.resolve().then(()=>{if(mounted.current)return operation(openSparkCollaboration(uid));}).catch(error=>{
       if(!mounted.current||liveUid.current!==uid) return;
-      setNotice(error.code==='workspace-in-use'?'This project is open in another tab.':
-        error.code==='workspace-coordination-unavailable'?'This browser cannot coordinate project edits across tabs.':
-        error.code==='auth/account-changed'?'Account changed. Reopen shared work.':
-        error.code==='permission-denied'?'Access was denied. Check the account, invitation and project role.':
-        error.code==='unavailable' || error.code==='resource-exhausted'?'Firestore is unavailable. Queued edits remain on this device.':
-          'The shared action could not finish. Check the queue before retrying.');
+      setNotice(syncNotice(error));
     }).finally(()=>{
       if(mounted.current&&liveUid.current===uid) {
         setBusy(false);
@@ -119,9 +115,9 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
       setConfirmations({});
       if(!draft.current)resetTask();
       setProjectRecord(null);setProjectRole(null);setPage(null);
-      setNotice(error.code==='workspace-in-use'?'This project is open in another tab.':
-        error.code==='workspace-coordination-unavailable'?'This browser cannot coordinate project edits across tabs.':
-        error.code==='permission-denied'?'Project access ended. Your local projects are still available.':'Project records are unavailable.');
+      setNotice(error?.code==='workspace-in-use'?'This project is open in another tab.':
+        error?.code==='workspace-coordination-unavailable'?'This browser cannot coordinate project edits across tabs.':
+        error?.code==='permission-denied'?'Project access ended. Your local projects are still available.':'Project records are unavailable.');
     },{after,pageLimit:20});
   }
 
@@ -139,7 +135,8 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
     clear?.();
     setPending(active.journal().length);
     setNotice('Saved on this device. Synchronization pending.');
-    const result=await active.flushOne();
+    const result=await active.flushOne({explicitRetry:false});
+    if(result.outcome==='paused')return setNotice(pausedNotice);
     if(result.outcome==='review')setNotice('A queued operation needs review. It remains on this device.');
     else if(active.journal().some(row=>row.intent.mutationId===intent.mutationId))setNotice('Saved on this device. Earlier operations must finish first.');
     else setNotice('Shared operation acknowledged. Refresh notes or time to view the current page.');
@@ -179,16 +176,17 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
     if(record&&!record.editVersion)applyProject(active,id,{...record,revisionUnknown:true},{cache:true});
   }
 
-  async function flushQueued(active) {
+  async function flushQueued(active,explicitRetry=false) {
     const token=pageToken.current;
     const intent=active.journal()[0]?.intent;
     let result;
-    try {result=await active.flushOne();}
+    try {result=await active.flushOne({explicitRetry});}
     catch(error) {
       if(intent&&!intent.taskId&&isCurrentPage(active,token))applyProject(active,intent.projectId,null,{cache:true});
       throw error;
     }
     if(!isCurrentPage(active,token)) return null;
+    if(result.outcome==='paused')setNotice(pausedNotice);
     if(intent&&['write','duplicate'].includes(result.outcome)) {
       if (intent.taskId && (editVersion || ['tombstone','restore'].includes(intent.kind))) confirmTaskRevision(intent.taskId,result.confirmedRevision);
       else if (!intent.taskId && ['tombstone','restore'].includes(intent.kind)) {
@@ -521,7 +519,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
               if(!draft.current)changeDraft('time',setHours,hours);
               intent=draftIntent('time',active);
             }
-            catch(error){setNotice(error.message);return;}
+            catch(error){setNotice(syncNotice(error));return;}
             await queueAndSend(active,intent,()=>{clearDraftGroup('time');setHours('1');setTimeNote('');});
           })}/>
         </>:null}
@@ -562,7 +560,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
         })}/>
       </View>:null}
       {pending>0&&!review?<Button label={`${editVersion?'Sync':'Retry'} queued edits (${pending})`} variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
-        const result=await flushQueued(active);
+        const result=await flushQueued(active,true);
         if(result?.outcome==='review') setNotice('A queued edit needs review. The original edit remains on this device.');
       })}/>:null}
     </View>:null}

@@ -172,7 +172,7 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
       },
       enqueue: intent => run(() => queue.enqueue(intent)),
       retainDraft: intents => run(() => queue.retainDraft(intents)),
-      flushOne: () => run(() => queue.flushOne()),
+      flushOne: options => run(() => queue.flushOne(options)),
       journal() { check(); return queue.snapshot(); },
       listComments: (taskId, options) => run(async () => {
         const result = await transport.listComments(pid, taskId, options);

@@ -158,6 +158,9 @@ test('sprint workflow verifies absence once, reuses confirmed receipts, and clea
     assert.equal(connection.capture().sprintControlBasis().revision,2);
     assert.equal(connection.capture().journal()[0].state,'attempted');
     connection.loseReceipt(false);
+    fake.emit();screen.render();
+    assert.equal(measured.snapshot().transactionAttempts,1);
+    assert.equal(connection.capture().journal()[0].state,"attempted");
     measured.reset();
     await screen.press('Retry durable shared edit');
     assert.equal(measured.snapshot().reads,2);

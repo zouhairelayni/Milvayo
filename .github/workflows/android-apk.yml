@@ -2,6 +2,11 @@ name: Milvayo · Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      demo_qa:
+        description: Use only the on-device Milvayo Spark demo emulators
+        type: boolean
+        default: false
   push:
     tags:
       - 'v*'
@@ -49,8 +54,34 @@ jobs:
       - name: Run regression tests
         run: npm test
 
+      - name: Select loopback demo profile
+        if: inputs.demo_qa
+        run: |
+          test "$GITHUB_REF" = refs/heads/work
+          echo EXPO_NO_DOTENV=1 >> "$GITHUB_ENV"
+          echo EXPO_PUBLIC_MILVAYO_FIREBASE_PROJECT_ID=demo-milvayo-spark >> "$GITHUB_ENV"
+          echo EXPO_PUBLIC_MILVAYO_AUTH_EMULATOR=true >> "$GITHUB_ENV"
+          echo EXPO_PUBLIC_MILVAYO_AUTH_EMULATOR_HOST=127.0.0.1 >> "$GITHUB_ENV"
+          echo EXPO_PUBLIC_MILVAYO_INVITE_URL=https://milvayo.invalid/invite >> "$GITHUB_ENV"
+
       - name: Generate Android project locally
         run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Permit demo traffic only on loopback
+        if: inputs.demo_qa
+        working-directory: android/app/src/main
+        run: |
+          mkdir -p res/xml
+          cat > res/xml/demo_network.xml <<'XML'
+          <network-security-config>
+            <base-config cleartextTrafficPermitted="false"/>
+            <domain-config cleartextTrafficPermitted="true">
+              <domain includeSubdomains="false">127.0.0.1</domain>
+            </domain-config>
+          </network-security-config>
+          XML
+          sed -i 's@<application @<application android:networkSecurityConfig="\@xml/demo_network" @' AndroidManifest.xml
+          grep -q 'android:networkSecurityConfig="@xml/demo_network"' AndroidManifest.xml
 
       - name: Cache Gradle build inputs
         uses: gradle/actions/setup-gradle@v6
@@ -140,17 +171,37 @@ jobs:
             printf 'APK certificate SHA-256 mismatch or unrecognized output.\nExpected: %s\nFound: %s\n' "$expected" "${actual:-none}" >&2
             exit 1
           fi
-          cp "$apk" Milvayo-v0.5.59-arm64.apk
-          sha256sum Milvayo-v0.5.59-arm64.apk > Milvayo-v0.5.59-arm64.apk.sha256
-          echo "ARM64 release APK verified: $(stat -c '%s' Milvayo-v0.5.59-arm64.apk) bytes"
+          tools="$(dirname "$signer")"
+          identity="$("$tools/aapt" dump badging "$apk" | sed -n '1p')"
+          version="$(node -p "require('./app.json').expo.version")"
+          code="$(node -p "require('./app.json').expo.android.versionCode")"
+          [[ "$identity" == "package: name='com.milvayo.projects' versionCode='$code' versionName='$version'"* ]]
+          unzip -p "$apk" assets/index.android.bundle > "$RUNNER_TEMP/app.hbc"
+          test "$(od -An -tx1 -N8 "$RUNNER_TEMP/app.hbc" | tr -d ' ')" = c61fbc03c103191f
+          profile=release
+          if [[ "${{ inputs.demo_qa }}" == true ]]; then
+            profile=demo
+            grep -aqF 'demo-milvayo-spark' "$RUNNER_TEMP/app.hbc"
+            grep -aqF '127.0.0.1' "$RUNNER_TEMP/app.hbc"
+            "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+            grep -q networkSecurityConfig "$RUNNER_TEMP/manifest.txt"
+            ! grep -Eq 'usesCleartextTraffic.*0xffffffff' "$RUNNER_TEMP/manifest.txt" || exit 1
+            unzip -Z1 "$apk" | grep -Fx res/xml/demo_network.xml
+          fi
+          file="Milvayo-v$version-$profile-arm64.apk"
+          cp "$apk" "$file"
+          sha256sum "$file" > "$file.sha256"
+          printf '%s\n' "$GITHUB_SHA" "$identity" "$abi_list" "$profile" "$actual" 'Hermes bytecode verified' > apk-evidence.txt
+          cat apk-evidence.txt "$file.sha256"
 
       - name: Upload signed Android APK
         uses: actions/upload-artifact@v4
         with:
           name: Milvayo-${{ github.ref_name }}-arm64-${{ github.run_number }}
           path: |
-            Milvayo-v0.5.59-arm64.apk
-            Milvayo-v0.5.59-arm64.apk.sha256
+            Milvayo-v*-arm64.apk
+            Milvayo-v*-arm64.apk.sha256
+            apk-evidence.txt
           if-no-files-found: error
           retention-days: 30
 

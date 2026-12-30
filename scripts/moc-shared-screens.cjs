@@ -127,6 +127,41 @@ async function sharedScreenScenarios(env, sdk, samples) {
         sessions.push(session);
         assert.equal(session.journal()[0].intent.mutationId, 'owner-only');
       });
+      await session.close();
+      switchAccount(users[1]);
+      peer=await open(1,project);
+      sessions.push(peer);
+      let visible, denied;
+      const lost=new Promise(resolve=>{denied=resolve;});
+      measured.reset();
+      await new Promise((resolve,reject)=>peer.listenPage(page=>{
+        visible=page.rows;
+        resolve();
+      },error=>{visible=[]; denied(error); reject(error);}));
+      assert.ok(visible.length);
+      const initial=measured.snapshot();
+      let revoke;
+      const issuer=meter(sdk);
+      const admin=createSparkPilot({db:databases[0],sdk:issuer.sdk,uid:users[0],projectId});
+      await measure('c8-revoked-listener-stop',async()=>{
+        await admin.grant(project,users[1],null);
+        revoke=issuer.snapshot();
+        issuer.reset();
+        // Force query reevaluation on emulators that defer dependent ACL changes.
+        await admin.createTask(project,'after-revoke','Private','Low','after-revoke');
+        assert.equal(revoke.writes,1);
+        let timer;
+        try {
+          const error=await Promise.race([lost,new Promise((_,reject)=>{
+            timer=setTimeout(()=>reject(Error('Revocation timeout')),15000);
+          })]);
+          assert.equal(error.code,'permission-denied');
+        } finally {clearTimeout(timer);}
+        assert.deepEqual(visible,[]);
+        assert.throws(()=>peer.journal(),/closed/);
+      });
+      Object.assign(rows.at(-1),{initial,ownerRevoke:revoke,ownerProbe:issuer.snapshot()});
+      assert.equal(rows.at(-1).listenerStops,1);
     } finally {
       for (const item of sessions) await item.close();
     }

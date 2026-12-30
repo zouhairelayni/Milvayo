@@ -29,6 +29,7 @@ function harness(role='owner', options={}){
   async retainDraft(intent){beginSave();await saveGate;if(options.failSave)throw Error('Disk full');stored.push(intent);queue=[{intent,state:'review'}];},
   close:async()=>{closeCount++;},
  };
+ if(options.outbox)Object.assign(session,{enqueue:options.outbox.enqueue,flushOne:options.outbox.flushOne,snapshot:()=>({journal:options.outbox.snapshot(),awaiting:[]})});
  const api={session:async()=>session,loadViewport:async()=>({x:32,y:32,scale:1}),saveViewport:async()=>{}};
  const shared=load('src/screens/canvas/SharedCanvas.js',{
   react:h.hooks,'react-native':{View:'View'},'../../ui/ui':palette,
@@ -240,4 +241,77 @@ test('Canvas input handlers submit original record and header bases after listen
   else s.part('Surface').onResize('a',300,190,gesture);
   assert.equal(commands.at(-1).gesture,true);
  });
+});
+
+test('shared Canvas pauses additional saves and renders safe backup failures',async()=>{
+ const sent=[];
+ const outbox=await require('../../src/cloud/spark/outbox.cjs').openOutbox({
+  uid:'owner',projectId:'p',storage:{getItem:()=>null,setItem:()=>{}},
+  codec:{namespace:'b',normalize:require('../../src/cloud/spark/canvasModel.cjs').normalizeIntent},
+  transport:{apply(intent){
+   sent.push(intent);
+   if(sent.length===1)throw Object.assign(Error('synthetic-token'),{code:'unavailable'});
+   return {outcome:'duplicate'};
+  }}
+ });
+ const s=harness('owner',{outbox});
+ s.render();await tick();
+ const rows=[note,{...note,id:'other'}];
+ s.page(rows);
+ for(const id of ['a','other']){
+  const {shared,board}=editor(s.render());
+  assert.equal(shared.commit({type:'patch',id,patch:{text:'Edit '+id}},board),true);
+  await tick();
+ }
+ s.page(rows);
+ const {text,screenHarness}=require('../helpers/screen-harness.cjs');
+ assert.match(text(s.render()),/Sync paused/);
+ assert.deepEqual(outbox.snapshot().map(r=>r.state),['attempted','pending']);
+ assert.equal(sent.length,1);
+ const retry=control(s.render(),'Retry pending edits').props.onPress;
+ await Promise.all([retry(),retry()]);
+ assert.deepEqual(sent,[sent[0],sent[0]]);
+ assert.equal(outbox.snapshot().length,1);
+ const h=screenHarness('src/screens/canvas/CanvasExports.js',{}, {mocks:{
+  '../../governance/DiagramExports':'DiagramExports','../../canvas/scene':{exportScene:()=>({})},
+  '../../domain/canvas.cjs':{},'../../canvas/sources.cjs':{}
+ }});
+ const render=()=>h.render('default',{board:{objects:[]},sharedBackup:async()=>{throw Error('synthetic-token');}});
+ await control(render(),'Board backup').props.onPress();
+ assert.match(text(render()),/Sync failed/);
+ assert.doesNotMatch(text(render()),/synthetic-token/);
+});
+
+test('board creation keeps its reserved ID until explicit Resume board change',async()=>{
+ const h=lifecycleHarness(),sent=[],disk=new Map();
+ const session=async()=>{
+  const box=await require('../../src/cloud/spark/outbox.cjs').openOutbox({
+   uid:'owner',projectId:'p',storage:{getItem:key=>disk.get(key),setItem:(key,data)=>disk.set(key,data)},
+   codec:{namespace:'board',normalize:value=>require('../../src/cloud/spark/canvasModel.cjs').normalizeIntent(structuredClone(value))},
+   transport:{apply(intent,{uncertain}){
+    sent.push([intent,uncertain]);
+    if(!uncertain)throw Object.assign(Error('private'),{code:'deadline-exceeded'});
+    return {outcome:'duplicate'};
+   }}
+  });
+  return {...box,attachCreation(){},close(){}};
+ };
+ const canvas={session,listBoards:async()=>({docs:[],size:0}),pendingHeaders:async()=>(await session()).snapshot()};
+ const shared=load('src/screens/canvas/SharedCanvas.js',{
+  react:h.hooks,'react-native':{View:'View'},'../../ui/ui':palette,
+  '../../app/navigation/useBackNavigation':{},'../../cloud/auth/client':{},
+  '../../cloud/spark/client':{openSparkCanvas:()=>canvas,openSparkCollaboration:()=>({listProjects:async()=>({rows:[project]})})},
+  '../../canvas/importBoardFile':{},'./CanvasEditor':'CanvasEditor','expo-clipboard':{}
+ },['Workspace']);
+ const render=()=>h.render(shared.__test.Workspace,{uid:'owner'});
+ const press=label=>control(render(),label).props.onPress();
+ await press('Find shared projects');await press('Project');
+ nodes(render()).find(n=>n.props.accessibilityLabel==='Shared Canvas title').props.onChangeText('Reserved');
+ await press('Create shared canvas');
+ assert.equal((await (await session()).flushOne()).outcome,'paused');
+ assert.equal(sent.length,1);
+ const resume=control(render(),'Resume board change').props.onPress;
+ await Promise.all([resume(),resume()]);
+ assert.deepEqual(sent,[[sent[0][0],false],[sent[0][0],true]]);
+ assert.deepEqual(await canvas.pendingHeaders(),[]);
 });

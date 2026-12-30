@@ -1,4 +1,5 @@
 // /src/screens/workspace/ProjectPublication.js
+const {syncNotice}=require('../../cloud/spark/outbox.cjs');
 import {useEffect,useRef,useState} from 'react';
 import {View} from 'react-native';
 import {Button,Input,T,downloadText} from '../../ui/ui';
@@ -34,11 +35,11 @@ export default function ProjectPublication({project,uid,selection}) {
     setBusy(true);
     return Promise.resolve().then(action).catch(error=>{
       if(!active.current)return;
-      const code=error.code;
+      const code=error?.code;
       if(code==='permission-denied')setReport('Project access was denied.');
       else if(['unavailable','deadline-exceeded','resource-exhausted'].includes(code)) {
         setReport('Publication status is uncertain. Reconnect and check recovery before resuming.');
-      } else setReport(error.message);
+      } else setReport(syncNotice(error));
     }).finally(()=>{inFlight.current=false;if(active.current)setBusy(false);});
   }
   function inspect() {
@@ -61,7 +62,7 @@ export default function ProjectPublication({project,uid,selection}) {
       try {
         if(!active.current)return;
         const {next,state}=await (resume?stage.progress().catch(error=>{
-          if(attach||error.code!=='permission-denied')throw error;
+          if(attach||error?.code!=='permission-denied')throw error;
           return stage.begin();
         }):stage.begin());
         if(state==='aborted') throw Error('This publication was cancelled.');

@@ -1,6 +1,15 @@
+## Unreleased — C8 security and acceptance
+
+- Require explicit retry for one uncertain journal entry. Later saves stay local. Use fixed recovery notices for shared errors and backups.
+- Add an opt-in demo APK profile on work, with loopback-only HTTP, package and Hermes checks and a version-derived filename.
+- Reject mixed hosted and emulator settings. Redact SDK errors on shared governance and Canvas screens and identify paused synchronization.
+- Register the exported Web shell and limit service worker caching to its build inventory. Add eight security and recovery cost scenarios.
+- C8 F01 and F02 passed 1,516 application, 564 legacy and 25 Spark tests with zero failures and 301 unchanged budgets. Signed Android and interactive Web acceptance remain open.
+- Published C7 on work at `448d94cb2f563bbc933133b9e218d0953478c792`.
+
 ## Unreleased — C7 governance development
 
-- Add demo shared governance, PMI fields, delivery proofs, release gates, discussion preferences and supplemental backup verification through the scoped journal. Sprint progress stores authoritative timestamps in an append-only ordinal map and exports them in chronological event order. C7 passed the full application and emulator suites and all 293 operation-cost budgets. The development candidate awaits independent review.
+- Add demo shared governance, PMI fields, delivery proofs, release gates, discussion preferences and supplemental backup verification through the scoped journal. Sprint progress stores authoritative timestamps in an append-only ordinal map and exports them in chronological event order. C7 passed the full application and emulator suites and all 293 operation-cost budgets. The owner approved C7 development closure.
 - Verify sprint control once per workflow. Paginate shared delivery tasks and confirm each changed record separately. Archive and restore PMI fields with their original IDs through the durable journal.
 
 ## Unreleased — C6 shared Canvas candidate

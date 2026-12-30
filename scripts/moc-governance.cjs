@@ -192,7 +192,7 @@ async function governanceEmulatorScenarios(env, sdk, samples) {
     fail=false;
     paths.length=0;measured.reset();
     const replayStart=performance.now();
-    assert.equal((await (await openOutbox(journalOptions)).flushOne()).outcome,'duplicate');
+    assert.equal((await (await openOutbox(journalOptions)).flushOne({explicitRetry:true})).outcome,'duplicate');
     assert.deepEqual(paths,[]);
     rows.push({mode:'emulator',name:'c7-record-create-replay',latencyMs:performance.now()-replayStart,...measured.snapshot()});
     for(const [name,kind,key,data,changes,extra] of [

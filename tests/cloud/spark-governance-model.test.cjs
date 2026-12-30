@@ -69,7 +69,7 @@ test('governance intents keep the existing project journal key and exact attempt
   await assert.rejects(first.flushOne(),{code:'unavailable'});
   const restarted = await openOutbox(options);
   assert.deepEqual(restarted.snapshot()[0], {intent:normalize(),state:'attempted'});
-  assert.equal((await restarted.flushOne()).outcome,'duplicate');
+  assert.equal((await restarted.flushOne({explicitRetry:true})).outcome,'duplicate');
   assert.deepEqual(calls.map(call=>call.intent),[normalize(),normalize()]);
   assert.deepEqual(restarted.snapshot(),[]);
 });

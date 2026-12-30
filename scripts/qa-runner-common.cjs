@@ -53,10 +53,10 @@ function fingerprint(out){
   }
  };
  for(const file of ['App.js','metro.config.js','firestore.indexes.json','storage.rules','database.rules.json',
-  'assets','docs/MILVAYO_892c191_SOURCE_AUDIT_AND_CODEX_PLAN.md',
+  'assets','public','.github/workflows/android-apk.yml','docs/MILVAYO_892c191_SOURCE_AUDIT_AND_CODEX_PLAN.md',
   'docs/MILVAYO_C3_C4_CORRECTIONS_AND_MOCTEST_PLAN.md','docs/MILVAYO_C4_FINAL_CLOSURE.md',
   'docs/MILVAYO_C5_LINKED_RECORD_LIFECYCLE_PLAN.md','docs/MILVAYO_C5_FINAL_CORRECTIONS.md',
-  'docs/MILVAYO_C6_CANVAS_PARITY_IMPLEMENTATION.md','docs/MILVAYO_C7_GOVERNANCE_IMPLEMENTATION.md'])append(file);
+  'docs/MILVAYO_C6_CANVAS_PARITY_IMPLEMENTATION.md','docs/MILVAYO_C7_GOVERNANCE_IMPLEMENTATION.md','docs/MILVAYO_C8_SECURITY_DEVICE_ACCEPTANCE.md'])append(file);
  const inventory=expanded.join('\n');
  fs.writeFileSync(path.join(out,'project-files-v2.txt'),inventory+'\n');
  fs.writeFileSync(path.join(out,'source-fingerprint-v2.txt'),crypto.createHash('sha256').update(inventory).digest('hex')+'\n');

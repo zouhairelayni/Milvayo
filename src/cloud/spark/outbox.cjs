@@ -71,12 +71,13 @@ async function openOutbox({ storage, uid, projectId, transport, codec }) {
   return {
     enqueue: intent => append([intent]),
     retainDraft: intents => append(intents, true),
-    flushOne() {
+    flushOne({ explicitRetry = false } = {}) {
       return serial(async () => {
         // Keep ordering conservative: a conflict blocks later intents until reviewed.
         const row = queue[0];
         if (!row || row.state === 'review') return { outcome: row ? 'review' : 'empty' };
         const uncertain = row.state === 'attempted';
+        if (uncertain && explicitRetry !== true) return { outcome: 'paused' };
         if (!uncertain && transport.stale?.(row.intent)) {
           await save([{ ...row, state: 'review', error: 'stale-lifecycle' }, ...queue.slice(1)]);
           return { outcome: 'review' };
@@ -99,7 +100,7 @@ async function openOutbox({ storage, uid, projectId, transport, codec }) {
             default: result = await transport.patch(intent, { uncertain });
           }
         } catch (error) {
-          if (['conflict', 'needs-review', 'permission-denied', 'invalid-argument'].includes(error.code)) {
+          if (['conflict', 'needs-review', 'permission-denied', 'invalid-argument'].includes(error?.code)) {
             await save([{ ...row, state: 'review', error: String(error.code) }, ...queue.slice(1)]);
             return { outcome: 'review' };
           }
@@ -134,4 +135,42 @@ async function openOutbox({ storage, uid, projectId, transport, codec }) {
     snapshot() { return clone(queue); }
   };
 }
-module.exports = { openOutbox };
+const pausedNotice = 'Sync paused. Your changes are saved on this device. Retry when the service resumes.';
+const guidance = new Set([
+  'Enter a valid work date (YYYY-MM-DD)', 'Enter a valid work date', 'Enter hours with up to two decimals',
+  'Enter between 0.01 and 24 hours', 'Use at most 1,000 characters for a note',
+  'This publication profile cannot preserve all source record families', 'Select one project for shared publication',
+  'This publication profile would lose project fields or historical data', 'Publication requires the default main board',
+  'Publication archive exceeds the 5 MB local limit', 'Lifecycle archive checksum mismatch',
+  'Local storage unavailable', 'Invalid time entry', 'Clipboard unavailable',
+  'Save or discard the current draft before switching projects',
+  'Load this board before resuming its change', 'Load all board pages before editing',
+  'Wait for the verified record update', 'You can comment on this board',
+  'Canvas backup could not be saved', 'Governance backup could not be saved',
+  'Canvas access could not be verified.', 'Shared access changed. Reopen the project to verify permissions.',
+  'Invalid outbox; retain data for recovery'
+]);
+function syncNotice(error) {
+  try {
+    switch (error?.code) {
+      case 'resource-exhausted':
+      case 'unavailable':
+      case 'deadline-exceeded': return 'Sync paused. Retry queued changes when service resumes.';
+      case 'permission-denied': return 'Access denied. Check your project permissions.';
+      case 'stale-lifecycle': return 'The record was archived or restored. Review your original edit.';
+      case 'invalid-argument': return 'Check the values in your queued edit.';
+      case 'conflict':
+      case 'needs-review': return 'The shared record changed. Review your queued edit.';
+      case 'workspace-in-use': return 'This project is open in another tab.';
+      case 'workspace-coordination-unavailable': return 'This browser cannot coordinate project edits across tabs.';
+      case 'auth/account-changed': return 'Account changed. Reopen shared work.';
+      case undefined: {
+        const message = error?.message;
+        if (guidance.has(message)) return message;
+      }
+    }
+  } catch { /* Malformed errors can have throwing accessors. */ }
+  return 'Sync failed. Review your queued changes.';
+}
+
+module.exports = { syncNotice, pausedNotice, openOutbox };

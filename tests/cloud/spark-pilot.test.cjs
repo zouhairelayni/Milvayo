@@ -103,7 +103,10 @@ test('outbox persists attempted before send and recovers uncertain acknowledgmen
   await assert.rejects(first.flushOne(), /lost/);
   assert.equal(first.snapshot()[0].state, 'attempted');
   const restarted = await openOutbox(args);
-  assert.equal((await restarted.flushOne()).outcome, 'duplicate');
+  const raw=storage.raw;
+  assert.deepEqual(await restarted.flushOne(),{outcome:'paused'});
+  assert.equal(storage.raw,raw);assert.equal(attempts,1);
+  assert.equal((await restarted.flushOne({explicitRetry:true})).outcome, 'duplicate');
   assert.equal(current.revision, 2);
   assert.deepEqual(restarted.snapshot(), []);
 });
@@ -170,7 +173,7 @@ test('queued task creation replays the same identity and payload after a lost ac
   await first.enqueue(intent);
   await assert.rejects(first.flushOne(), /Acknowledgment lost/);
   const recovered = await openOutbox(args);
-  assert.deepEqual(await recovered.flushOne(), { outcome: 'duplicate' });
+  assert.deepEqual(await recovered.flushOne({explicitRetry:true}), { outcome: 'duplicate' });
   assert.deepEqual(observed, [intent, intent]);
   assert.deepEqual(recovered.snapshot(), []);
 });
@@ -207,4 +210,33 @@ test('typed task intent preserves canonical Unicode and rejects invalid local te
   }
   const desired = { title: '  العربية café 中文 😀  ', description: '😀'.repeat(6000) };
   assert.deepEqual(makeIntent(base, 'actor', 'edit', desired).desired, desired);
+});
+
+test('only explicit recovery can advance an attempted head in its own scoped journal',async()=>{
+  const {openOutbox}=require('../../src/cloud/spark/outbox.cjs');
+  for(const code of ['resource-exhausted','unavailable','deadline-exceeded',undefined]){
+    const disk=new Map(),calls=[];
+    const storage={getItem:key=>disk.get(key),setItem:(key,v)=>disk.set(key,v)};
+    const transport={patch(intent,options){
+      calls.push([intent,options.uncertain]);
+      if(calls.length===1)throw Object.assign(Error('unknown'),{code});
+      return {outcome:'write'};
+    }};
+    const open=(uid='a')=>openOutbox({uid,projectId:'p',storage,transport});
+    const one=M.makeIntent(base(),'a','op-one',{title:'One'});
+    const two=M.makeIntent({...base(),id:'other'},'a','op-two',{title:'Two'});
+    const first=await open();
+    await first.enqueue(one);
+    await assert.rejects(first.flushOne(),/unknown/);
+    const next=await open();
+    await next.enqueue(two);
+    const original=[...disk];
+    for(const explicitRetry of [false,1,'true',undefined])assert.deepEqual(await next.flushOne({explicitRetry}),{outcome:'paused'});
+    assert.deepEqual(await (await open('b')).flushOne({explicitRetry:true}),{outcome:'empty'});
+    assert.deepEqual([...disk],original);
+    assert.deepEqual(calls,[[one,false]]);
+    await next.flushOne({explicitRetry:true});
+    assert.deepEqual(calls,[[one,false],[one,true]]);
+    assert.deepEqual(next.snapshot(),[{intent:two,state:'pending'}]);
+  }
 });

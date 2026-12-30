@@ -71,6 +71,7 @@ function offlineSdk(){
  const publish=(changed)=>{for(const l of listeners){if(changed&&!changed.some(k=>k.startsWith(l.q.prefix+'/')))continue;const ds=rows(l.q);l.next({docs:ds,metadata:{fromCache:false,hasPendingWrites:false},docChanges:()=>changed?changed.filter(k=>k.startsWith(l.q.prefix+'/')).map(k=>({doc:snapshot(k)})):ds.map(doc=>({doc}))});}};
  let retry=false;
  const sdk={
+  getDocFromServer:async key=>snapshot(key),
   doc:(_db,...parts)=>parts.join('/'),collection:(_db,...p)=>p.join('/'),documentId:()=> 'id',orderBy:v=>v,limit:v=>v,
   query:(prefix,_order,limit)=>({prefix,limit}),serverTimestamp:()=>({seconds:0,nanoseconds:0}),
   async setDoc(ref,data){docs.set(ref,structuredClone(data));publish([ref]);},
@@ -131,6 +132,80 @@ async function scenarios({sdk,db,forceRetry},samples,mode){
   }finally{stop?.();}
   await measure('local-intent-no-network',()=>{assert.ok(M.makeIntent(updated,uid,'edit-3',{title:'Local draft'}));});
   if (mode === 'offline-sdk-double') {
+   const {resolveConfig}=require('../src/cloud/auth/config.cjs');
+   await measure('c8-invalid-config-local',()=>{
+    assert.equal(resolveConfig({}),null);
+    assert.throws(()=>resolveConfig({projectId:pid}));
+    assert.throws(()=>resolveConfig({projectId:'milvayo',emulator:'true'}));
+    assert.throws(()=>resolveConfig({projectId:pid,emulator:'true',host:'example.org'}));
+    assert.ok(M.makeIntent(updated,uid,'guest-edit',{title:'Local'}));
+   });
+   const disk=new Map();
+   let full=true;
+   const open=()=>openOutbox({uid,projectId:p,transport:pilot,storage:{
+    getItem:key=>disk.get(key),setItem(key,value){
+     if(full) throw Error('Storage full');
+     disk.set(key,value);
+    }
+   }});
+   const pending=await open();
+   await pilot.createTask(p,'quota','Original','Medium','quota-create');
+   const draft=M.makeIntent(M.makeTask(p,'quota',uid,'Original','Medium','quota-create'),uid,'quota-edit',{title:'Recover'});
+   const original=JSON.stringify(draft);
+   await measure('c8-failed-persist-no-send',async()=>{
+    await assert.rejects(pending.enqueue(draft),/Storage full/);
+    assert.equal(JSON.stringify(draft),original);
+    assert.equal((await pending.flushOne()).outcome,'empty');
+   });
+   full=false;
+   await pending.enqueue(draft);
+   const tx=sdk.runTransaction;
+   sdk.runTransaction=(db,fn)=>tx(db,async transaction=>{
+    await fn(transaction);
+    throw Object.assign(Error('Quota'),{code:'resource-exhausted'});
+   });
+   m.reset();
+   try {await assert.rejects(pending.flushOne(),{code:'resource-exhausted'});}
+   finally {sdk.runTransaction=tx;}
+   const firstAttempt=m.snapshot();
+   assert.equal(firstAttempt.transactionAttempts,1);
+   const saved=[...disk];
+   const head=JSON.stringify(pending.snapshot()[0]);
+   await pilot.createTask(p,'second','Waiting','Medium','create-second');
+   const second=M.makeIntent(M.makeTask(p,'second',uid,'Waiting','Medium','create-second'),uid,'edit-second',{title:'Later'});
+   const reopened=await measure('c8-quota-paused-no-loop',async()=>{
+    const recovered=await open();
+    assert.deepEqual([...disk],saved);
+    await recovered.enqueue(second);
+    for(let n=0;n<2;n++)assert.deepEqual(await recovered.flushOne(),{outcome:'paused'});
+    await new Promise(resolve=>setImmediate(resolve));
+    const queue=recovered.snapshot();
+    assert.equal(queue[0].state,'attempted');
+    assert.equal(JSON.stringify(queue[0]),head);
+    assert.deepEqual(queue.slice(1),[{intent:second,state:'pending'}]);
+    assert.deepEqual(JSON.parse(disk.get(saved[0][0])),queue);
+    assert.deepEqual(m.snapshot(),blank());
+    return recovered;
+   });
+   const sample=rows.at(-1);
+   sample.firstAttempt=firstAttempt;
+   m.reset();
+   assert.equal((await reopened.flushOne({explicitRetry:true})).outcome,'write');
+   sample.explicitRetry=m.snapshot();
+   assert.equal(sample.explicitRetry.transactionAttempts,1);
+   assert.equal((await pilot.getTask(p,'quota')).title,'Recover');
+   assert.equal((await pilot.getTask(p,'second')).title,'Waiting');
+   assert.deepEqual(reopened.snapshot(),[{intent:second,state:'pending'}]);
+   m.reset();
+   assert.equal((await reopened.flushOne()).outcome,'write');
+   sample.nextPending=m.snapshot();
+   assert.equal((await pilot.getTask(p,'second')).title,'Later');
+   assert.equal(reopened.snapshot().length,0);
+   disk.set(saved[0][0],'{broken');
+   await measure('c8-corrupt-journal-no-send',async()=>{
+    await assert.rejects(open());
+    assert.equal(disk.get(saved[0][0]),'{broken');
+   });
    const storage=new Map();
    const queue=await openOutbox({uid,projectId:p,transport:pilot,storage:{
     getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value),
@@ -222,7 +297,7 @@ async function invitationScenarios(env, sdk, samples) {
  const actor = (user, token) => {
   const db = env.authenticatedContext(user, token).firestore();
   const measured = meter(sdk);
-  return { measured, pilot: createSparkPilot({ db, sdk: measured.sdk, uid: user, projectId }) };
+  return { db, measured, pilot: createSparkPilot({ db, sdk: measured.sdk, uid: user, projectId }) };
  };
  const issuer = actor(owner, { email_verified: true });
  const recipient = actor(uid, { email, email_verified: true });
@@ -237,6 +312,26 @@ async function invitationScenarios(env, sdk, samples) {
   const p = 'moc-invite-' + i;
   await issuer.pilot.createProject(p, 'Invitations');
   await issuer.pilot.createTask(p, 'task', 'Review target', 'Medium', 'create-1');
+  const root=sdk.doc(recipient.db,'sparkProjects',p);
+  const target=sdk.doc(root,'tasks','foreign');
+  let before;
+  await env.withSecurityRulesDisabled(async ctx=>{
+   before=(await sdk.getDocFromServer(sdk.doc(ctx.firestore(),root.path))).data();
+  });
+  const victim=recipient.measured.sdk;
+  async function deny(name,action){
+   await measure(recipient,name,()=>assert.rejects(action,{code:'permission-denied'}));
+   assert.equal(rows.at(-1).deniedRequests,1);
+  }
+  await deny('c8-cross-tenant-get-denied',()=>victim.getDocFromServer(sdk.doc(root,'tasks','task')));
+  rows.at(-1).attemptedGets=1;
+  await deny('c8-cross-tenant-write-denied',()=>victim.setDoc(target,{...M.makeTask(p,'foreign',uid,'Draft','Medium','create-foreign'),updatedAt:sdk.serverTimestamp()}));
+  await deny('c8-role-escalation-denied',()=>victim.setDoc(root,{...before,ownerUid:uid,roles:{[owner]:'viewer'},memberUids:[uid,owner],revision:before.revision+1}));
+  await env.withSecurityRulesDisabled(async ctx=>{
+   const admin=ctx.firestore();
+   assert.deepEqual((await sdk.getDocFromServer(sdk.doc(admin,root.path))).data(),before);
+   assert.equal((await sdk.getDocFromServer(sdk.doc(admin,target.path))).exists(),false);
+  });
   const request = prepareInvitation(p, email, 'viewer');
   const cancel = prepareInvitation(p, email, 'viewer');
   await measure(issuer, 'invite-send', () => issuer.pilot.sendInvitation(request));

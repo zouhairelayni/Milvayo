@@ -28,7 +28,7 @@ test('screen time intent persists before network and retries identical payload a
   await assert.rejects(first.flushOne(),/lost acknowledgment/);
   const next=await openOutbox({uid:'alice',projectId:'p',storage,transport:{addTime:async row=>{calls.push(row);return {outcome:'duplicate'};}}});
   assert.equal(next.snapshot()[0].state,'attempted');
-  await next.flushOne();
+  await next.flushOne({explicitRetry:true});
   assert.deepEqual(calls,[intent,intent]);assert.deepEqual(next.snapshot(),[]);
   const other=await openOutbox({uid:'bob',projectId:'p',storage,transport:{}});
   assert.deepEqual(other.snapshot(),[]);await assert.rejects(other.enqueue(intent),/scope mismatch/);

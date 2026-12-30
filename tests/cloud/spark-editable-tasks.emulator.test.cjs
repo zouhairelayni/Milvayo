@@ -113,7 +113,7 @@ test('versioned typed copies edit one canonical record and preserve verified exp
   assert.equal(lost.journal()[0].state, 'attempted');
   await lost.close();
   lost = await sync(owner);
-  assert.deepEqual(await lost.flushOne(), { outcome: 'duplicate', confirmedRevision: afterConcurrent.revision + 1 });
+  assert.deepEqual(await lost.flushOne({explicitRetry:true}), { outcome: 'duplicate', confirmedRevision: afterConcurrent.revision + 1 });
   assert.equal(lost.journal().length, 0);
   await lost.close();
 

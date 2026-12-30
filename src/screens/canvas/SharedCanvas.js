@@ -9,6 +9,7 @@ import {importBoardFile} from '../../canvas/importBoardFile';
 import CanvasEditor from './CanvasEditor';
 const {id,iso}=require('../../domain/model.cjs');
 const {blocksCanvasDismissal}=require('../../cloud/spark/canvasSync.cjs');
+const {syncNotice,pausedNotice}=require('../../cloud/spark/outbox.cjs');
 const {incarnation}=require('../../cloud/spark/model.cjs');
 const {canvasSourceKey,captureEditBasis,adaptEditorCommand,inverseCommand,planWrites,projectBoard,rowKey,MAX_BOARD_BYTES,MAX_ROW_BYTES,planImport}=require('../../cloud/spark/canvasModel.cjs');
 
@@ -37,13 +38,15 @@ function Workspace({uid,onBack,template}) {
   if(!apis.current)apis.current={canvas:openSparkCanvas(uid),projects:openSparkCollaboration(uid)};
   return apis.current;
  }
+ const acting=useRef(false);
  async function act(run) {
-  if(busy)return;
+  if(acting.current)return;
+  acting.current=true;
   setBusy(true);
   setNotice('');
   try{await run();}
-  catch(error){setNotice(error.message);}
-  finally{setBusy(false);}
+  catch(error){setNotice(syncNotice(error));}
+  finally{acting.current=false;setBusy(false);}
  }
  function listProjects(after=null) {
   return act(async()=>{
@@ -71,7 +74,8 @@ function Workspace({uid,onBack,template}) {
    if(intent.action==='create')session.attachCreation(project);
    else session.attach(project,board);
    if(enqueue)await session.enqueue(intent);
-   const result=await session.flushOne();
+   const result=await session.flushOne({explicitRetry:!enqueue});
+   if(result.outcome==='paused')setNotice(pausedNotice);
    if(result.outcome==='review')setNotice('The board change needs review.');
    return result;
   }finally{
@@ -148,7 +152,8 @@ function Workspace({uid,onBack,template}) {
   {editor?<Card style={{gap:8}}>
    <Input accessibilityLabel="Shared Canvas title" value={title} onChangeText={setTitle} placeholder="Canvas name"/>
    <Button label="Create shared canvas" disabled={busy||!title.trim()||headers.some(entry=>entry.intent.action==='create')} onPress={()=>act(async()=>{
-    await sendHeader(headerIntent({id:id('canvas')},'create',title.trim()));
+    const result=await sendHeader(headerIntent({id:id('canvas')},'create',title.trim()));
+    if(result.outcome==='paused')return;
     setTitle('');
     await listBoards(project);
    })}/>
@@ -205,7 +210,7 @@ function Workspace({uid,onBack,template}) {
      const action=incarnation(board.lifecycle).state==='active'?'archive':'restore';
      const intent=headerIntent(board,action);
      const result=await sendHeader(intent,board);
-     if(result.outcome!=='review')setBoards(old=>old.map(item=>item.id!==board.id?item:{
+     if(['write','duplicate'].includes(result.outcome))setBoards(old=>old.map(item=>item.id!==board.id?item:{
       ...item,revision:result.revision,lifecycle:{state:action==='archive'?'tombstoned':'active',epoch:intent.boardEpoch+1},
      }));
     })}/>:null}
@@ -281,10 +286,11 @@ function SharedEditor({api,uid,project,header,onClose}) {
    setReadonly(incarnation(current.project.lifecycle).state!=='active'||
     incarnation(current.header.lifecycle).state!=='active'||role==='viewer');
    watch(value,undefined);
-  })().catch(error=>{if(alive)setNotice(error.message);});
+  })().catch(error=>{if(alive)setNotice(syncNotice(error));});
   return ()=>{alive=false;state.current=null;void opened?.close();};
  },[api,project.id,header.id,uid]);
- async function retry() {
+ const retry=()=>synchronize(true);
+ async function synchronize(explicitRetry) {
   const value=state.current;
   if(!value||value.inaccessible||pending.current)return false;
   pending.current=true;
@@ -297,8 +303,9 @@ function SharedEditor({api,uid,project,header,onClose}) {
     setRetained(null);
    }
    const head=value.session.snapshot().journal[0]?.intent;
-   const result=await value.session.flushOne();
+   const result=await value.session.flushOne({explicitRetry});
    if(state.current!==value||value.inaccessible)return false;
+   if(result.outcome==='paused'){setNotice(pausedNotice);return false;}
    if(result.outcome==='review'&&value.session.snapshot().journal[0]?.error==='permission-denied'){
     loseAccess(value,Error('Canvas access could not be verified.'));
     return false;
@@ -321,7 +328,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
    setNotice(result.outcome==='review'?'This edit needs review':'');
    return result.outcome!=='review';
   }catch(error){
-   if(state.current===value)setNotice(error.message);
+   if(state.current===value)setNotice(syncNotice(error));
    return false;
   }finally{pending.current=false;}
  }
@@ -360,7 +367,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
   setJournal(null);
   setSourceTasks([]);
   setSources([]);
-  setNotice(error.message);
+  setNotice(syncNotice(error));
  }
  function requestClose() {
   if(blocksCanvasDismissal({pending:persisting.current,draft:failed.current})){
@@ -411,7 +418,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
    const blocked=value.session.snapshot().awaiting;
    if(intent.rows.some(item=>blocked.includes(rowKey(item.kind,item.id))))throw Error('Wait for the verified record update');
    return enqueue(value,intent,gesture);
-  }catch(error){setNotice(error.message);return false;}
+  }catch(error){setNotice(syncNotice(error));return false;}
  }
  function enqueue(value,intent,gesture=false) {
   pending.current=true;
@@ -421,12 +428,12 @@ function SharedEditor({api,uid,project,header,onClose}) {
    renderRecords(value);
    return {accepted:true,revision:value.revision};
   },error=>{
-   if(state.current===value){failed.current=intent;setRetained(intent);setNotice(error.message);}
+   if(state.current===value){failed.current=intent;setRetained(intent);setNotice(syncNotice(error));}
    return {accepted:false};
   }).finally(()=>{
    pending.current=false;
    persisting.current=false;
-   if(state.current===value&&!failed.current)void retry();
+   if(state.current===value&&!failed.current)void synchronize(false);
   });
   return gesture?{mutationId:intent.mutationId,persistence}:true;
  }
@@ -440,7 +447,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
    history.current.direction.set(intent.mutationId,direction);
    stack.pop();
    enqueue(value,intent);
-  }catch(error){setNotice(error.message);}
+  }catch(error){setNotice(syncNotice(error));}
  }
  async function exportBackup() {
   const raw=await api.exportBoard(project.id,header.id);
@@ -449,12 +456,12 @@ function SharedEditor({api,uid,project,header,onClose}) {
  async function saveViewport(pose) {
   if(blocksCanvasDismissal({pending:persisting.current,draft:failed.current})){setNotice('Save the draft for review or discard it. You can copy it first.');return false;}
   try{await api.saveViewport(project.id,header.id,pose);return true;}
-  catch(error){setNotice(error.message);return false;}
+  catch(error){setNotice(syncNotice(error));return false;}
  }
  const draftControls=<>
   {retained?<Button label="Copy unsaved draft" variant="secondary" onPress={async()=>{
    try{await require('expo-clipboard').setStringAsync(JSON.stringify(retained));}
-   catch(error){setNotice(error.message);}
+   catch(error){setNotice(syncNotice(error));}
   }}/>:null}
   {retained?<Button label="Save draft for review" variant="secondary" onPress={async()=>{
    const value=state.current;
@@ -464,7 +471,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
    try {
     await value.session.retainDraft(retained);
     if(state.current===value){failed.current=null;setRetained(null);setJournal(value.session.snapshot());}
-   }catch(error){if(state.current===value)setNotice(error.message);}
+   }catch(error){if(state.current===value)setNotice(syncNotice(error));}
    finally{pending.current=false;persisting.current=false;}
   }}/>:null}
   {retained?<Button label="Discard unsaved draft" variant="secondary" disabled={persisting.current} onPress={()=>{if(persisting.current)return;failed.current=null;setRetained(null);setNotice('');}}/>:null}
@@ -490,7 +497,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
      setSourceTasks(old=>sourceCursor?[...old,...result.rows]:result.rows);
      setSourceCursor(result.next);
     }
-   }catch(error){if(state.current===value)setNotice(error.message);}
+   }catch(error){if(state.current===value)setNotice(syncNotice(error));}
   }}/>:null}
   {state.current?.project.editVersion===1?<Button label={governanceCursor?'Load more governance sources':'Refresh governance sources'}
    variant="secondary" onPress={async()=>{
@@ -502,7 +509,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
       setSources(previous=>governanceCursor?[...previous,...page.rows]:page.rows);
       setGovernanceCursor(page.next);
      }
-    }catch(error){if(state.current===value)setNotice(error.message);}
+    }catch(error){if(state.current===value)setNotice(syncNotice(error));}
    }}/>:null}
   {cursor?<Button label="Load next page" variant="secondary" onPress={()=>watch(state.current,cursor)}/>:null}
   {view.unavailable.length?<Button label="Archived and unavailable records" variant="secondary" onPress={()=>setHistoryOpen(true)}/>:null}
@@ -541,7 +548,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
      value.records.set(key,row);
     }
     if(state.current===value)renderRecords(value);
-   }catch(error){if(state.current===value)setNotice(error.message);}
+   }catch(error){if(state.current===value)setNotice(syncNotice(error));}
   }}/>:null}
   {journal?.journal.length||retained?<Button label="Retry pending edits" variant="secondary" onPress={retry}/>:null}
   {draftControls}
@@ -551,7 +558,7 @@ function SharedEditor({api,uid,project,header,onClose}) {
    try{
     const result=await value.session.previewReview(journal.journal[0].intent.mutationId);
     if(state.current===value){setReview(result);setNotice(result.matches?'The server has the same edit':'The server differs from this draft');}
-   }catch(error){setNotice(error.message);}
+   }catch(error){setNotice(syncNotice(error));}
   }}/>:null}
   {review?.matches&&journal?.journal[0]?.state==='review'?<Button label="Keep the matching server edit" variant="secondary" onPress={async()=>{
    const value=state.current;
@@ -559,14 +566,14 @@ function SharedEditor({api,uid,project,header,onClose}) {
    try{
     await value.session.acceptReviewMatch(journal.journal[0].intent.mutationId);
     if(state.current===value){setReview(null);setJournal(value.session.snapshot());}
-   }catch(error){setNotice(error.message);}
+   }catch(error){setNotice(syncNotice(error));}
   }}/>:null}
   {journal?.journal[0]?.state==='review'?<Button label="Discard reviewed edit" variant="secondary" onPress={async()=>{
    const value=state.current;
    if(!value)return;
    try{await value.session.discardReview(journal.journal[0].intent.mutationId);
     if(state.current===value){setReview(null);setJournal(value.session.snapshot());}
-   }catch(error){setNotice(error.message);}
+   }catch(error){setNotice(syncNotice(error));}
   }}/>:null}
   <CanvasEditor board={view.board} project={scopedProject} scope={uid+':'+project.id+':'+header.id}
    onClose={requestClose} shared={{governanceSources:state.current?.project.editVersion===1,draftReader,commit,retry,saveViewport,travel,exportBackup,status:phase,sourceComplete:!sourceCursor&&sourceTasks.length>0,

@@ -6,6 +6,7 @@ import {openSparkCollaboration} from '../../cloud/spark/client';
 import {importBoardFile} from '../../canvas/importBoardFile';
 import {DOC_BY_KEY} from '../../governance/pm';
 const {id:makeLocalId}=require('../../domain/model.cjs');
+const {syncNotice,pausedNotice}=require('../../cloud/spark/outbox.cjs');
 const {incarnation}=require('../../cloud/spark/model.cjs');
 const {schemas,governanceKey,normalizeIntent,knownStaleGovernance,governanceBudgetSummary,pmFieldId}=require('../../cloud/spark/governanceModel.cjs');
 const {initialDelivery,normalizeDeliveryIntent,releaseReady}=require('../../cloud/spark/governanceDelivery.cjs');
@@ -98,7 +99,7 @@ export default function SharedGovernance({uid,mode,dismissalGuard}){
   if(running.current)return;
   running.current=true;setBusy(true);setNotice('');
   try{await action();}
-  catch(error){if(mounted.current)setNotice(error.message);}
+  catch(error){if(mounted.current)setNotice(syncNotice(error));}
   finally{running.current=false;if(mounted.current)setBusy(false);}
  }
  async function list(after=null){
@@ -127,7 +128,7 @@ export default function SharedGovernance({uid,mode,dismissalGuard}){
   value.session.stopObserving?.();
   clearPage();
   setRows([]);setTasks([]);setProjects([]);setNextProject(null);setCursor(undefined);setTaskCursor(undefined);
-  setSelected(null);setPreference(undefined);setNotice(error.message);
+  setSelected(null);setPreference(undefined);setNotice(syncNotice(error));
  }
  function watch(value,after){
   clearPage();
@@ -165,10 +166,7 @@ export default function SharedGovernance({uid,mode,dismissalGuard}){
   const intent={kind:'governance-preference',actor:uid,projectId:value.project.id,action,base,desired,
    revision:old?.revision??0,projectEpoch:incarnation(value.project.lifecycle).epoch,mutationId:makeLocalId('preference')};
   await value.session.enqueue(intent);
-  const result=await value.session.flushOne();
-  if(active.current!==value)return;
-  if(result.outcome==='write'||result.outcome==='duplicate')setPreference({...desired,revision:result.revision});
-  setJournal(value.session.journal());
+  await flush(value);
  }
  async function select(entry){
   if(privateDraft.current)throw Error('Save or discard the current draft before switching projects');
@@ -310,10 +308,10 @@ export default function SharedGovernance({uid,mode,dismissalGuard}){
   const current=mergeRows([...named.current.values()].filter(row=>row?.kind&&row.kind!=='task'),verifiedRows.current,rowKey);
   return knownStaleGovernance(intent,value.project,current);
  }
- async function flush(value){
+ async function flush(value,explicitRetry=false){
   const item=value.session.journal()[0];
   let result,nextJournal;
-  try{result=await value.session.flushOne();}
+  try{result=await value.session.flushOne({explicitRetry});}
   finally{
    if(active.current===value){
     nextJournal=value.session.journal();
@@ -321,6 +319,7 @@ export default function SharedGovernance({uid,mode,dismissalGuard}){
    }
   }
   if(active.current!==value)return;
+  if(result.outcome==='paused')return setNotice(pausedNotice);
   if(result.outcome==='review'){
    if(nextJournal[0]?.error==='permission-denied'){
     accessFailure(value,Error('Shared access changed. Reopen the project to verify permissions.'));
@@ -328,6 +327,10 @@ export default function SharedGovernance({uid,mode,dismissalGuard}){
    return;
   }
   if(!result.revision||!item)return;
+  if(item.intent.kind==='governance-preference'){
+   setPreference({...item.intent.desired,revision:result.revision});
+   return;
+  }
   const records=result.revisions??(item.intent.kind==='governance'?
    [{kind:item.intent.recordKind,id:item.intent.recordId,revision:result.revision}]:[]);
   const unconfirmed=records.filter(({kind,id,revision})=>!(authoritative(kind,id)?.revision>=revision));
@@ -628,14 +631,14 @@ export default function SharedGovernance({uid,mode,dismissalGuard}){
    <Button label="Discard draft" variant="ghost" disabled={busy} onPress={()=>changeDraft(null)}/>
   </Card>:null}
   {verified&&journal[0]?.state==='review'?<Card style={{gap:8}}>
-   <T>Original edit needs review</T><T muted>{journal[0].error}</T>
+   <T>Original edit needs review</T><T muted>{syncNotice({code:journal[0].error})}</T>
    <Button label="Copy reviewed edit" variant="secondary" disabled={busy} onPress={()=>run(()=>require('expo-clipboard')
     .setStringAsync(JSON.stringify(journal[0].intent)))}/>
    <Button label="Discard reviewed edit" variant="ghost" disabled={busy} onPress={()=>run(async()=>{
     const value=active.current;await value.session.discardReview(journal[0].intent.mutationId);setJournal(value.session.journal());
    })}/>
   </Card>:verified&&journal.length?<Button label="Retry durable shared edit" variant="secondary" disabled={busy}
-   onPress={()=>run(()=>flush(active.current))}/>:null}
+   onPress={()=>run(()=>flush(active.current,true))}/>:null}
   {notice?announced(notice):null}
  </View>;
 }

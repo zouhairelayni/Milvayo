@@ -198,7 +198,7 @@ async function openCanvasSync({ controller, db, sdk, storage, projectId, boardId
       },
       enqueue: intent => run(() => queue.enqueue(intent)),
       retainDraft: intent => run(() => queue.retainDraft(Array.isArray(intent) ? intent : [intent])),
-      flushOne: () => run(() => queue.flushOne()),
+      flushOne: options => run(() => queue.flushOne(options)),
       discardReview: mutationId => run(async () => {
         await queue.resolveReview(mutationId);
         review = undefined;

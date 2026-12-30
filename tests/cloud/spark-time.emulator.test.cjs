@@ -55,7 +55,7 @@ test('Spark time entries preserve rate history and replay exact offline drafts',
   await owner.pilot.setTimeRate(p, 'time-contributor', 2400, 1250);
   const reopened = await openOutbox({ ...options, transport: contributor.pilot });
   assert.equal(reopened.snapshot()[0].state, 'attempted');
-  assert.equal((await reopened.flushOne()).outcome, 'duplicate');
+  assert.equal((await reopened.flushOne({explicitRetry:true})).outcome, 'duplicate');
   assert.deepEqual(reopened.snapshot(), []);
   await assert.rejects(contributor.pilot.addTime({ ...draft, desired: { ...draft.desired, hundredths: 126 } }), { code: 'conflict' });
 
