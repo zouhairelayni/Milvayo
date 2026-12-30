@@ -1,5 +1,11 @@
 ## Unreleased — C8 security and acceptance
 
+### C8 closed under revised local acceptance
+
+The owner approved `fea6bd5d86731e503578a628eb0a709f3b43e8b0` after Android Expo Go testing and independent review of F01 explicit retry and F02 safe error reporting. Both findings are closed. Rechecking the frozen inventories and three raw archives confirmed 1,516 app, 564 legacy and 25 Spark passes with zero failures and all 301 unchanged budgets passing across 490 offline and 2,251 emulator samples. See SECURITY-ACCEPTANCE-C8.md for the recorded hashes. This decision supersedes earlier pending status below.
+
+The owner canceled queued workflow 52833216553 before compilation. No build failed. C10 retains signed APK and packaged Hermes verification, interactive shared workflows, Web/PWA installation, hosted authentication and App Check attestation.
+
 - Require explicit retry for one uncertain journal entry. Later saves stay local. Use fixed recovery notices for shared errors and backups.
 - Add an opt-in demo APK profile on work, with loopback-only HTTP, package and Hermes checks and a version-derived filename.
 - Reject mixed hosted and emulator settings. Redact SDK errors on shared governance and Canvas screens and identify paused synchronization.

@@ -1,5 +1,13 @@
 # Milvayo — Firebase Spark-only development roadmap (revised)
 
+### C8 closed under revised local acceptance
+
+The owner approved `fea6bd5d86731e503578a628eb0a709f3b43e8b0` after Android Expo Go testing and independent review of F01 explicit retry and F02 safe error reporting. Both findings are closed. Rechecking the frozen inventories and three raw archives confirmed 1,516 app, 564 legacy and 25 Spark passes with zero failures and all 301 unchanged budgets passing across 490 offline and 2,251 emulator samples. See SECURITY-ACCEPTANCE-C8.md for the recorded hashes. This decision supersedes earlier pending status below.
+
+The owner canceled queued workflow 52833216553 before compilation. No build failed. C10 retains signed APK and packaged Hermes verification, interactive shared workflows, Web/PWA installation, hosted authentication and App Check attestation.
+
+C10 requires separate owner approval. After C9 acceptance, publish C9 and build from the matching work SHA. Verify package, version, ABI, signing certificate, artifact digest and merged network policy before installation and runtime checks. Perform read-only preflight and prepare exact rollback before any separately authorized Spark Rules/index deployment. Bound real email, supported Web OAuth, attestation, two-account and cost/quota checks to a synthetic cohort. Broader release requires another acceptance decision.
+
 Prepared: 26 December 2026
 Revision: 4 — C3 atomic publication chunks and C4 typed compatibility.
 Status: Spark foundation, Auth, invitation and task/comment/time emulator transport verified by Termux; Firestore rules/indexes deployed per checkpoint 19fb08f. Shared-screen candidate now exposes supported task/time workflows; production collaboration is still emulator-guarded and no device acceptance is claimed. The owner relaxed the earlier one-document restriction in the foundation stage (see candidate changelog and architecture). No deployment, purchase or migration authorized by this document.

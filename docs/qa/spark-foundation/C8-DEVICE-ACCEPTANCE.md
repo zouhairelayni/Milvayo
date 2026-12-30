@@ -1,5 +1,13 @@
 # C8 representative acceptance
 
+### C8 closed under revised local acceptance
+
+The owner approved `fea6bd5d86731e503578a628eb0a709f3b43e8b0` after Android Expo Go testing and independent review of F01 explicit retry and F02 safe error reporting. Both findings are closed. Rechecking the frozen inventories and three raw archives confirmed 1,516 app, 564 legacy and 25 Spark passes with zero failures and all 301 unchanged budgets passing across 490 offline and 2,251 emulator samples. See SECURITY-ACCEPTANCE-C8.md for the recorded hashes. This decision supersedes earlier pending status below.
+
+The owner canceled queued workflow 52833216553 before compilation. No build failed. C10 retains signed APK and packaged Hermes verification, interactive shared workflows, Web/PWA installation, hosted authentication and App Check attestation.
+
+The owner reported Expo Go testing overall. Individual observations were not supplied for guest startup, offline work, local projects, Tasks, Canvas, governance, persistence across restart, import/export, file handling, native gestures, keyboard, navigation or hardware back. Each remains individually unverified. D01–D13 below remain the original register for follow-up. No additional signed run or interactive emulator session is required for C8.
+
 30 December 2026. Use synthetic owner A and member B on demo-milvayo-spark only. Record runtime, APK certificate, browser version, artifact SHA, time, role and redacted observations for every manual result. Preserve installed data and use a separate test profile. Confirm loopback routing before opening the app. Test each row on signed Android and an isolated Web profile. Mark same-device sessions separately from two physical devices.
 
 | ID | Steps | Expected | Manual status and observation |

@@ -1,5 +1,11 @@
 # C8 security and acceptance evidence
 
+### C8 closed under revised local acceptance
+
+The owner approved `fea6bd5d86731e503578a628eb0a709f3b43e8b0` after Android Expo Go testing and independent review of F01 explicit retry and F02 safe error reporting. Both findings are closed. Rechecking the frozen inventories and three raw archives confirmed 1,516 app, 564 legacy and 25 Spark passes with zero failures and all 301 unchanged budgets passing across 490 offline and 2,251 emulator samples. See SECURITY-ACCEPTANCE-C8.md for the recorded hashes. This decision supersedes earlier pending status below.
+
+The owner canceled queued workflow 52833216553 before compilation. No build failed. C10 retains signed APK and packaged Hermes verification, interactive shared workflows, Web/PWA installation, hosted authentication and App Check attestation.
+
 30 December 2026 · work · C7_BASE `448d94cb2f563bbc933133b9e218d0953478c792`
 
 The approved C7 staged inventories matched 742 and 872 files. The three raw archives passed CRC, SHA-256, functional recount and scenario maxima checks. All four patches reproduced their expected trees. The staged diff matched the approved cumulative patch byte for byte. C7 published with matching remote and local SHA and a clean tree. Historical rollback ancestors through C6 remain reachable.
