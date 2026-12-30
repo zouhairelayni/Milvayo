@@ -1,3 +1,8 @@
+## Unreleased — C9 legacy client cleanup
+
+- Removed unused Firestore, Storage and Functions SDK setup from the legacy emulator client. Kept authenticated HTTP, presence, recovery and all 73 dispatcher contracts. No data conversion or package changes.
+- Added routing and unresolved-journal regressions. Compared with C8, demo entry JavaScript shrank by 68,242 bytes on Web and 66,350 bytes on Android. All 301 budgets passed. See [C9 verification](../qa/spark-foundation/RETIREMENT-C9.md).
+
 ## Unreleased — C8 security and acceptance
 
 ### C8 closed under revised local acceptance

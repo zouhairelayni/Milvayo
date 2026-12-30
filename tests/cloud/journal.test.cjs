@@ -26,3 +26,32 @@ test('an older delayed acknowledgment cannot overwrite newer records already rec
 test('actual editor title, description, priority and absolute deadline edits consolidate into one canonical mutation',async()=>{const x=setup(),j=createJournal(x.options),bridge=require('../../src/domain/modernBridge.cjs'),{validateTransition}=require('../../src/cloud/validation.cjs');await j.open(x.records,x.w,1);const id=x.w.projects[0].tasks[0].id,patches=[...Array.from({length:5},(_,n)=>({title:'Final title '+n})),{description:'Final description'},{priority:'High'},{priority:'Critical'},{due:'2026-12-15'}];for(const patch of patches){x.w={...x.w,projects:x.w.projects.map((p,i)=>i===0?bridge.patchTask(p,id,patch):p)};await j.capture(x.w);}assert.equal(j.status().pending,9);await j.consolidate();assert.equal(j.status().pending,1);const changes=j.export().queue[0].changes,c=changes[0];assert.equal(c.after.data.title,'Final title 4');assert.equal(c.after.data.description,'Final description');assert.equal(c.after.data.priority,'Critical');assert.equal(c.after.data.due,'2026-12-15');assert.equal(require('../../src/cloud/taskMutation.cjs').eligible(c),false,'deadline still requires canonical server validation');const final=x.records.map(r=>r.key===c.key?{...c.after,revision:2,sequence:2}:r);S.validateRecords(final);validateTransition(x.records,final);assert.equal(j.export().queue[0].consolidatedFrom.length,9);});
 test('absolute start and due edits batch while ordering-sensitive fields retain atomic boundaries',async()=>{const x=setup(),j=createJournal(x.options),bridge=require('../../src/domain/modernBridge.cjs');await j.open(x.records,x.w,1);const id=x.w.projects[0].tasks[0].id;for(const patch of [{start:'2026-12-01'},{due:'2026-12-15'},{title:'Before reorder'},{position:100},{title:'After reorder'},{description:'Same final edit group'}]){x.w={...x.w,projects:x.w.projects.map((p,i)=>i? p:'position' in patch?{...p,tasks:p.tasks.map(t=>t.id===id?{...t,position:patch.position}:t)}:bridge.patchTask(p,id,patch))};await j.capture(x.w);}await j.consolidate();assert.equal(j.status().pending,3);const q=j.export().queue;assert.equal(q[0].changes[0].after.data.start,'2026-12-01');assert.equal(q[0].changes[0].after.data.due,'2026-12-15');assert.equal(q[1].changes[0].after.data.position,100);assert.equal(q[2].changes[0].after.data.title,'After reorder');assert.equal(q[2].changes[0].after.data.description,'Same final edit group');});
 test('a scheduling mutation touching additional records cannot consolidate with adjacent task drafts',async()=>{const x=setup(),j=createJournal(x.options),bridge=require('../../src/domain/modernBridge.cjs');await j.open(x.records,x.w,1);const id=x.w.projects[0].tasks[0].id;for(const patch of [{title:'Before schedule'},{due:'2026-12-20'},{title:'After schedule'}]){x.w={...x.w,projects:x.w.projects.map((p,i)=>{if(i)return p;const next=bridge.patchTask(p,id,patch);return patch.due?{...next,tasks:next.tasks.map((t,n)=>n===1?{...t,verified:false,merged:false,updatedAt:'2026-11-08T00:00:00.000Z'}:t)}:next;})};await j.capture(x.w);}await j.consolidate();assert.equal(j.status().pending,3);assert.equal(j.export().queue[1].changes.length,2);});
+
+test('legacy workspace backup and unresolved journal survive upgrade and rollback without publishing',async()=>{
+ const x=setup(),codec=require('../../src/store/niyav.cjs').createCodec(require('../helpers/niyavNodePrimitives.cjs'));
+ let sends=0;
+ x.options.send=async()=>{sends++;throw Error('unexpected upload');};
+ const original=createJournal(x.options);
+ await original.open(x.records,x.w,1);
+ const task=x.w.projects[0].tasks[0];
+ task.title='Private offline edit';
+ await original.capture(x.w);
+ const pending=original.export().queue;
+ assert.equal(pending.length,1);
+ original.close();
+ const raw=JSON.stringify({format:'niyarvo.workspace.v1',workspace:x.w});
+ const backup=await codec.encode(raw);
+ const disk=[...x.data];
+ for(const phase of ['upgrade','rollback']){
+  const restored=m.normalizeWorkspace(JSON.parse(await codec.decode(backup)).workspace);
+  assert.deepEqual(restored.projects.map(p=>p.id),x.w.projects.map(p=>p.id),phase);
+  assert.equal(restored.projects[0].tasks[0].title,task.title);
+  const session=createJournal(x.options);
+  await session.open([],restored,0);
+  assert.deepEqual(session.export().queue,pending,phase);
+  session.close();
+  assert.deepEqual([...x.data],disk,phase);
+  assert.equal(await codec.decode(backup),raw);
+ }
+ assert.equal(sends,0);
+});

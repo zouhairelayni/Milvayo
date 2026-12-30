@@ -39,16 +39,14 @@ function fakeDatabase(){
 function loadClient(fake,state){
  let code=fs.readFileSync(CLIENT,'utf8'),imports=0;
  code=code.replace(/^import\s*\{([^}]+)\}\s*from\s*'([^']+)'\s*;\s*$/gm,(l,names,spec)=>{imports++;return `const {${names}}=require(${JSON.stringify(spec)});`;}).replace(/^import\s*\*\s*as\s+Crypto\s+from\s+'expo-crypto'\s*;\s*$/gm,()=>{imports++;return `const Crypto=require('expo-crypto');`;}).replace('export async function createEmulatorClient','async function createEmulatorClient');
- assert.equal(imports,7,'client.js imports changed');
+ assert.equal(imports,4,'client.js imports changed');
  const mod=new Module(CLIENT,module);mod.filename=CLIENT;mod.paths=Module._nodeModulePaths(path.dirname(CLIENT));const actual=mod.require.bind(mod);
  mod.require=id=>{
   if(id==='expo-crypto')return {randomUUID:crypto.randomUUID};
   if(id==='fflate')return {strToU8:s=>Buffer.from(s)};
   if(id==='firebase/app')return {initializeApp:()=>({}),deleteApp:async()=>{}};
   if(id==='firebase/auth')return {initializeAuth:()=>({currentUser:{uid:state.nextUid}}),inMemoryPersistence:{},connectAuthEmulator(){},signInWithEmailAndPassword:async()=>({user:{uid:state.nextUid}}),createUserWithEmailAndPassword:async()=>({user:{uid:state.nextUid}}),signOut:async()=>{}};
-  if(id==='firebase/firestore')return {initializeFirestore:()=>({}),memoryLocalCache:()=>({}),connectFirestoreEmulator(){},terminate:async()=>{}};
-  if(id==='firebase/storage')return {getStorage:()=>({}),connectStorageEmulator(){}};
-  if(id==='firebase/functions')return {getFunctions:()=>({}),connectFunctionsEmulator(){}};
+  assert.ok(!['firebase/firestore','firebase/storage','firebase/functions'].includes(id),'unused SDK loaded '+id);
   if(id==='firebase/database')return fake.api;
   return actual(id);
  };
@@ -137,4 +135,20 @@ test('a disconnected or hidden screen never writes',async t=>{
  const w=await world(t,['me']);w.fake.setConnected(false);await w.join('me');assert.equal(w.fake.log.sets.length,0,'not connected: nothing is written');
  w.fake.setConnected(true);await flush();assert.equal(w.fake.log.sets.length,1);
  w.people.me.stop.setVisible(false);await flush();assert.deepEqual(w.fake.tree.presence??{},{});await w.tick(5*60000);assert.equal(w.fake.log.sets.length,1);
+});
+
+test('legacy session uses only loopback HTTP for dispatcher calls and never publishes on login',async t=>{
+ const calls=[],create=loadClient(fakeDatabase(),{nextUid:'owner'});
+ t.mock.method(global,'fetch',async(url,options)=>{
+  calls.push([url,JSON.parse(options.body),options.headers.Authorization]);
+  return {ok:true,json:async()=>({ok:true})};
+ });
+ await assert.rejects(create('example.com'),/localhost/);
+ const client=await create('127.0.0.1');
+ await client.login('test@example.invalid','synthetic');
+ assert.equal(calls.length,0);
+ client.auth.currentUser.getIdToken=async()=> 'synthetic';
+ await client.request({action:'pull',cursor:4});
+ assert.deepEqual(calls,[['http://127.0.0.1:5001/demo-milvayo-083/us-central1/cloudApi',{action:'pull',cursor:4},'Bearer synthetic']]);
+ await client.close();
 });

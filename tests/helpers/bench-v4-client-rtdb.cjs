@@ -25,7 +25,7 @@ function buildSource(source){
   imports++;return `const {${names}}=require(${JSON.stringify(spec)});`;
  }).replace(/^import\s*\*\s*as\s+Crypto\s+from\s+'expo-crypto'\s*;\s*$/gm,()=>{imports++;return `const Crypto=require('expo-crypto');`;})
  .replace('export async function createEmulatorClient','async function createEmulatorClient');
- assert.equal(imports,7,'client.js imports changed; audit loader must be reviewed');
+ assert.equal(imports,4,'client.js imports changed; audit loader must be reviewed');
  assert.ok(converted.includes('async function createEmulatorClient('),'client factory not found');
  assert.ok(converted.includes('function heads(')&&converted.includes('async function presence('),'RTDB client methods not found');
  return converted+'\nmodule.exports={createEmulatorClient};\n';
