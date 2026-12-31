@@ -34,7 +34,7 @@ import { diagnosticMonitor } from '../diagnostics/monitor';
 import { useRenderMetric } from '../diagnostics/useRenderMetric';
 import IslandNotice from '../components/notice/IslandNotice';
 import SyncBanner from '../components/shell/SyncBanner';
-import { backupJobs } from '../store/backupJobs';
+
 import { noticeTopOffset } from '../components/notice/noticePlacement.cjs';
 import { shouldRenderPage, retainsHiddenTabs } from './navigation/pageRetention.cjs';
 import { resolveVisited, addVisited } from './navigation/visitedTabs.cjs';
@@ -140,7 +140,7 @@ function Shell({ launching = false }) {
   useRenderMetric('shell');
   useLayoutEffect(() => { diagnosticMonitor.recordStartup('shell first commit'); }, []);
   const { c, mode } = useTheme();
-  const { addTask, switchProject, workspace, workspaceId, notice, dismissNotice } = useStore();
+  const { backupJobs, addTask, switchProject, workspace, workspaceId, notice, dismissNotice } = useStore();
   const wide = useWide();
   const tools = useProjectTools();
   const { preference, setPreference } = useLayoutPreference();
@@ -308,7 +308,7 @@ function Shell({ launching = false }) {
 }
 
 // The intro belongs to a cold app mount, not navigation or resuming from the background.
-function ColdStartGate() {
+function ColdStartGate({scope}={}) {
   const renderedAt=diagnosticMonitor.now();
   const { c, restored, mode } = useTheme();
   const barStyle = mode !== 'light' ? 'light' : 'dark';
@@ -332,7 +332,7 @@ function ColdStartGate() {
   return <View onLayout={()=>diagnosticMonitor.recordStartup('root native layout callback')} style={{flex:1,backgroundColor:c.bg}}>
     <StatusBar style={barStyle} translucent={false}/>
     <View style={{flex:1,pointerEvents:opening?'none':'auto'}} accessibilityElementsHidden={opening} importantForAccessibility={opening?'no-hide-descendants':'auto'}>
-      <StoreProvider loading={null} onReady={workspaceLoaded}>{restored ? <Shell launching={opening}/> : null}</StoreProvider>
+      <StoreProvider loading={null} onReady={workspaceLoaded} scope={scope}>{restored ? <Shell launching={opening}/> : null}</StoreProvider>
     </View>
     {opening?<View accessibilityRole="progressbar" accessibilityLabel="Opening Milvayo" style={{position:'absolute',top:0,right:0,bottom:0,left:0,backgroundColor:c.bg,alignItems:'center',justifyContent:'center'}}>
       {restored?<BoardMorph size={108} solid duration={1100} continuous active={!finished} onStart={start} onFinish={finish}/>:null}
@@ -343,6 +343,6 @@ function ColdStartGate() {
 export default function ModernApp({}) {
   useLayoutEffect(() => { void diagnosticMonitor.start(); }, []);
   return <SafeAreaProvider>
-    <LayoutProvider><ThemeProvider><AccountGate><ColdStartGate /></AccountGate></ThemeProvider></LayoutProvider>
+    <LayoutProvider><ThemeProvider><AccountGate>{scope=><ColdStartGate scope={scope}/>}</AccountGate></ThemeProvider></LayoutProvider>
   </SafeAreaProvider>;
 }

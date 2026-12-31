@@ -118,7 +118,9 @@ test('source enforces durable encrypted-only downloads and no unmount cancellati
   assert.match(ui,/Download backup/);
   assert.match(ui,/backupJobs\.subscribe/);
   assert.doesNotMatch(ui,/leaving this screen cancels it/);
-  assert.match(jobs,/module singleton/i);
+  assert.match(jobs,/createBackupJobs = storage => createBackupJobController/);
+  assert.match(source('src/store/store.js'),/useState\(\(\)=>require\('.*backupJobs'\).createBackupJobs\(AsyncStorage\)/);
+  assert.doesNotMatch(ui,/return.*backupJobs\.cancel/);
   assert.match(storage,/Paths\.document/);
   assert.match(storage,/await dest\.write\(bytes\)/);
   assert.match(storage,/Sharing\.shareAsync\(file\.uri/);

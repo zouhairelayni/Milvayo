@@ -6091,3 +6091,7 @@ Restored original pre-RIVNA Claude Orange `#D97757` for Orange accent; all nine 
 ## C10 F10–F11
 
 Centered account screens, inset password controls and provider marks. Enabled the missing Play Integrity API in milvayo. See the C10 ledger for owner Web acceptance and remaining device gates. Firestore stays closed.
+
+## C10 F12–F14 · Private workspaces and sign-in methods
+
+Hosted accounts now open independent local workspaces. Old unowned data stays quarantined. Use a complete personal backup to import a separate verified copy. Account settings support explicit Google connections and Apple connections on Web. Shared tasks distinguish pending work, review and server confirmation. Local edits stay on the device. Live collaboration remains blocked.

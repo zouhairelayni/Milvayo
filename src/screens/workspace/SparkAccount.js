@@ -8,15 +8,15 @@ import {useTheme} from '../../ui/theme/theme';
 import {Button,IconBtn,Input,T} from '../../ui/ui';
 import {activateAccount,getSparkAccount,requiresAccount} from '../../cloud/auth/client';
 const messages={
- 'auth/requires-recent-login':'Sign in again with Google before adding a password.',
+ 'auth/requires-recent-login':'Confirm your current sign-in method or sign in again before linking.',
  'auth/user-mismatch':'Choose the Google account you used to sign in.',
- 'auth/provider-already-linked':'This account already has a password.',
+ 'auth/provider-already-linked':'This sign-in method is already linked.',
  'auth/link-unconfirmed':'Sign in again to check your account.',
  'auth/password-mismatch':'Passwords must match.',
  'auth/user-disabled':'This account has been disabled. Contact support.',
  'auth/user-token-expired':'Your session expired. Sign in again.',
  'auth/invalid-user-token':'Your session expired. Sign in again.',
- 'auth/credential-already-in-use':'Use the original sign-in method for this account.',
+ 'auth/credential-already-in-use':'This credential belongs to another account. Accounts cannot be merged.' ,
  'auth/google-no-account':'Add a Google account on this device and try again.',
  'auth/google-unavailable':'Check your connection and Google Play services, then try again.',
  'auth/native-google-unavailable':'Google sign-in requires the signed Android build or Web/PWA.',
@@ -75,10 +75,11 @@ export function AccountGate({children}){
   setState(client.controller.getState());
   return stop;
  },[required]);
- if(!required)return children;
+ const workspace=scope=>typeof children==='function'?children(Object.freeze(scope)):children;
+ if(!required)return workspace({projectId:process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_PROJECT_ID||'local',uid:'guest'});
  const {account,status}=state;
  if(account?.verified&&(status==='offline'||status==='verified')&&!state.offerPassword)
-  return <View key={account.uid} style={{flex:1}}>{children}</View>;
+  return <View key={account.uid} style={{flex:1}}>{workspace({projectId:state.projectId,uid:account.uid,private:true})}</View>;
  return <SafeAreaView style={{flex:1,backgroundColor:c.bg}}>
   <KeyboardAvoidingView behavior={Platform.OS==='ios'?'padding':undefined} style={{flex:1}}>
    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,justifyContent:'center',alignItems:'center',paddingHorizontal:18,paddingVertical:24}}>
@@ -160,6 +161,18 @@ export default function SparkAccount({onContinueLocal,hosted=false,onboarding=fa
     <Button auth={hosted} stretch label="I’ve verified my email" disabled={busy} onPress={()=>run(async()=>await controller.refreshVerification()?'Email verified.':'Email is not verified yet. Open the link in your inbox first.')}/>
     <Button auth={hosted} stretch label="Resend verification email" variant="secondary" disabled={busy} onPress={()=>run(async()=>{await controller.resendVerification();return 'Verification email requested.';})}/>
    </>:null}
+   {state.status==='verified'&&client.target?.live?<View style={{gap:8}}>
+    <T weight="600">Sign-in methods</T>
+    {state.methods?.includes('password')?<T>Email/password · Linked</T>:null}
+    {[['google.com','Google',state.googleAvailable],['apple.com','Apple',state.appleAvailable]].map(([id,label,available])=>
+     state.methods?.includes(id)?<T key={id}>{label} · Linked</T>:!available?<T key={id}>{label} · Connect on Web</T>:
+     mode===id?<View key={id} style={{gap:8}}>
+      <T>Allow {label} to sign in to this account? {id==='apple.com'?'This associates your Apple identity, including a private relay email, with your Milvayo account.':''}</T>
+      {state.methods?.includes('password')?<PasswordField label="Current password" value={password} onChangeText={setPassword} busy={busy} placeholder="Only if asked to confirm"/>:null}
+      <Button stretch label="Confirm connection" disabled={busy} onPress={()=>run(async()=>{await controller.connectProvider(id,true,password);choose('signin');return label+' linked.';})}/>
+      <Button stretch label="Cancel" variant="ghost" disabled={busy} onPress={()=>choose('signin')}/>
+     </View>:<Button key={id} stretch label={'Connect '+label} variant="secondary" disabled={busy} onPress={()=>choose(id)}/>)}
+   </View>:null}
    {state.canAddPassword?<Button auth={hosted} stretch label="Add password" disabled={busy} onPress={()=>choose('link')}/>:null}
    {state.status==='offline'?<Button auth={hosted} stretch label="Reconnect" disabled={busy} onPress={()=>run(async()=>{await controller.refreshVerification();})}/>:null}
    {!hosted&&account.verified&&client.target?<T muted size={13}>Open Shared tasks in Tasks, or Shared time entries in Team capacity.</T>:null}

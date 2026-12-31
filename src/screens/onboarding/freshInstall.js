@@ -7,6 +7,7 @@ const { markFreshInstall } = require('./tourEvents.cjs');
 // Issue both reads on module load, before StoreProvider can establish the sample.
 // Orphan/recovered workspace data is an existing install too. Read failures skip the automatic tour.
 export const freshInstallProbe = (()=>{
+ if(typeof process!=="undefined"&&process.env.EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST==='true')return Promise.resolve();
  let pending;
  try{
   pending=AsyncStorage.multiGet([INDEX_KEY, MAIN_KEY]);

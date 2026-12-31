@@ -526,6 +526,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
         </>:null}
         <Button label="Close task editor" variant="ghost" disabled={busy||staleDraft} onPress={()=>resetTask()}/>
       </View>:null}
+      <T muted size={12}>Shared project · {review?'Review required':pending?busy?'Synchronizing':'Changes saved locally · Sync or retry to send':!page?'Waiting for server':Object.keys(confirmations).length?'Waiting for confirmation':'Current page synchronized'}</T>
       {pending>0?<T muted size={13}>{pending} operation(s) saved in the project queue</T>:null}
       {review?<View style={{gap:8}}>
         <T weight="600">Queued edit needs review</T>

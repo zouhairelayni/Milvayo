@@ -2,7 +2,7 @@
 import { Platform } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+export function readyFiles(AsyncStorage){
 
 // Only completed ciphertext is retained. The document directory (unlike cache) survives normal app restarts.
 const READY_KEY = 'niyarvo.readyEncryptedBackup.v1';
@@ -14,9 +14,9 @@ const valid = (m) => !!(m && typeof m.id === 'string' && /^[0-9]+-[0-9]+$/.test(
   typeof m.name === 'string' && m.name.endsWith('.niyav') && m.name.length < 128 &&
   typeof m.file === 'string' && /^niyarvo-ready-[0-9]+-[0-9]+\.niyav$/.test(m.file) &&
   m.protected === true && Number.isInteger(m.bytes) && m.bytes > 0 && m.bytes <= 6 * 1024 * 1024);
-const nativeFile = (meta) => new File(Paths.document, meta.file);
+const nativeFile = (meta) => new File(Paths.document, require('js-sha256').sha256(AsyncStorage.prefix)+'-'+meta.file);
 let serial = 0;
-export async function loadReady() {
+async function loadReady() {
   if (Platform.OS === 'web') return webReady && webReady.meta;
   const raw = await AsyncStorage.getItem(READY_KEY);
   if (!raw) return null;
@@ -25,7 +25,7 @@ export async function loadReady() {
   if (!valid(meta) || !nativeFile(meta).exists) { await AsyncStorage.removeItem(READY_KEY); return null; }
   return meta;
 }
-export async function saveReady(name, bytes, { protected: isProtected, signal } = {}) {
+async function saveReady(name, bytes, { protected: isProtected, signal } = {}) {
   if (!isProtected) throw new Error('Only encrypted backups may be retained for later download.');
   if (!(bytes instanceof Uint8Array) || bytes.length < 56 || bytes.length > 6 * 1024 * 1024)
     throw new Error('The completed encrypted backup has an invalid size.');
@@ -53,7 +53,7 @@ export async function saveReady(name, bytes, { protected: isProtected, signal } 
     throw error;
   }
 }
-export async function shareReady(meta) {
+async function shareReady(meta) {
   if (!valid(meta)) throw new Error('Invalid saved backup metadata.');
   if (Platform.OS === 'web') {
     if (!webReady || webReady.meta.id !== meta.id) throw new Error('This backup is no longer available. Create it again.');
@@ -70,7 +70,7 @@ export async function shareReady(meta) {
   await Sharing.shareAsync(file.uri, { mimeType: 'application/octet-stream', dialogTitle: meta.name, UTI: 'public.data' });
   return true;
 }
-export async function removeReady(meta) {
+async function removeReady(meta) {
   if (!valid(meta)) return;
   if (Platform.OS === 'web') {
     if (webReady && webReady.meta.id === meta.id) webReady = null;
@@ -80,11 +80,13 @@ export async function removeReady(meta) {
   if (current && current.id === meta.id) await AsyncStorage.removeItem(READY_KEY);
   try { const file = nativeFile(meta); if (file.exists) file.delete(); } catch {}
 }
-export const markPending = (job) => AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ kind: job.kind, at: job.startedAt }));
-export const clearPending = () => AsyncStorage.removeItem(PENDING_KEY);
-export async function readPending() {
+const markPending = (job) => AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ kind: job.kind, at: job.startedAt }));
+const clearPending = () => AsyncStorage.removeItem(PENDING_KEY);
+async function readPending() {
   const raw = await AsyncStorage.getItem(PENDING_KEY);
   if (!raw) return null;
   try { const value = JSON.parse(raw); return value && ['encrypt', 'decrypt'].includes(value.kind) ? value : null; }
   catch { return null; }
+}
+return {loadReady, saveReady, shareReady, removeReady, markPending, clearPending, readPending};
 }

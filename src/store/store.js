@@ -3,7 +3,7 @@ import { diagnosticMonitor } from '../diagnostics/monitor';
 import BoardMorph from '../components/brand/BoardMorph';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { View, AppState, Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import deviceStorage from '@react-native-async-storage/async-storage';
 import { acquireLocalWriter } from '../cloud/localWriter';
 import { T } from '../ui/uiBase';
 const model=require('../domain/model.cjs');
@@ -25,7 +25,9 @@ const orderByDependency=(p,ids)=>{const chosen=new Set(ids),byId=new Map(p.tasks
  ids.forEach(id=>visit(id,new Set()));return out};
 const current=w=>w.projects.find(p=>p.id===w.selectedId);
 
-export function StoreProvider({children,onReady,loading}){
+export function StoreProvider({children,onReady,loading,scope}){
+ const [AsyncStorage]=useState(()=>require('./accountStorage.cjs').accountStorage(deviceStorage,scope.projectId,scope.uid));
+ const [backupJobs]=useState(()=>require('./backupJobs').createBackupJobs(AsyncStorage));
  const [ws,setWs]=useState(null),[fault,setFault]=useState(''),[ready,setReady]=useState(false),[loadErrorCode,setLoadErrorCode]=useState('');
  useEffect(()=>{if(ready)onReady?.();},[ready,onReady]);
  const [notice,setNotice]=useState(null);
@@ -48,7 +50,7 @@ export function StoreProvider({children,onReady,loading}){
  },[]);
  useEffect(()=>{let active=true,releaseWriter;(async()=>{
    // The workspace index and recovery leases are shared across all local workspaces.
-   releaseWriter=await acquireLocalWriter('local-storage');
+   releaseWriter=await acquireLocalWriter(AsyncStorage.prefix+'local-storage');
    if(!active){await releaseWriter();return;}
    const started = Date.now();
    diagnosticMonitor.recordAction('startup storage read started');
@@ -61,7 +63,7 @@ export function StoreProvider({children,onReady,loading}){
    diagnosticMonitor.recordAction(`startup storage read ${Date.now()-started}ms`);
    diagnosticMonitor.recordStartup('storage read complete', `${Date.now()-started}ms`);
    const normalizeStarted = Date.now();
-   const loadedWorkspace=diagnosticMonitor.measureWork('startup parse and normalization',()=>normalizer.current(raw?JSON.parse(raw):model.createWorkspace()));
+   const loadedWorkspace=diagnosticMonitor.measureWork('startup parse and normalization',()=>normalizer.current(raw?JSON.parse(raw):scope.private?require('./accountStorage.cjs').blank(model):model.createWorkspace()));
    diagnosticMonitor.recordAction(`startup normalize ${Date.now()-normalizeStarted}ms`);
    diagnosticMonitor.recordStartup('normalization complete', `${Date.now()-normalizeStarted}ms`);
    writer.current=makeWriter(key);indexRef.current=index;
@@ -69,7 +71,7 @@ export function StoreProvider({children,onReady,loading}){
    // On a new install the sample is established, but on an existing install there is no migration write until an actual edit.
    if(!raw)void writer.current.enqueue(loadedWorkspace);
    if(!rawIndex||index!==parsed)AsyncStorage.setItem(workspaces.INDEX_KEY,JSON.stringify(index)).catch(()=>{}); // the list is rebuilt from the saved keys if this write is lost
- })().catch(e=>{if(active){setLoadErrorCode(e.code||'');setFault(e.code==='workspace-in-use'||e.code==='workspace-coordination-unavailable'?e.message:`Unable to load the existing workspace: ${e.message}. Existing data has NOT been overwritten. Export it from the previous release before attempting recovery.`);notify(e.code==='workspace-in-use'?e.message:'Unable to load the local workspace. Your data was not overwritten.','error');setReady(true)}});return()=>{active=false;loaded.current=false;void(async()=>{await cloudRef.current?.disconnect();await writer.current?.flush();await releaseWriter?.();})().catch(()=>{});}},[]);
+ })().catch(e=>{if(active){setLoadErrorCode(e.code||'');setFault(e.code==='workspace-in-use'||e.code==='workspace-coordination-unavailable'?e.message:`Unable to load the existing workspace: ${e.message}. Existing data has NOT been overwritten. Export it from the previous release before attempting recovery.`);notify(e.code==='workspace-in-use'?e.message:'Unable to load the local workspace. Your data was not overwritten.','error');setReady(true)}});return()=>{active=false;loaded.current=false;epochRef.current++;currentRef.current=null;backupJobs.cancel();void(async()=>{await cloudRef.current?.disconnect();await writer.current?.flush();await releaseWriter?.();})().catch(()=>{});}},[]);
  const put=(next,deferPersistence=false)=>{
   // Validate before mutating any in-memory or persistent state.
   const safe=diagnosticMonitor.measureWork('edit normalization',()=>normalizer.current(next));
@@ -105,6 +107,7 @@ export function StoreProvider({children,onReady,loading}){
  // One workspace change at a time. Edits are refused while it runs, the open workspace is fully saved first, and the
  // epoch changes on every switch so work that started in the old workspace can tell it must not write into the new one.
  const exclusive=async fn=>{
+  if(!loaded.current)return false;
   if(swapping.current){notify('Another workspace change is still running.','info');return false}
   swapping.current=true;
   try{return await fn()}catch(e){notify(e.message||String(e),'error');return false}finally{swapping.current=false}
@@ -119,12 +122,14 @@ export function StoreProvider({children,onReady,loading}){
    let next=seed;
    if(next){await AsyncStorage.setItem(key,JSON.stringify(next));wrote=true}
    else{const raw=await AsyncStorage.getItem(key);if(!raw)throw Error('That workspace has no saved data.');next=normalizer.current(JSON.parse(raw))}
+   if(!currentRef.current)return false;
    await saveIndex(nextIndex);
    await cloudRef.current?.disconnect();
+   if(!currentRef.current)return false;
    epochRef.current+=1;writer.current=makeWriter(key);currentRef.current=next;
    setWs(next);setFault('');return true;
   }catch(e){if(wrote)AsyncStorage.removeItem(key).catch(()=>{});throw e}
-  finally{loaded.current=true}
+  finally{loaded.current=!!currentRef.current}
  });
  if(!cloudRef.current)cloudRef.current=require('../cloud/session.cjs').createCloudSession({
   hosted:process.env.EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST==='true',
@@ -132,9 +137,16 @@ export function StoreProvider({children,onReady,loading}){
   applyRemote:async(next,localId)=>{if(localId!==indexRef.current?.activeId)throw Error('Workspace changed during synchronization');put(next);const activeWriter=writer.current;if(!activeWriter||!(await activeWriter.flush()))throw Error('Cloud changes could not be saved locally');}});
  const api=useMemo(()=>({
   cloudSession:()=>cloudRef.current,
+  importBackupCopy:(text,digest,confirmed)=>exclusive(async()=>{
+    if(!loaded.current)return false;
+    const next=await require('./accountStorage.cjs').recoverCopy(AsyncStorage,indexRef.current,text,digest,normalizer.current,confirmed);
+    if(!loaded.current)return false;
+    if(next!==indexRef.current)await saveIndex(next);
+    return true;
+  }),
   createTaskDraft:(projectId,taskId,onChange)=>{
     const localId=indexRef.current?.activeId,scope=cloudRef.current?.getState()?.scope||null;
-    const matches=()=>indexRef.current?.activeId===localId&&currentRef.current?.selectedId===projectId&&require('../cloud/schema.cjs').equal(cloudRef.current?.getState()?.scope||null,scope);
+    const matches=()=>loaded.current&&indexRef.current?.activeId===localId&&currentRef.current?.selectedId===projectId&&require('../cloud/schema.cjs').equal(cloudRef.current?.getState()?.scope||null,scope);
     return require('../screens/tasks/taskDraft.cjs').createTaskDraft({
       storage:AsyncStorage,key:require('../screens/tasks/taskDraft.cjs').draftKey([localId,scope],projectId,taskId),
       getTask:()=>matches()?currentRef.current?.projects.find(p=>p.id===projectId)?.tasks.find(t=>t.id===taskId):null,
@@ -307,7 +319,7 @@ export function StoreProvider({children,onReady,loading}){
  const view=useMemo(()=>ws?diagnosticMonitor.measureWork('selected project projection',()=>bridge.projectView(ws)):null,[ws]);
  const projects=useMemo(()=>ws?ws.projects.map(p=>({id:p.id,name:p.name,release:p.version,tasks:p.tasks.length,current:p.id===ws.selectedId,archived:p.archived})):[],[ws]);
  const workspaceList=useMemo(()=>idx?{activeId:idx.activeId,items:idx.items}:null,[idx]);
- const context=useMemo(()=>({s:view,projects,workspace:ws,workspaceList,workspaceId:idx?.activeId,error:fault,notice,dismissNotice,...api}),[view,projects,ws,workspaceList,idx,fault,notice,dismissNotice,api]);
+ const context=useMemo(()=>({backupJobs,storage:AsyncStorage,s:view,projects,workspace:ws,workspaceList,workspaceId:idx?.activeId,error:fault,notice,dismissNotice,...api}),[view,projects,ws,workspaceList,idx,fault,notice,dismissNotice,api]);
  if(!ready)return loading!==undefined?loading:<View style={{flex:1,alignItems:'center',justifyContent:'center',gap:10}}><BoardMorph size={64}/><T weight="600">Opening your workspace</T><T muted size={13}>Projects and tasks stay on this device.</T></View>;
  if(!ws)return <View style={{flex:1,justifyContent:'center',padding:28,gap:12}}><T weight="600">{loadErrorCode==='workspace-in-use'?'Workspace open in another tab':loadErrorCode==='workspace-coordination-unavailable'?'Browser write coordination unavailable':'Workspace data could not be opened safely'}</T><T>{fault}</T>{!loadErrorCode.startsWith('workspace-')?<T>Return to your last working release. Do not clear application storage.</T>:null}</View>;
  return <ActionsContext.Provider value={api}><StoreContext.Provider value={context}><View style={{flex:1}}>{children}</View></StoreContext.Provider></ActionsContext.Provider>;

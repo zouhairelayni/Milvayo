@@ -53,7 +53,7 @@ export default function SharedWork({active=true,timeOnly=false,localProject=null
       {closeBlocked?<T accessibilityRole="alert" size={13}>Save the draft for review or discard it. You can copy it first.</T>:null}
       <Button label="Done" onPress={requestClose}/>
     </>}>
-      <T muted size={13}>{getSparkAccount().target?.live?'Live test':'Demo emulator'}. Publishing a project requires explicit approval here.</T>
+      <T muted size={13}>{getSparkAccount().target?.live?'Live test':'Demo emulator'}. Local projects stay on this device. Publish explicitly, then edit the shared copy here to sync between devices.</T>
       {Governance?<Governance key={account} uid={account} mode={governanceMode} dismissalGuard={dismissalGuard}/>:<>
       {!timeOnly?<ProjectPublication key={account+':'+localProject?.id} uid={account} project={localProject} selection={snapshot}/>:null}
       <SparkCollaboration key={account} uid={account} dismissalGuard={dismissalGuard} timeOnly={timeOnly} onSnapshot={timeOnly?null:setSnapshot}/>

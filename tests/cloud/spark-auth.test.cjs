@@ -236,6 +236,8 @@ test('Android Credential Manager adapter uses only bound Firebase Auth, rejects 
  const request=c.google();await assert.rejects(c.google(),{code:'auth/account-busy'});
  complete({status:'ok',idToken:'temporary-fixture'});await request;
  const scope=c.captureVerifiedScope();assert.equal(scope.uid,'server-id');
+ const linked=nativeAdapter({signIn:async()=>({status:'ok',idToken:'temporary-fixture'}),clear:async()=>true},{...sdk,linkWithCredential:async(user,cred)=>{assert.equal(user,auth.currentUser);assert.equal(cred.providerId,'google.com');return {user};}});
+ assert.equal((await linked.googleSignIn(auth,scope.assertCurrent,target,auth.currentUser,true)).user,auth.currentUser);assert.equal(exchange,1);
  assert.ok(!JSON.stringify(c.getState()).includes('temporary-fixture'));
  const leaving=c.signOut();assert.throws(scope.assertCurrent);await leaving;assert.equal(clears,1);
  const stale=c.google();notify({uid:'replacement',emailVerified:true});
@@ -315,4 +317,40 @@ test('hosted legacy session rejects every endpoint before authentication or netw
   await assert.rejects(session.connect({host}),/Connection unavailable/);
   assert.equal(session.getState().connected,false);
  }
+});
+
+test('explicit provider connections preserve UID and reject stale requests, collisions and unconfirmed results',async()=>{
+ const user={uid:'owner',email:'a@example.test',emailVerified:true,providerData:[{providerId:'password'}]};
+ const auth={currentUser:user};
+ let observe,age=600,behaviour='good',release;
+ const sdk={onIdTokenChanged(_,fn){observe=fn;return ()=>{};},
+  getIdTokenResult:async u=>({claims:{sub:u.uid,aud:'milvayo',email_verified:true,auth_time:Math.floor(Date.now()/1000)-age}}),
+  EmailAuthProvider:{credential:()=>({})},reauthenticateWithCredential:async()=>{age=0;},
+  reload:async()=>{},getIdToken:async()=>{}};
+ const c=createAccountController({auth,sdk,projectId:'milvayo',googleAvailable:true,appleAvailable:true,
+  async providerAction(id,current,check,link){
+   assert.equal(current,user);assert.ok(link);
+   if(behaviour==='wait')await new Promise(r=>{release=r;});
+   check();
+   if(behaviour==='wrong')return {user:{uid:'other'}};
+   if(behaviour==='missing')return {user};
+   if(behaviour!=='good')throw Object.assign(Error(),{code:behaviour});
+   current.providerData.push({providerId:id});return {user};
+  }});
+ await observe(user);
+ const link=(id='google.com',yes=true,pw)=>c.connectProvider(id,yes,pw);
+ await assert.rejects(link('google.com',false),{code:'auth/operation-not-allowed'});
+ await assert.rejects(link(),{code:'auth/requires-recent-login'});
+ await link('google.com',true,'fixture');
+ await assert.rejects(link(),{code:'auth/provider-already-linked'});
+ for(behaviour of ['auth/credential-already-in-use','auth/popup-closed-by-user','wrong','missing'])
+  await assert.rejects(link('apple.com'),{code:behaviour.startsWith('auth/')?behaviour:'auth/link-unconfirmed'});
+ behaviour='good';await link('apple.com');
+ assert.equal(c.getState().account.uid,'owner');
+ assert.deepEqual(c.getState().methods,['password','google.com','apple.com']);
+ user.providerData.pop();behaviour='wait';
+ const op=link('apple.com');await new Promise(r=>setImmediate(r));
+ await assert.rejects(link('apple.com'),{code:'auth/account-busy'});
+ auth.currentUser=null;await observe(null);release();
+ await assert.rejects(op,{code:'auth/account-changed'});assert.equal(c.getState().account,null);
 });

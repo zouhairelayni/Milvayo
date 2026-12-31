@@ -7,7 +7,7 @@ import { loadBackupLevel, saveBackupLevel } from '../../store/backupLevel';
 const { DEFAULT_LEVEL } = require('../../store/niyav.cjs');
 const {MAX_IMPORT_BYTES,tooBig,parseBackupJson,pickAndroidFileBytes,pickDocumentFileBytes}=require('../../store/importFiles.cjs');
 import { niyavCodec } from '../../store/niyavPrimitives';
-import { backupJobs } from '../../store/backupJobs';
+
 import { Feedback, EmptyState, Bar, Button, Card, Chip, Input, SectionTitle, Segmented, T, downloadBytes, downloadText } from '../../ui/ui';
 import { useStore } from '../../store/store';
 import {Fold,DangerConfirm,Dropdown} from '../../components/inline/CompactTools';
@@ -44,7 +44,7 @@ const kb = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` :
 
 export default function Backup() {
   const { c } = useTheme();
-  const { s, projects, backupText, importProject, restoreWorkspace, createSnapshot, recoverProject, switchProject, workspace, restoreSnapshot, workspaceId } = useStore();
+  const { importBackupCopy, backupJobs, storage, s, projects, backupText, importProject, restoreWorkspace, createSnapshot, recoverProject, switchProject, workspace, restoreSnapshot, workspaceId } = useStore();
   const [notice, setNotice] = useState(null); // { ok, text }
   const [wholeFile,setWholeFile]=useState(null); // selected full-workspace JSON, not yet applied
   const [fmt, setFmt] = useState('json'); // export format: 'json' | 'niyav'
@@ -61,8 +61,8 @@ export default function Backup() {
   useEffect(() => { const unsubscribe = backupJobs.subscribe(setJobState); backupJobs.hydrate(); return unsubscribe; }, []);
   const projectId = projects.some((p) => p.id === pickedId) ? pickedId : s.project.id;
   const chosen = projects.find((p) => p.id === projectId) || s.project;
-  useEffect(() => { let live = true; loadBackupLevel().then((v) => { if (live) setLevel(v); }); return () => { live = false; }; }, []);
-  const pickLevel = (v) => { setLevel(v); saveBackupLevel(v); };
+  useEffect(() => { let live = true; loadBackupLevel(storage).then((v) => { if (live) setLevel(v); }); return () => { live = false; }; }, []);
+  const pickLevel = (v) => { setLevel(v); saveBackupLevel(v,storage); };
   const [locked, setLocked] = useState(null); // { bytes, purpose } protected file waiting for its password
   const [unlockPw, setUnlockPw] = useState('');
   const archived = projects.filter((p) => p.archived);
@@ -85,7 +85,7 @@ export default function Backup() {
     if(Platform.OS==='android')return pickAndroidFileBytes(File);
     return pickDocumentFileBytes(await DocumentPicker.getDocumentAsync({type:'*/*',copyToCacheDirectory:true,multiple:false}),File);
   };
-  const stageWorkspace=(text)=>{if(tooBig(text))throw Error('This backup exceeds the 5 MB import limit. Choose a smaller file.');const payload=parseBackupJson(text);if(payload.format!=='niyarvo.workspace.v1'||payload.workspace?.schemaVersion!==1||!Array.isArray(payload.workspace?.projects)||!payload.workspace.projects.length)throw Error('This is not a complete Milvayo workspace backup. Choose a .json or .niyav workspace backup with at least one project.');setWholeFile({text,name:'Selected workspace',projects:payload.workspace.projects.length})};
+  const stageWorkspace=(text)=>{if(tooBig(text))throw Error('This backup exceeds the 5 MB import limit. Choose a smaller file.');const payload=parseBackupJson(text);if(payload.format!=='niyarvo.workspace.v1'||payload.workspace?.schemaVersion!==1||!Array.isArray(payload.workspace?.projects)||!payload.workspace.projects.length)throw Error('This is not a complete Milvayo workspace backup. Choose a .json or .niyav workspace backup with at least one project.');setWholeFile({text,digest:require('js-sha256').sha256(text),name:'Selected workspace',projects:payload.workspace.projects.length})};
   const route=(text,purpose)=>{if(purpose==='project')runImport(text);else stageWorkspace(text)};
   // .json, gzip .niyav and protected .niyav all arrive here as bytes. A protected file waits for its password.
   const readPicked=async(purpose)=>{
@@ -253,7 +253,12 @@ export default function Backup() {
       <Fold title="Full workspace recovery" subtitle="Restores projects, programs, portfolios and local history together. Explicit confirmation required.">
         <T size={12} muted>Choose a complete Milvayo workspace backup (.json or .niyav). A recovery snapshot is created before replacement. To add projects without replacing this workspace, use Import project above.</T>
         <Button label="Choose workspace file" icon="upload" small variant="secondary" onPress={chooseWorkspace} disabled={!!busy || !!jobState.running}/>
-        {wholeFile?<View style={{gap:8}}><T size={12} muted>{wholeFile.projects} project(s) in selected workspace. This replaces current workspace data after confirmation.</T><DangerConfirm label="Restore entire workspace" onConfirm={()=>{const r=restoreWorkspace(wholeFile.text);say(r.ok,r.ok?'Whole workspace restored; prior snapshot retained.':r.error);if(r.ok)setWholeFile(null)}}/><Button label="Cancel selection" small variant="ghost" onPress={()=>setWholeFile(null)}/></View>:null}
+        {wholeFile?<View style={{gap:8}}><T size={12} muted>{wholeFile.projects} project(s) in selected workspace. Import a separate copy only if you own this backup. Restoring instead replaces current workspace data.</T>
+          <DangerConfirm label="I own this backup · Import a separate copy" onConfirm={async()=>{
+            if(await importBackupCopy(wholeFile.text,wholeFile.digest,true)){
+              say(true,'Backup verified. Open the copy in Workspaces.');setWholeFile(null);
+            }
+          }}/><DangerConfirm label="Restore entire workspace" onConfirm={()=>{const r=restoreWorkspace(wholeFile.text);say(r.ok,r.ok?'Whole workspace restored; prior snapshot retained.':r.error);if(r.ok)setWholeFile(null)}}/><Button label="Cancel selection" small variant="ghost" onPress={()=>setWholeFile(null)}/></View>:null}
         <Button label="Create recovery snapshot" small variant="secondary" onPress={()=>{if(createSnapshot())say(true,'Local recovery snapshot created')}}/>
       </Fold>
       <Fold title="Recovery snapshots" subtitle={`${(workspace.backups||[]).length} saved recovery points`}>

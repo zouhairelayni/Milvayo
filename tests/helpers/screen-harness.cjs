@@ -15,7 +15,7 @@ function screenHarness(file, store, extra = {}) {
   const headers = {};
   let cursor = 0;
   const hooks = {
-    memo: fn => fn,
+    memo: fn => fn, createContext: () => ({Provider:'ContextProvider'}),
     Children: require('react').Children, Fragment: require('react').Fragment, isValidElement: require('react').isValidElement,
     useCallback: fn => fn, useDeferredValue: value => value,
     useId() { return hooks.useRef('chart-id-' + cursor).current; },

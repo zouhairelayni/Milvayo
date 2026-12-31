@@ -49,6 +49,7 @@ export function getSparkAccount(activate=false){
     const target=emulator||(env.live==='true'?require('../spark/target.cjs').bindLive(app,env):null);
     return client={target,controller:createAccountController({auth,sdk,projectId:config.options.projectId,
       googleAvailable:googleAvailable&&(!nativeGoogle||target?.live===true),
+      providerAction:(id,user,check,link)=>(id==='google.com'?googleSignIn:appleSignIn)(auth,check,target,user,link),
       reauthenticateGoogle:(user,check)=>googleSignIn(auth,check,target,user),
       googleSignIn:(current,assertGuest)=>googleSignIn(current,assertGuest,target),
       clearGoogleState:nativeGoogle&&target?.live?clearGoogleState:undefined,

@@ -375,3 +375,7 @@ Pricing/quotas may change. The roadmap is a proposed architecture and developmen
 ## C10 F10–F11
 
 Centered account screens, inset password controls and provider marks. Enabled the missing Play Integrity API in milvayo. See the C10 ledger for owner Web acceptance and remaining device gates. Firestore stays closed.
+
+## C10 F12–F14
+
+Account-scoped local workspaces, separate recovery copies and explicit provider linking extend the authenticated client. Supported shared records use the existing explicit project workflow and durable queue. Local projects remain private. The owner confirmed F10 registration and F11 design. Genuine attestation, provider linking, physical two-account isolation and controlled synchronization remain release gates. See the C10 ledger before enabling any cohort.

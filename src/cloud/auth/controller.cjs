@@ -8,7 +8,7 @@ function scopeKey(projectId, uid) {
   if (!projectId || !uid || typeof projectId !== 'string' || typeof uid !== 'string') throw Error('Account scope required');
   return 'milvayo-spark-account-v1:' + encodeURIComponent(projectId) + ':' + encodeURIComponent(uid);
 }
-function createAccountController({auth, sdk, reauthenticateGoogle, googleSignIn, googleAvailable, clearGoogleState, appleSignIn, appleAvailable = false, projectId}) {
+function createAccountController({auth, sdk, providerAction, reauthenticateGoogle, googleSignIn, googleAvailable, clearGoogleState, appleSignIn, appleAvailable = false, projectId}) {
   let state = { status: 'restoring', account: null, busy: false, googleAvailable, appleAvailable, projectId };
   let generation = 0, activeUid = null, restoring = true, closed = false;
   const listeners = new Set();
@@ -48,7 +48,7 @@ function createAccountController({auth, sdk, reauthenticateGoogle, googleSignIn,
     const providers=user?.providerData||[];
     const canAddPassword=!!account?.verified && !!account.email &&
       providers.some(p=>p.providerId==='google.com')&&!providers.some(p=>p.providerId==='password');
-    publish({account,canAddPassword,offerPassword:canAddPassword&&skippedUid!==account?.uid,status:account ? (account.verified ? 'verified' : 'unverified') : 'guest'});
+    publish({account,methods:providers.map(p=>p.providerId),canAddPassword,offerPassword:canAddPassword&&skippedUid!==account?.uid,status:account ? (account.verified ? 'verified' : 'unverified') : 'guest'});
   };
   const stop = sdk.onIdTokenChanged(auth, observe, () => {
     invalidate();
@@ -130,6 +130,40 @@ function createAccountController({auth, sdk, reauthenticateGoogle, googleSignIn,
       skippedUid=user.uid;
       publish({offerPassword:false});
     },
+    connectProvider(id,consent,currentPassword){return run(async()=>{
+      const user=requireUser(),epoch=generation,uid=user.uid;
+      const check=()=>{
+        if(closed||generation!==epoch||auth.currentUser!==user||user.uid!==uid||
+          state.status!=='verified'||!user.emailVerified)throw error('auth/account-changed','Sign in again');
+      };
+      const has=method=>user.providerData?.some(p=>p.providerId===method);
+      check();
+      if(consent!==true||!providerAction||!(id==='google.com'?googleAvailable:id==='apple.com'&&appleAvailable))
+        throw error('auth/operation-not-allowed','Unavailable');
+      if(has(id))throw error('auth/provider-already-linked','Already linked');
+      const recent=async()=>{
+        const {claims}=await sdk.getIdTokenResult(user);
+        check();
+        const age=Date.now()/1000-claims.auth_time;
+        return claims.sub===uid&&claims.aud===projectId&&claims.email_verified===true&&age>=0&&age<300;
+      };
+      if(!await recent()){
+        const method=googleAvailable&&has('google.com')?'google.com':appleAvailable&&has('apple.com')?'apple.com':null;
+        if(method)await providerAction(method,user,check,false);
+        else if(has('password')&&currentPassword)await sdk.reauthenticateWithCredential(user,sdk.EmailAuthProvider.credential(user.email,currentPassword));
+        else throw error('auth/requires-recent-login','Sign in again');
+        check();
+        if(!await recent())throw error('auth/requires-recent-login','Sign in again');
+      }
+      check();
+      const result=await providerAction(id,user,check,true);
+      check();
+      if(result?.user?.uid!==uid)throw error('auth/link-unconfirmed','Check account');
+      await sdk.reload(user);check();
+      await sdk.getIdToken(user,true);check();
+      if(!has(id))throw error('auth/link-unconfirmed','Check account');
+      await observe(user);check();
+    });},
     addPassword(password){return run(async()=>{
       const user=requireUser(),epoch=generation,uid=user.uid,email=user.email;
       const check=()=>{
