@@ -1,6 +1,6 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["expo.modules.milvayoappcheck.MilvayoAppCheckModule"]
+    "modules": ["expo.modules.milvayoappcheck.MilvayoAppCheckModule", "expo.modules.milvayoappcheck.MilvayoGoogleModule"]
   }
 }

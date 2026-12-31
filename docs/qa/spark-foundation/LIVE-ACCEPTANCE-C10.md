@@ -1,0 +1,94 @@
+# C10 controlled testing · deployment blocked
+
+C9 was published as `94a868275416269a85058c8abadb7628b270846b` on work. Nine approved paths matched the evidence and staged inventories. Both patch directions, the three ZIPs, budget digest and 17 predecessors plus both C8 commits were checked. The independent retention change belongs only to C10. No C10 commit, dispatch or deployment has been approved.
+
+## Read-only inventory and stop conditions
+
+30 December 2026 UTC. Explicit milvayo selector, Firebase CLI 15.38.1 and read-only management APIs. Billing false, one database, default Standard us-east1 free tier. One active Web app and one active Android app, package com.milvayo.projects. Email, Google and Apple enabled. Default firebaseapp.com and web.app project domains authorized. OAuth provider redirect configuration and consent remain unverified. Firestore and Auth App Check unenforced. Provider configuration resources returned. The Android certificate listing returned no registered pin. Play Integrity reported NO_INTEGRITY as the minimum device recognition level. Review the signing certificate and required off-Play device integrity policy with the owner before any settings change. Genuine attestation untested.
+
+Active Rules release cloud.firestore points to ruleset `3c5e543e-6644-402f-9433-b5fe3bd51192`, source SHA-256 `00536aa690ed942bc99102294dd415ebb22cdb38fcd699eac3abe300514678fc`. One ready index, 24 field overrides. The default Hosting release list returned zero entries. No rollback version was established. Restricted snapshots and checksums are outside Git in the operator's private home under .local/share/milvayo. Recheck before any live action. The old Rules permit verified accounts to create projects. Do not restore them blindly or enroll under them without prior containment review. No user records were inspected.
+
+## Local profile and tests
+
+Auth-only remains separate. Explicit live opt-in validates the exact project, registered Web app, default auth domain, proposed HTTPS invitation base and key syntax. Actual key ownership still requires operator verification. Hosted guest entry waits for deliberate activation. Firestore requires the bound app and account scope. Hosted discovery is by approved project ID to avoid unconstrained listing. Enter the agreed ID before creating a protocol-1 record. The supported editable copy retains its original ID. No private cohort IDs belong in a bundle. Keep protocol 3 demo-only.
+
+The overlay generator pins the canonical Rules digest and guards all 50 positive allows. It accepts two exact users and two projects for at most 24 hours. It emits no deployed configuration. Synthetic emulator fixtures verified authorized creation, viewer access, cross-cohort, unverified and signed-out denials, wrong project, forged role, atomic refusal, server expiry and emergency denial. Additional isolated fixtures reused the live-linked frame and sprint subtests. Some denied requests emitted expression-limit diagnostics. Successful positive controls do not establish all denial reasons. Rerun with the exact private overlay before approving deployment. Existing canonical suites cover lifecycle, invalid publication and protocol-3 restrictions separately.
+
+The unchanged invalid-config budget now also exercises mixed live config, mismatched target and attempted compact publication through the SDK meter. Focused Node tests passed 186 with 14 environment skips. Initial source assertion expected a literal demo comparison. Replaced it with a behavioral rejection of both unbound milvayo and unrelated accounts and checked the target-aware launcher. No cost definitions changed.
+
+Offline Expo compatibility, 732 syntax checks, workflow YAML and shell syntax passed. Demo, default and deliberately incomplete opt-in profiles exported Web and Android JS. Chromium guest Tasks, Canvas and offline reload passed, including demo worker replacement and cleanup. No usable live key was used in those exports. The demo bundle contains hosted validation literals. No claim of live artifact or packaged bytecode verification. The separate retention edit preserves verification evidence for 30 days and APK for one day. The manual live workflow requires work, no demo, both approved public key variables and HTTPS. Repository variables were not found in the listing. Signing secrets remain untouched.
+
+## Consolidated approval packet · incomplete, do not execute
+
+1. Independent C10 source review and publication approval are required first. Check free Actions allowance, key bindings, Web site key, authorized invite destination and provider settings. Obtain a matching signed build and Web export, verify SHA, ABI, package/version, Hermes magic, TLS policy and certificate against the C10 specification. Never dispatch from C9 for this purpose.
+2. Owner must confirm no existing real users or data would be affected and provide current aggregate headroom for Firestore, Auth/email, Hosting and attestation. No tenant emptiness inference from management metadata. If synthetic accounts do not exist, request separately authorized containment and enrollment only. Emergency deny-all SHA-256 `0ac74054628e6fd0739dab385c6745cd905eb242c371723bb09a5e00acf9b8d0` passed emulator read/write denial. No containment is authorized.
+3. Bind private aliases A/B to two verified synthetic accounts and reserve only two random IDs for one protocol-1 project and one supported editable copy. Agree on UTC expiry. Generate exact overlay, verify SHA and controls and review non-destructive index delta. No overlay hash or deployment command is approved yet. Use the explicit selectors and rollback procedure in the C10 contract only after exact approval. No Hosting unless approved separately with rollback.
+4. Proposed ceilings are 200 conservative reads including Rules, listener, retries and rejection overhead, 40 attempted writes including at most 40 committed writes, zero deletes, 1 MiB estimated database transfer and 50 MiB Hosting. Require 20% headroom. Two accounts, one verification each and one reset total. OAuth consent and provider changes require express scope. Stop before a limit or unknown usage. See [Firestore quotas](https://firebase.google.com/docs/firestore/quotas), [pricing](https://firebase.google.com/docs/firestore/pricing) and [Hosting usage](https://firebase.google.com/docs/hosting/usage-quotas-pricing). These limits are proposals, not measured production consumption.
+5. On uncertainty stop clients, close listeners and preserve journals. Expiry applies to newly evaluated requests. Execute only specifically authorized containment, recheck released source and billing, never delete historical data. No public release. The [ledger](C10-LEDGER.md) remains open.
+
+## Final local freeze · 31 December 2026
+
+The first full application run reported six missing auth-client mocks in the guest harnesses. Added guest capability to both harnesses, retained assertions and passed all ten affected file tests. A subsequent overlapping emulator hub attempt blocked the cloud gates. The following fresh sequential run supersedes those attempts.
+
+| Gate | Pass | Fail | Skip |
+|---|---:|---:|---:|
+| Application | 1,520 | 0 | 30 |
+| Legacy emulator | 568 | 0 | 14 |
+| Spark emulator | 27 | 0 | 0 |
+
+Suites overlap. Skips are emulator guards. All 301 budgets passed, with 490 offline and 2,251 emulator samples. Recounted logs, sample maxima and latency percentiles and matched both inventories in all three ZIPs. SDK reads/writes/deletes peaked at 1/1/0 for typed edits and governance record edits, 1/0/0 for typed replay, 4/4/0 for live-linked frames and 2/2/0 for sprint start. Paused and invalid-profile intervals stayed at 0/0/0. Peak one listener. Listener delivery, Rules dependencies and billed usage are distinct.
+
+The review archive qa-evidence/functional/C10-local.zip includes raw reports and cumulative patches. In a scratch copy at C9 check then apply C10-forward.patch. Reverse the exact candidate using C10-reverse.patch. The separate first/ patch pair covers the two guest harness corrections. Do not discard other working changes. Reversing all C10 changes also reverses the separately reviewed retention edit. Keep the independent edit if reverting only client changes. The verbatim owner specification has one pre-existing trailing space on line 101. Other changed files passed whitespace and credential checks.
+
+| Item | SHA-256 |
+|---|---|
+| Primary | `fe010d37856723f900e92cf113a1cb8fe5d0dc6e10a80250ae15c85277e69063` |
+| Expanded | `384b22489c19304fc62fd1e8bb7837796c796ff771fc3fb06a0a8b88c1704185` |
+| Budget | `273fed3366d1d2d307f1603e181ecabef846c06a551fcb56026a5217d021500b` |
+| Rules | `3e17a99082d0623f873b962fbc0a04c5539ec2da36c530b3cefd5eaa32dceba6` |
+| Indexes | `b6c078372e185eaadd53c5dc2309e5df8bf09aa60384a71d3ae5a7bff4848815` |
+| qa-evidence/functional/2026-12-31T00-07-00-929Z-21019-5fb71e.zip | `17d8a6febe992e735a2fb0745ecbf85a3761adaa1aaccc352a5308b79211faf3` |
+| qa-evidence/operation-cost/2026-12-30T23-56-59-203Z-15454-75b232.zip | `c428d687e885855f123f19ace6b382ef5b55ebcd275ec3026e94e9cac9ed7528` |
+| qa-evidence/operation-cost/2026-12-31T00-22-40-625Z-27039-4643dd.zip | `f36ff39d056f00bfd704b4d5f050c17754ebaab47f8bf00cfacfc017b5e21967` |
+
+## Corrected C10 · F01–F04 · 31 December 2026
+
+The earlier freeze above remains historical evidence. The owner addendum makes signed Android Google authentication mandatory. Native Apple and iOS acceptance are outside C10. Local tests use synthetic identities. This candidate remains uncommitted.
+
+**Discovery and Rules.** The bound target drives the ID field. Invalid IDs fail before creating Firestore references. Both pickers retain the returned record, clear stale results and keep cursor paging in demo mode. Governance still filters on editVersion 1. Directory cost samples alternate demo and named queries using the same metered emulator SDK. The named-query helper binds a synthetic target and redirects the collection to an authenticated emulator connection. The generated overlay also runs the original linked-frame and sprint test bodies, including direct malicious writes. The emergency fixture denies reads and writes. Rules and indexes are unchanged. Some rejected emulator writes log evaluation limits. All authorized controls must succeed independently. Emulator refusal alone cannot establish production safety.
+
+**Accounts.** Android and Web reuse the named Firebase Auth app, existing persistence and controller. Android uses AndroidX Credentials and the Play Services adapter 1.5.0 with googleid 1.1.1. The local Expo module uses the current activity, a fresh random nonce and only the ID-token credential type. The Web audience was matched to the configured Google provider and the registered Android app. Firebase validates the credential. The controller checks the current user, token subject, audience and verified claim. Only explicit verification forces token refresh. Logout invalidates scopes first and attempts Credential Manager state clearing. No provider auto-link, Firestore profile, new journal or discovery on authentication. Expo Go lacks the module. Provider UI tests use doubles. The Auth emulator covers email, simulated Google and simulated Apple. No real provider flow or email delivery was exercised.
+
+**Review standard.** The Unslop review by Damir Sokolovsky (CC BY 4.0) retained spacing, neutral colors and icons. Copy now distinguishes sign-in, verification and local access. Existing type, layout, input details, visuals and motion stay intact. The workspace remains precise, calm and task-focused with the existing workbench layout and selected accent.
+
+### Read-only preflight refresh and owner approval packet
+
+The exact milvayo project still reports billing disabled, Standard free us-east1, one ready index and 24 overrides. The active Rules identity and SHA match the previous inventory. Active Firebase apps are Web 1:743625866918:web:7cb9defb6c2a3106aa3e67 and Android 1:743625866918:android:269eb55839d83095aa3e67 for com.milvayo.projects. Email/password, Google and Apple are enabled. Authorized domains are localhost, milvayo.firebaseapp.com and milvayo.web.app. The SHA-256 of the verified public Web OAuth ID is 9ab4788d2249ea0ec85cc76dfa41360586287e438997333266e196e050988793. Firebase Android configuration lists zero Android OAuth clients and the certificate endpoint returned no pins.
+
+The historical signed APK from GitHub Actions run 50097089398 passed checksum and apksigner verification. APK SHA-256 5db1230bf9130175d84c2d1cdf9b87d426c6c43e19286407d67caeafd5888133. Certificate SHA-1 834d081437adba0f17738ecf8c6e06b208255526 and SHA-256 23f819ea5ceaee57d1c2274099386ce2fc3531b05eeafea6cab5ea996edbb0f4. This is historical identity evidence only.
+
+1. First review the source and authorize publication separately. Confirm free CI availability and public Firebase key bindings before dispatch. Match the resulting artifact to the reviewed commit and both original certificate hashes. Verify actual Hermes, modules, ARM64 ABI, package, version and merged network security.
+2. After that build, separately authorize registering those exact SHA-1 and SHA-256 pins for that Android app and provisioning or confirming its Google Android OAuth package/SHA-1 binding. Re-fetch the Android configuration. Confirm consent screen test users, authorized origins and https://milvayo.firebaseapp.com/__/auth/handler for Web Google and Apple. Consent and redirects remain unverified. No provider activation requested.
+3. Confirm reCAPTCHA Enterprise key and site binding, Play Integrity certificate and off-Play policy. Play Integrity reports NO_INTEGRITY minimum. Auth and Firestore enforcement remain off. No setting changes authorized. Reconcile current usage and headroom in the owner console before testing. The earlier budget estimates do not establish available quota.
+4. Confirm absence of unrelated traffic and approve safe deny-all containment before enrollment. Verify synthetic authentication, attestation and guest/unauthorized denial first. Then request a separate hashed, UID/project-bound, expiring collaboration approval using the earlier quota packet. Stop at any unexpected access or uncertainty and restore approved safe containment. Do not revert to the permissive historical release automatically.
+
+### Final F01–F04 frozen-source verification
+
+MTEST passed 1,531 application, 572 legacy emulator and 32 Spark emulator tests with zero failures. The application run skipped 33 emulator-gated cases. The legacy run skipped 17 cases. The Spark run skipped none. The focused suite passed 197 tests with 17 emulator-gated skips. Counts overlap across suites.
+
+Offline MOCTEST passed 490 samples. Emulator MOCTEST repeated the offline coverage and passed 2,251 emulator samples. All 301 budget definitions and metadata match C9 byte-for-byte. Invalid IDs, invalid profile, paused sync and Auth-only flows measured zero Firestore reads, writes and deletes. Named directory lookup measured one SDK query returning one project document, with no writes or deletes. Typed edit, exact replay, linked Canvas frame and sprint transitions measured 1/1/0, 1/0/0, 4/4/0 and 2/2/0 SDK reads/writes/deletes respectively. Peak active listeners was one. The Auth doubles measured three calls for signup with profile and verification delivery, two for explicit reload and token refresh, and one each for login, logout and reset. These counts do not establish billed operations, Rules dependencies or live quota headroom.
+
+Expo dependency validation used the local offline metadata. All 734 syntax checks passed. Web and Android JavaScript exports, Expo module resolution, workflow parsing, headless guest Tasks and Canvas, offline reload, worker replacement and cache cleanup passed. Termux lacked the SDK and Gradle toolchain for Android native compilation. Matching signed APK, packaged Hermes, interactive Android, Web/PWA installation, real email and provider sign-in, App Check attestation and live collaboration remain **Not run**.
+
+| Frozen evidence | SHA-256 |
+|---|---|
+| Primary source inventory | `8755a81ccb1df656764dd9ad98c3463bfeff8f4edf68dd856825b9cb187ce736` |
+| Expanded source inventory | `0ed69c1e037c7be9e1b20a2688da7bc2dc1d2423a83e48254367c990947c04c7` |
+| budgetHash | `273fed3366d1d2d307f1603e181ecabef846c06a551fcb56026a5217d021500b` |
+| rules | `3e17a99082d0623f873b962fbc0a04c5539ec2da36c530b3cefd5eaa32dceba6` |
+| indexes | `b6c078372e185eaadd53c5dc2309e5df8bf09aa60384a71d3ae5a7bff4848815` |
+| qa-evidence/functional/2026-12-31T01-41-04-869Z-22357-97d576.zip | `23cb2fce30671f487c7e4f81bb5e4425236bad62cdfe3cfae294ce0155c4ef2f` |
+| qa-evidence/operation-cost/2026-12-31T01-32-52-378Z-20093-0f693f.zip | `b8674ed574a3915d638db391c2de342b054a68a318dd5708f4dead6634d80ef3` |
+| qa-evidence/operation-cost/2026-12-31T01-57-58-084Z-28570-73b060.zip | `e3f5bcf342ded2fc3178376a25f8ed411694e00e6675d643a95fa19c7711d304` |
+
+Both source inventories match each raw archive. The verifier independently checked archive integrity, suite counts, cost sample maxima and latency percentiles. The source archive contains the complete project tree. The QA archive includes all three raw runs, inventories, checksums and the cumulative C9 and incremental C10 patch pairs. Scratch reconstruction verified both directions against the original trees. Use the matching reverse patch only on its exact candidate and preserve independent local edits. C9 and its rollback ancestors remain intact. The verbatim owner specification retains its historical trailing space. All other changed paths passed whitespace and credential checks.

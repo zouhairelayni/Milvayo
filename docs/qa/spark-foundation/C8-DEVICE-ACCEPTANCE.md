@@ -50,3 +50,7 @@ Headless Chromium passed guest onboarding, Tasks, Canvas, service worker control
 ebf9d68026b60f667ad5f8de54da78817241ae7633e7879a1ad3847dc42da29e  android/_expo/static/js/android/AppEntry-a0cf4e344cd3456f45e1f5d558ab2168.js
 496093e7bbad7d8d613e69d439835b30e0ad2e714c4906460695d915f30cade0  web/service-worker.js
 ```
+
+### C10 follow-up
+
+D01–D12 remain Not run on the matching signed and hosted candidate. D13 remains deferred for platform disposition. See [C10 ledger](C10-LEDGER.md).

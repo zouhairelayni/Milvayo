@@ -5,8 +5,8 @@ import {getSparkAccount} from '../../cloud/auth/client';
 import SparkCollaboration from './SparkCollaboration';
 import ProjectPublication from './ProjectPublication';
 
-// Only a verified emulator account can mount a shared editor. No Firestore
-// call or listener is made by this launcher on local, guest or live screens.
+// Only a verified shared account can mount a shared editor. No Firestore
+// call or listener is made by this launcher on local or guest screens.
 export default function SharedWork({active=true,timeOnly=false,localProject=null,governanceMode=null}) {
   const [account,setAccount]=useState(null);
   const [open,setOpen]=useState(false);
@@ -14,10 +14,13 @@ export default function SharedWork({active=true,timeOnly=false,localProject=null
   const [closeBlocked,setCloseBlocked]=useState(false);
   const dismissalGuard=useRef(null);
   const lastUid=useRef(null);
-  useEffect(()=>{
+  const [activation,wake]=useState(0);
+ useEffect(()=>{
     if(!active){dismissalGuard.current=null;setCloseBlocked(false);setOpen(false);setAccount(null);return;}
-    const client=getSparkAccount();
-    if(!client?.emulator||!client.controller){setAccount(null);return;}
+
+  const client=getSparkAccount();
+  if(client?.inactive)return client.subscribe(()=>wake(n=>n+1));
+    if(!(client?.target||client?.emulator)||!client.controller){setAccount(null);return;}
     const update=state=>{
       const uid=state.status==='verified'&&!state.busy?state.account?.uid:null;
       if(lastUid.current!==uid||!uid){
@@ -29,7 +32,7 @@ export default function SharedWork({active=true,timeOnly=false,localProject=null
     const stop=client.controller.subscribe(update);
     update(client.controller.getState());
     return stop;
-  },[active]);
+  },[active,activation]);
   function requestClose() {
     if(lastUid.current!==account)return;
     const guard=dismissalGuard.current;
@@ -50,7 +53,7 @@ export default function SharedWork({active=true,timeOnly=false,localProject=null
       {closeBlocked?<T accessibilityRole="alert" size={13}>Save the draft for review or discard it. You can copy it first.</T>:null}
       <Button label="Done" onPress={requestClose}/>
     </>}>
-      <T muted size={13}>Demo emulator only. Publishing a project requires explicit approval here.</T>
+      <T muted size={13}>{getSparkAccount().target?.live?'Live test':'Demo emulator'}. Publishing a project requires explicit approval here.</T>
       {Governance?<Governance key={account} uid={account} mode={governanceMode} dismissalGuard={dismissalGuard}/>:<>
       {!timeOnly?<ProjectPublication key={account+':'+localProject?.id} uid={account} project={localProject} selection={snapshot}/>:null}
       <SparkCollaboration key={account} uid={account} dismissalGuard={dismissalGuard} timeOnly={timeOnly} onSnapshot={timeOnly?null:setSnapshot}/>

@@ -1,3 +1,8 @@
+
+## C10 controlled test candidate · 31 December 2026
+
+C9 closed on work at 94a868275416269a85058c8abadb7628b270846b. C10 F01–F04 add scoped hosted project lookup, restricted Rules verification, Firebase-verified account state and Android Credential Manager Google sign-in. MTEST passed 1,531 application, 572 legacy emulator and 32 Spark emulator tests with zero failures. All 301 cost budgets passed unchanged. Source approval, Android native compilation, signed Android and Hermes verification, live containment, hosted authentication, usage verification and device acceptance remain open. See [C10 QA](../qa/spark-foundation/LIVE-ACCEPTANCE-C10.md).
+
 ## Unreleased — C9 legacy client cleanup
 
 - Removed unused Firestore, Storage and Functions SDK setup from the legacy emulator client. Kept authenticated HTTP, presence, recovery and all 73 dispatcher contracts. No data conversion or package changes.

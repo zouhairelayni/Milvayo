@@ -1,6 +1,7 @@
 // /src/cloud/auth/config.cjs
 'use strict';
 function resolveConfig(env) {
+  require('../spark/target.cjs').validateLive(env);
   const projectId = (env.projectId || '').trim();
   if (!projectId) return null;
   if (projectId === 'demo-milvayo-spark') {
@@ -17,4 +18,6 @@ function resolveConfig(env) {
   if (env.authDomain !== projectId + '.firebaseapp.com') throw Error('Use the dedicated Milvayo Firebase Auth domain');
   return { options: { projectId, apiKey: env.apiKey, appId: env.appId, authDomain: env.authDomain }, emulatorUrl: null };
 }
-module.exports = { resolveConfig };
+// Public OAuth audience matched against both Google provider and Android app configuration.
+const googleWebClientId = '743625866918-4g5360cdup0ch73k6vdm76u2rcqchssh.apps.googleusercontent.com';
+module.exports = { resolveConfig, googleWebClientId };

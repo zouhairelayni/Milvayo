@@ -426,3 +426,52 @@ test('a scalar PMI field on another page is verified before offering restoration
     assert.equal(control(description(),'Restore field').props.disabled,false);
   }finally{await h.close();}
 });
+
+for(const mode of ['projects','delivery','discussion'])test(mode+' bounds hosted discovery to the entered ID and filters immutable results',async()=>{
+ const calls=[];
+ const screen=governanceScreen({mode,api:{live:true,listProjects:async options=>{
+  calls.push({...options});
+  return {rows:[{id:'projectA',name:'Editable',editVersion:1,role:'manager',lifecycle:{epoch:2}},
+   {id:'legacy',name:'Immutable'}],nextCursor:'projectA'};
+ }}});
+ const enter=value=>nodes(screen.render()).find(n=>n.props.accessibilityLabel==='Approved project ID').props.onChangeText(value);
+ const load=()=>screen.press('Load editable shared projects');
+ try{
+  await load();enter('bad/id');await load();assert.deepEqual(calls,[]);
+  enter(' projectA ');await load();
+  assert.deepEqual(calls,[{namedId:'projectA'}]);
+  assert.equal(screen.controls('Editable').length,1);
+  assert.equal(screen.controls('Immutable').length,0);
+  assert.equal(screen.controls('More shared projects').length,0);
+  enter('projectB');assert.equal(screen.controls('Editable').length,0);
+ }finally{screen.close();}
+});
+test('demo governance still continues discovery after the previous cursor',async()=>{
+ const calls=[];
+ const screen=governanceScreen({mode:'projects',api:{listProjects:async options=>{
+  calls.push({...options});return {rows:[],nextCursor:'last'};
+ }}});
+ try{
+  await screen.press('Load editable shared projects');
+  await screen.press('More shared projects');
+  assert.deepEqual(calls,[{after:null},{after:'last'}]);
+ }finally{screen.close();}
+});
+test('hosted account changes close the governance picker before another account opens it',()=>{
+ const {screenHarness}=require('../helpers/screen-harness.cjs');
+ let notify;
+ const controller={getState:()=>({status:'verified',account:{uid:'alice'}}),subscribe(fn){notify=fn;return ()=>{};}};
+ const h=screenHarness('src/screens/workspace/SharedWork.js',{}, {mocks:{
+  '../../cloud/auth/client':{getSparkAccount:()=>({target:{live:true},controller})},
+  './SparkCollaboration':'SparkCollaboration','./ProjectPublication':'ProjectPublication',
+  './SharedGovernance':{default:'Governance'}
+ }});
+ const render=()=>h.render('default',{governanceMode:'projects'});
+ const picker=()=>nodes(render()).find(n=>n.type==='Governance');
+ render();control(render(),'Shared governance').props.onPress();
+ assert.equal(picker().props.uid,'alice');
+ notify({status:'verified',account:{uid:'bob'}});
+ assert.ok(!picker());
+ control(render(),'Shared governance').props.onPress();
+ assert.equal(picker().props.uid,'bob');
+});

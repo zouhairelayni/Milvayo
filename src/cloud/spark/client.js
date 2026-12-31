@@ -11,21 +11,23 @@ const {planPublication}=require('./publicationModel.cjs');
 const {createPublication}=require('./publication.cjs');
 const {prepareInvitation,invitationFromLink,invitationLink}=require('./invitations.cjs');
 
-let db;
-function getDemoFirestore(emulator) {
+const databases=new WeakMap();
+function getTargetFirestore(target) {
+  let db=databases.get(target.app);
   if(!db) {
-    db=sdk.getFirestore(emulator.app);
-    sdk.connectFirestoreEmulator(db, emulator.host, 8189);
+    db=sdk.getFirestore(target.app);
+    if(!target.live)sdk.connectFirestoreEmulator(db, target.host, 8189);
+    databases.set(target.app,db);
   }
   return db;
 }
 export function openSparkCollaboration(expectedUid) {
-  const {controller, emulator}=getSparkAccount();
-  if(!emulator || !controller) throw Error('Spark collaboration requires the Milvayo demo emulator');
+  const {controller, target}=getSparkAccount();
+  if(!target || !controller) throw Error('Spark collaboration requires a verified shared account');
   const scope=controller.captureVerifiedScope();
   if(expectedUid!==undefined && scope.uid!==expectedUid) throw Object.assign(Error('Account changed'),{code:'auth/account-changed'});
-  const firestore=getDemoFirestore(emulator);
-  const pilot=createSparkPilot({db:firestore,sdk,uid:scope.uid,projectId:scope.projectId});
+  const firestore=getTargetFirestore(target);
+  const pilot=createSparkPilot({target,db:firestore,sdk,uid:scope.uid,projectId:scope.projectId});
   const bind=operation=>async(...args)=>{
     scope.assertCurrent();
     const result=await operation(...args);
@@ -33,6 +35,7 @@ export function openSparkCollaboration(expectedUid) {
     return result;
   };
   return {
+    live:target.live===true,
     createProject:bind(pilot.createProject),
     listProjects:bind(pilot.listProjects),
     openProject:bind(pilot.openProject),
@@ -48,7 +51,7 @@ export function openSparkCollaboration(expectedUid) {
     },
     openTaskSync:async (pid,editVersion)=>{
       scope.assertCurrent();
-      const session=await openTaskSync({controller,db:firestore,sdk,storage:AsyncStorage,projectId:pid,acquireWriter:acquireLocalWriter,editVersion});
+      const session=await openTaskSync({target,controller,db:firestore,sdk,storage:AsyncStorage,projectId:pid,acquireWriter:acquireLocalWriter,editVersion});
       try{scope.assertCurrent();return session;}
       catch(error){await session.close();throw error;}
     },
@@ -65,11 +68,11 @@ export function openSparkMigrationStage(id) {
 }
 
 export function openSparkPublication(expectedUid) {
-  const {controller,emulator}=getSparkAccount();
-  if(!controller||!emulator) throw Error('Shared publication requires the Spark demo emulators');
+  const {controller,target}=getSparkAccount();
+  if(!controller||!target) throw Error('Shared publication requires a verified shared account');
   const scope=controller.captureVerifiedScope();
   if(scope.uid!==expectedUid) throw Error('Account changed');
-  return createPublication({db:getDemoFirestore(emulator),sdk,scope});
+  return createPublication({target,db:getTargetFirestore(target),sdk,scope});
 }
 
 export function inspectSparkPublication(project) {
@@ -79,11 +82,11 @@ export function inspectSparkPublication(project) {
 const {openPublicationSession}=require('./publicationStage.cjs');
 
 export async function prepareSparkPublication(project, expectedUid, {resume=false,recovery,archive,editable=false}={}) {
-  const {controller,emulator}=getSparkAccount();
-  if(!controller||!emulator) throw Error('Shared publication requires the Spark demo emulators');
+  const {controller,target}=getSparkAccount();
+  if(!controller||!target) throw Error('Shared publication requires a verified shared account');
   const scope=controller.captureVerifiedScope();
   if(scope.uid!==expectedUid) throw Error('Account changed');
-  const api=createPublication({db:getDemoFirestore(emulator),sdk,scope});
+  const api=createPublication({target,db:getTargetFirestore(target),sdk,scope});
   return openPublicationSession({
     api, scope, storage:AsyncStorage, acquireWriter:acquireLocalWriter,
     openStage:id=>openMigrationStage({controller,storage:AsyncStorage,acquireWriter:acquireLocalWriter,id}),
@@ -97,17 +100,17 @@ const {openCanvasSync}=require('./canvasSync.cjs');
 const {openCanvasStage}=require('./canvasStage.cjs');
 
 export function openSparkCanvas(expectedUid) {
-  const {controller,emulator}=getSparkAccount();
-  if(!controller||!emulator)throw Error('Shared Canvas requires the Spark demo emulators');
+  const {controller,target}=getSparkAccount();
+  if(!controller||!target)throw Error('Shared Canvas requires a verified shared account');
   const scope=controller.captureVerifiedScope();
   if(scope.uid!==expectedUid)throw Error('Account changed');
-  const db=getDemoFirestore(emulator);
-  const transport=createCanvasTransport({db,sdk,scope});
+  const db=getTargetFirestore(target);
+  const transport=createCanvasTransport({target,db,sdk,scope});
   return {
     ...transport,
     async session(projectId,boardId) {
       scope.assertCurrent();
-      const session=await openCanvasSync({controller,db,sdk,storage:AsyncStorage,projectId,boardId,acquireWriter:acquireLocalWriter});
+      const session=await openCanvasSync({target,controller,db,sdk,storage:AsyncStorage,projectId,boardId,acquireWriter:acquireLocalWriter});
       try {scope.assertCurrent();return session;}
       catch(error){await session.close();throw error;}
     },

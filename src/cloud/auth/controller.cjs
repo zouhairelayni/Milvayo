@@ -8,25 +8,54 @@ function scopeKey(projectId, uid) {
   if (!projectId || !uid || typeof projectId !== 'string' || typeof uid !== 'string') throw Error('Account scope required');
   return 'milvayo-spark-account-v1:' + encodeURIComponent(projectId) + ':' + encodeURIComponent(uid);
 }
-function createAccountController({auth, sdk, googleSignIn, googleAvailable, appleSignIn, appleAvailable = false, projectId}) {
+function createAccountController({auth, sdk, googleSignIn, googleAvailable, clearGoogleState, appleSignIn, appleAvailable = false, projectId}) {
   let state = { status: 'restoring', account: null, busy: false, googleAvailable, appleAvailable, projectId };
   let generation = 0, activeUid = null, restoring = true, closed = false;
   const listeners = new Set();
   const publish = next => { if(closed) return; state = {...state,...next}; for(const fn of listeners) fn(state); };
-  const observe = user => {
-    if ((user?.uid || null) !== (auth.currentUser?.uid || null)) return;
+  let observation=0, signingOut=false;
+  const expired=code=>['auth/user-disabled','auth/user-token-expired','auth/invalid-user-token','auth/user-signed-out'].includes(code);
+  const invalidate=()=>{
+    generation++; observation++; activeUid=null;
+    publish({status:'unavailable',account:null});
+  };
+  const observe = async user => {
+    if(closed || (signingOut&&user))return;
+    if(user!==auth.currentUser)return;
+    const ticket=++observation;
     restoring = false;
     if ((user?.uid || null) !== activeUid) { activeUid = user?.uid || null; generation++; }
     const account = publicAccount(user);
+    if(account?.verified){
+      // Read the SDK's cached token result. Only the verification button forces refresh.
+      if(state.account?.uid!==account.uid)publish({account:null,status:'restoring'});
+      try{
+        const {claims}=await sdk.getIdTokenResult(user);
+        if(ticket!==observation||closed||auth.currentUser!==user)return;
+        account.verified=claims.email_verified===true && claims.sub===user.uid && claims.aud===projectId;
+      }catch{
+        if(ticket===observation&&!closed&&auth.currentUser===user)invalidate();
+        return;
+      }
+    }
+    if(state.status==='verified'&&!account?.verified)generation++;
     publish({account,status:account ? (account.verified ? 'verified' : 'unverified') : 'guest'});
   };
   const stop = sdk.onIdTokenChanged(auth, observe, () => {
-    generation++; activeUid=null; restoring=true; publish({status:'unavailable',account:null});
+    invalidate();
   });
   async function run(fn) {
-    if(closed || restoring || state.busy) throw error('auth/account-busy','Account is not ready');
+    if(closed || restoring || state.status==='restoring' || state.busy) throw error('auth/account-busy','Account is not ready');
     publish({busy:true});
-    try { return await fn(); } finally { publish({busy:false}); }
+    const original=auth.currentUser;
+    try { return await fn(); }
+    catch(e){
+      if(expired(e?.code)&&original&&auth.currentUser===original){
+        invalidate();
+        try{await sdk.signOut(auth);}catch{}
+      }
+      throw e;
+    } finally { publish({busy:false}); }
   }
   function requireUser() {
     const user=auth.currentUser;
@@ -38,15 +67,20 @@ function createAccountController({auth, sdk, googleSignIn, googleAvailable, appl
   }
   const emailValue = email => {
     const value = String(email || '').trim();
-    if (!value || !value.includes('@')) throw error('auth/invalid-email','Enter a valid email address');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw error('auth/invalid-email','Enter a valid email address');
     return value;
   };
   async function federatedSignIn(signIn, available, unavailable) {
     requireGuest();
     if(!available || typeof signIn!=='function') throw unavailable;
-    const result=await signIn(auth);
-    if(auth.currentUser?.uid!==result.user.uid) throw error('auth/account-changed','Account changed during sign-in');
-    observe(result.user);
+    const epoch=generation;
+    const assertGuest=()=>{
+      if(closed||generation!==epoch||auth.currentUser)throw error('auth/account-changed','Account changed during sign-in');
+    };
+    const result=await signIn(auth,assertGuest);
+    if(closed||auth.currentUser!==result.user) throw error('auth/account-changed','Account changed during sign-in');
+    await observe(result.user);
+    if(closed||auth.currentUser!==result.user)throw error('auth/account-changed','Account changed during sign-in');
   }
   // No Firestore reads or writes: Firebase Auth is the identity/profile store.
   return {
@@ -60,21 +94,22 @@ function createAccountController({auth, sdk, googleSignIn, googleAvailable, appl
       if (typeof password!=='string' || password.length<8) throw error('auth/weak-password','Use at least 8 characters');
       const result=await sdk.createUserWithEmailAndPassword(auth,address,password);
       const user=result.user;
-      const stillCurrent=()=>auth.currentUser?.uid===user.uid;
+      const stillCurrent=()=>!closed&&auth.currentUser===user;
       if (!stillCurrent()) throw error('auth/account-changed','Account changed during signup');
       let profileSaved=true, verificationSent=true;
       try { if(displayName) await sdk.updateProfile(user,{displayName}); } catch { profileSaved=false; }
       if (!stillCurrent()) throw error('auth/account-changed','Account changed during signup');
       try { await sdk.sendEmailVerification(user); } catch { verificationSent=false; }
       if (!stillCurrent()) throw error('auth/account-changed','Account changed during signup');
-      observe(user);
+      await observe(user);
       return {profileSaved,verificationSent};
     }); },
     signIn(email,password) { return run(async () => {
       requireGuest();
       const result=await sdk.signInWithEmailAndPassword(auth,emailValue(email),password);
-      if(auth.currentUser?.uid!==result.user.uid) throw error('auth/account-changed','Account changed during sign-in');
-      observe(result.user);
+      if(closed||auth.currentUser!==result.user) throw error('auth/account-changed','Account changed during sign-in');
+      await observe(result.user);
+      if(closed||auth.currentUser!==result.user)throw error('auth/account-changed','Account changed during sign-in');
     }); },
     google() { return run(() => federatedSignIn(googleSignIn,googleAvailable,
       error('auth/native-google-unavailable','Use Milvayo Web/PWA for Google sign-in'))); },
@@ -83,33 +118,44 @@ function createAccountController({auth, sdk, googleSignIn, googleAvailable, appl
     resetPassword(email) { return run(async () => {
       requireGuest();
       try { await sdk.sendPasswordResetEmail(auth,emailValue(email)); }
-      catch(e) { if(e.code!=='auth/user-not-found') throw e; }
+      catch(e) { if(e?.code!=='auth/user-not-found') throw e; }
     }); },
     resendVerification() { return run(async () => {
       const user=requireUser();
       if(!user.emailVerified) await sdk.sendEmailVerification(user);
+      if(closed||auth.currentUser!==user)throw error('auth/account-changed','Account changed during verification');
     }); },
     refreshVerification() { return run(async () => {
       const user=requireUser(), epoch=generation;
       await sdk.reload(user);
-      if (auth.currentUser?.uid!==user.uid || generation!==epoch) throw error('auth/account-changed','Account changed during verification');
+      if (auth.currentUser!==user || generation!==epoch) throw error('auth/account-changed','Account changed during verification');
       await sdk.getIdToken(user,true);
-      if (auth.currentUser?.uid!==user.uid || generation!==epoch) throw error('auth/account-changed','Account changed during verification');
-      observe(user);
-      return user.emailVerified===true;
+      if (auth.currentUser!==user || generation!==epoch) throw error('auth/account-changed','Account changed during verification');
+      await observe(user);
+      if(auth.currentUser!==user||closed)throw error('auth/account-changed','Account changed during verification');
+      return state.status==='verified';
     }); },
     signOut() { return run(async () => {
       // Invalidate old handles before calling the SDK, even if sign-out fails.
-      generation++;
-      await sdk.signOut(auth);
-      observe(auth.currentUser);
+      signingOut=true;
+      invalidate();
+      try{
+        await sdk.signOut(auth);
+        if(clearGoogleState){
+          try{if(!await clearGoogleState())return false;}catch{return false;}
+        }
+        return true;
+      }finally{
+        signingOut=false;
+        await observe(auth.currentUser);
+      }
     }); },
     captureVerifiedScope() {
       const user=requireUser();
       if(!user.emailVerified || state.status!=='verified' || state.busy) throw error('auth/email-not-verified','Verify your email first');
       const epoch=generation, uid=user.uid;
       return {uid,projectId,key:scopeKey(projectId,uid),assertCurrent(){
-        if(closed || generation!==epoch || auth.currentUser?.uid!==uid || !auth.currentUser.emailVerified || state.status!=='verified' || state.busy) throw error('auth/account-changed','Account scope expired');
+        if(closed || generation!==epoch || auth.currentUser!==user || !auth.currentUser.emailVerified || state.status!=='verified' || state.busy) throw error('auth/account-changed','Account scope expired');
       }};
     },
     close(){closed=true;generation++;stop();listeners.clear();}

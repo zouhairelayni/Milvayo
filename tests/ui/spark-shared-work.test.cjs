@@ -810,3 +810,41 @@ test('another task save pauses behind a failed send until one deliberate Retry',
   assert.deepEqual(sent,[sent[0],sent[0]]);
   assert.equal(outbox.snapshot()[0].intent.desired.title,'Second');
 });
+
+test('C10 account sheet defers activation, preserves local access and sanitizes provider conflicts', {skip:unavailable},async()=>{
+ const {screenHarness,control,text}=harness;
+ let active=false,local=0,notify,providerCode='auth/account-exists-with-different-credential';
+ const calls=[];
+ const controller={
+  subscribe(fn){notify=fn;return ()=>{};},
+  getState:()=>({status:'guest',googleAvailable:true,appleAvailable:true}),
+  async google(){calls.push('google');throw Object.assign(Error('private-provider-payload'),{code:providerCode});},
+  async apple(){calls.push('apple');throw Error('private-apple-payload');},
+  async resendVerification(){calls.push('resend');},
+  async refreshVerification(){calls.push('refresh');notify({status:'verified',account:{uid:'a',verified:true}});return true;},
+  async signOut(){calls.push('logout');notify(controller.getState());return true;}
+ };
+ const h=screenHarness('src/screens/workspace/SparkAccount.js',{}, {trackEffects:true,mocks:{
+  '../../cloud/auth/client':{getSparkAccount:()=>active?{controller,target:{live:true}}:{inactive:true},activateAccount(){active=true;}}
+ }});
+ const render=()=>h.render('default',{onContinueLocal:()=>local++});
+ const press=label=>control(render(),label).props.onPress();
+ render();await press('Continue locally');assert.equal(local,1);assert.equal(active,false);
+ await press('Sign in');render();
+ await press('Create account');await press('Continue with Google');
+ assert.match(text(render()),/existing account method/);
+ assert.doesNotMatch(text(render()),/private-provider/);
+ providerCode='auth/popup-closed-by-user';await press('Continue with Google');
+ assert.match(text(render()),/cancelled/);
+ await press('Continue with Apple');assert.doesNotMatch(text(render()),/private-apple/);
+ notify({status:'unverified',account:{uid:'a',verified:false}});
+ assert.match(text(render()),/Verify your email/);
+ await press('Resend verification email');await press('I’ve verified my email');
+ assert.match(text(render()),/Signed in/);
+ await press('Sign out and continue locally');
+ assert.deepEqual(calls,['google','google','apple','resend','refresh','logout']);
+ notify({status:'guest',googleAvailable:false});
+ assert.ok(!control(render(),'Continue with Google'));
+ assert.match(text(render()),/unavailable here/);
+ h.unmount();
+});

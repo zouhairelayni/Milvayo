@@ -1,12 +1,17 @@
 # Milvayo — Firebase Spark-only development roadmap (revised)
 
+## C10 controlled test candidate · 31 December 2026
+
+C9 closed on work at 94a868275416269a85058c8abadb7628b270846b. C10 F01–F04 add scoped hosted project lookup, restricted Rules verification, Firebase-verified account state and Android Credential Manager Google sign-in. MTEST passed 1,531 application, 572 legacy emulator and 32 Spark emulator tests with zero failures. All 301 cost budgets passed unchanged. Source approval, Android native compilation, signed Android and Hermes verification, live containment, hosted authentication, usage verification and device acceptance remain open. See [C10 QA](qa/spark-foundation/LIVE-ACCEPTANCE-C10.md).
+
+
 ### C8 closed under revised local acceptance
 
 The owner approved `fea6bd5d86731e503578a628eb0a709f3b43e8b0` after Android Expo Go testing and independent review of F01 explicit retry and F02 safe error reporting. Both findings are closed. Rechecking the frozen inventories and three raw archives confirmed 1,516 app, 564 legacy and 25 Spark passes with zero failures and all 301 unchanged budgets passing across 490 offline and 2,251 emulator samples. See SECURITY-ACCEPTANCE-C8.md for the recorded hashes. This decision supersedes earlier pending status below.
 
 The owner canceled queued workflow 52833216553 before compilation. No build failed. C10 retains signed APK and packaged Hermes verification, interactive shared workflows, Web/PWA installation, hosted authentication and App Check attestation.
 
-C10 requires separate owner approval. After C9 acceptance, publish C9 and build from the matching work SHA. Verify package, version, ABI, signing certificate, artifact digest and merged network policy before installation and runtime checks. Perform read-only preflight and prepare exact rollback before any separately authorized Spark Rules/index deployment. Bound real email, supported Web OAuth, attestation, two-account and cost/quota checks to a synthetic cohort. Broader release requires another acceptance decision.
+C10 requires separate owner approval. After independent source review, publish the approved C10 candidate and build from the matching work SHA. Verify package, version, ABI, signing certificate, artifact digest and merged network policy before installation and runtime checks. Perform read-only preflight and prepare exact rollback before any separately authorized Spark Rules/index deployment. Verify Android and Web email and Google sign-in, Web Apple, session recovery and attestation under safe containment before separately approving two-account collaboration and quota checks. Broader release requires another acceptance decision.
 
 Prepared: 26 December 2026
 Revision: 4 — C3 atomic publication chunks and C4 typed compatibility.

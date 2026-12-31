@@ -151,3 +151,7 @@ Workspace → Firebase emulator still mounts CloudPanel. The initial fold state 
 | Tools | Protocol and freeze control are required by legacy feed/patch emulator tests. bench-v4-concurrency and IO audit use latencyProbe. | Retain test tools. Spark instrumentation does not replace these legacy fixtures. No app navigation or direct parity budget identified. |
 
 Only the unused legacy client SDK initialization paths were retired. See [C9 evidence](RETIREMENT-C9.md). No legacy handler is authorized for production deployment.
+
+### C10 scope
+
+C9 closed at 94a8682. All 51 compatibility paths and 22 pending decisions remain unchanged. No legacy dispatcher action is a hosted C10 route.

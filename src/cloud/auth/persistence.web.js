@@ -10,3 +10,5 @@ export function appleSignIn(auth){
   provider.addScope("name");
   return signInWithPopup(auth,provider);
 }
+export const nativeGoogle=false;
+export const clearGoogleState=undefined;

@@ -15,6 +15,7 @@ function fixture({user=null, failSend=false, failProfile=false, googleAvailable=
   async updateProfile(u,value){calls.push('profile');if(failProfile)throw Error('profile');Object.assign(u,value);},
   async sendEmailVerification(){calls.push('verify');if(failSend)throw Error('mail');},
   async reload(u){calls.push('reload');u.emailVerified=true;},
+  async getIdTokenResult(user){return {claims:{email_verified:user.emailVerified,sub:user.uid,aud:'demo-milvayo-spark'}};},
   async getIdToken(_u,force){assert.equal(force,true);calls.push('refresh');},
   async sendPasswordResetEmail(_a,email){calls.push('reset:'+email);},
   async signOut(){calls.push('signout');emit(null);}
@@ -69,10 +70,12 @@ test('reject weak credentials, serialize account operations, reset only from gue
 test('restored session is scoped, logout and same UID relogin invalidate previous handles',async()=>{
  const user={uid:'a',email:'a@example.com',emailVerified:true};
  const {controller:c,emit}=fixture({user});
+ await Promise.resolve();
  const a=c.captureVerifiedScope();a.assertCurrent();
  await c.signOut();assert.equal(c.getState().status,'guest');
  assert.throws(()=>a.assertCurrent(),/expired/);
  emit(user);assert.throws(()=>a.assertCurrent(),/expired/);
+ await Promise.resolve();
  const b=c.captureVerifiedScope();b.assertCurrent();
  emit({...user,uid:'b'});
  assert.throws(()=>b.assertCurrent(),/expired/);
@@ -125,4 +128,113 @@ test('shared notices reject raw payloads and keep exact recovery guidance',()=>{
    assert.match(notice,/Review your queued edit|permissions|Sync paused|Account changed|another tab/);
  }
  assert.equal(syncNotice(Error('Enter between 0.01 and 24 hours')),'Enter between 0.01 and 24 hours');
+});
+
+test('C10 hosted guest waits for deliberate activation and binds only its own Firebase app',()=>{
+ const entry=require.resolve('../../src/cloud/auth/client.js');
+ const code=require('@babel/core').transformFileSync(entry,{configFile:false,babelrc:false,plugins:['@babel/plugin-transform-modules-commonjs']}).code;
+ const calls=[],api={},local=require('node:module').createRequire(entry);
+ const env=Object.fromEntries(Object.entries({
+  FIREBASE_PROJECT_ID:'milvayo',FIREBASE_APP_ID:'1:743625866918:web:7cb9defb6c2a3106aa3e67',
+  FIREBASE_AUTH_DOMAIN:'milvayo.firebaseapp.com',FIREBASE_API_KEY:'AIza'+'x'.repeat(35),
+  SHARED_LIVE_TEST:'true',INVITE_URL:'https://milvayo.web.app/invite'
+ }).map(([k,v])=>['EXPO_PUBLIC_MILVAYO_'+k,v]));
+ const services={
+  'firebase/app':{initializeApp(options){calls.push('app');return {options};}},
+  'firebase/auth':{onIdTokenChanged(){calls.push('subscribe');return ()=>{};}},
+  './persistence':{createAuth(){calls.push('auth');return {};}},
+  './appCheck':{configureAppCheck(){calls.push('check');}}
+ };
+ new Function('require','exports','process',code)(name=>services[name]||local(name),api,{env});
+ let refreshed=0;
+ const stop=api.getSparkAccount().subscribe(()=>refreshed++);
+ assert.ok(api.sharedAvailable());assert.ok(api.getSparkAccount().inactive);
+ assert.deepEqual(calls,[]);
+ const {target}=api.activateAccount();stop();
+ assert.equal(refreshed,1);
+ assert.deepEqual(calls,['app','check','auth','subscribe']);
+ const {allowed}=local('../spark/target.cjs');
+ assert.ok(allowed({app:target.app},'milvayo',target));
+ assert.ok(!allowed({app:{...target.app}},'milvayo',target));
+ assert.ok(!allowed({app:target.app},'milvayo',{...target}));
+ assert.notEqual(scopeKey('milvayo','same'),scopeKey('demo-milvayo-spark','same'));
+});
+
+test('verified account requires the current Firebase claim, subject and audience',async()=>{
+ for(const change of [{email_verified:false},{sub:'other'},{aud:'milvayo'}]){
+  const {controller,emit,sdk}=fixture();
+  sdk.getIdTokenResult=async()=>({claims:{email_verified:true,sub:'a',aud:'demo-milvayo-spark',...change}});
+  emit({uid:'a',emailVerified:true});
+  await Promise.resolve();
+  assert.throws(()=>controller.captureVerifiedScope(),/Verify/);
+ }
+});
+test('disabled and expired users lose access without exposing SDK errors to subscribers',async()=>{
+ for(const code of ['auth/user-disabled','auth/user-token-expired']){
+  const {controller,sdk}=fixture({user:{uid:'x',emailVerified:true}});
+  await Promise.resolve();
+  const scope=controller.captureVerifiedScope();
+  sdk.reload=async()=>{throw Object.assign(Error('private-marker'),{code});};
+  await assert.rejects(controller.refreshVerification(),{code});
+  assert.throws(scope.assertCurrent,/expired/);
+  assert.equal(controller.getState().status,'guest');
+  assert.ok(!JSON.stringify(controller.getState()).includes('private-marker'));
+ }
+});
+
+function nativeAdapter(bridge,sdk){
+ const {load}=require('../helpers/diagram-harness.cjs');
+ return load('src/cloud/auth/persistence.native.js',{
+  '@react-native-async-storage/async-storage':{},'firebase/auth':sdk,'react-native':{Platform:{OS:'android'}},
+  expo:{requireOptionalNativeModule:name=>{assert.equal(name,'MilvayoGoogle');return bridge;}}
+ });
+}
+test('Android Credential Manager adapter uses only bound Firebase Auth, rejects concurrent and stale callbacks and clears selection',async()=>{
+ const env={live:'true',projectId:'milvayo',appId:'1:743625866918:web:7cb9defb6c2a3106aa3e67',authDomain:'milvayo.firebaseapp.com',
+  apiKey:'AIza'+'x'.repeat(35),invite:'https://milvayo.web.app/invite'};
+ const app={options:resolveConfig(env).options},target=require('../../src/cloud/spark/target.cjs').bindLive(app,env);
+ const auth={app,currentUser:null};
+ let notify,complete,exchange=0,clears=0;
+ const sdk={
+  onIdTokenChanged(a,fn){notify=user=>{a.currentUser=user;fn(user);};notify(null);return ()=>{};},
+  GoogleAuthProvider:{credential(value){assert.equal(value,'temporary-fixture');return {providerId:'google.com'};}},
+  async signInWithCredential(a,credential){
+   assert.equal(a,auth);assert.equal(credential.providerId,'google.com');exchange++;
+   notify({uid:'server-id',emailVerified:true});return {user:a.currentUser};
+  },
+  async getIdTokenResult(user){return {claims:{sub:user.uid,aud:'milvayo',email_verified:true}};},
+  async signOut(){notify(null);}
+ };
+ const adapter=nativeAdapter({signIn(id){
+  assert.equal(id,require('../../src/cloud/auth/config.cjs').googleWebClientId);
+  assert.match(id,/^743625866918-[a-z0-9]+\.apps\.googleusercontent\.com$/);
+  return new Promise(resolve=>{complete=resolve;});
+ },async clear(){clears++;return true;}},sdk);
+ assert.equal(nativeAdapter(null,sdk).googleAvailable,false);
+ await assert.rejects(adapter.googleSignIn({app:{...app}},()=>{},target),{code:'auth/native-google-unavailable'});
+ const c=createAccountController({auth,sdk,projectId:'milvayo',googleAvailable:adapter.googleAvailable,
+  googleSignIn:(a,guard)=>adapter.googleSignIn(a,guard,target),clearGoogleState:adapter.clearGoogleState});
+ for(const [status,code] of [['cancelled','auth/popup-closed-by-user'],['no-account','auth/google-no-account'],['invalid','auth/google-unavailable'],['unavailable','auth/google-unavailable']]){
+  const promise=c.google();complete({status});await assert.rejects(promise,{code});
+  assert.equal(exchange,0);
+ }
+ const request=c.google();await assert.rejects(c.google(),{code:'auth/account-busy'});
+ complete({status:'ok',idToken:'temporary-fixture'});await request;
+ const scope=c.captureVerifiedScope();assert.equal(scope.uid,'server-id');
+ assert.ok(!JSON.stringify(c.getState()).includes('temporary-fixture'));
+ const leaving=c.signOut();assert.throws(scope.assertCurrent);await leaving;assert.equal(clears,1);
+ const stale=c.google();notify({uid:'replacement',emailVerified:true});
+ complete({status:'ok',idToken:'temporary-fixture'});await assert.rejects(stale,{code:'auth/account-changed'});
+ assert.equal(exchange,1);assert.equal(c.captureVerifiedScope().uid,'replacement');
+});
+test('a late claim response after sign-out cannot restore a shared session',async()=>{
+ const {controller,sdk,emit}=fixture();
+ let release;
+ sdk.getIdTokenResult=()=>new Promise(resolve=>{release=resolve;});
+ emit({uid:'previous',emailVerified:true});
+ emit(null);
+ release({claims:{sub:'previous',aud:'demo-milvayo-spark',email_verified:true}});
+ await Promise.resolve();
+ assert.equal(controller.getState().status,'guest');
+ assert.throws(()=>controller.captureVerifiedScope());
 });

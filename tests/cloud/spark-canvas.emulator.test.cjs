@@ -162,68 +162,8 @@ test('shared Canvas validates board and row writes in Spark Rules', {
   assert.equal((await owner.canvas.apply({...link,mutationId:'fresh-source',rows:[
     {...link.rows[0],references:{'task-source':2}},
   ]})).outcome,'write');
-  await t.test('atomic frames validate each live task generation', async () => {
-    const { planCommand, planWrites } = require('../../src/cloud/spark/canvasModel.cjs');
-    const ids = ['live-a', 'live-b', 'live-c'];
-    const sourceEpochs = {};
-    const records = new Map();
-    const header = await owner.canvas.openBoard(scope.projectId, scope.boardId);
-    const plan = (mutationId, changes) => planCommand({ project: { id: scope.projectId }, header,
-      records, actor: owner.uid, mutationId, changes, sourceEpochs });
-    async function apply(intent) {
-      assert.equal((await owner.canvas.apply(intent)).outcome, 'write');
-      for (const row of intent.rows) {
-        const key = 'object-' + row.id;
-        records.set(key, await owner.canvas.readRow(scope.projectId, scope.boardId, key));
-      }
-    }
-    for (const id of ids) {
-      await owner.pilot.createTask(scope.projectId, id, id, 'Low', 'seed-' + id);
-      sourceEpochs['task-' + id] = 0;
-      await apply(plan('place-' + id, [{ id, kind: 'object', action: 'create',
-        desired: { ...note, type: 'linked', sourceType: 'task', sourceMode: 'live', sourceId: id, payload: '{}' } }]));
-    }
-    const frameId = 'linked-frame';
-    const patchRow = (id, fields, action = 'patch') => ({
-      id, kind: 'object', action, desired: { ...records.get('object-' + id).data, ...fields },
-    });
-    const join = plan('join-live', [{ id: frameId, kind: 'object', action: 'create',
-      desired: { ...frame, members: ids } }, ...ids.map(id => patchRow(id, { groupId: frameId }))]);
-    const batch = sdk.writeBatch(owner.db);
-    const writes = planWrites(join, join.rows.map(row => records.get('object-' + row.id))).writes;
-    for (const write of writes) {
-      const row = join.rows[write.index];
-      const ref = sdk.doc(owner.db, 'sparkProjects', scope.projectId, 'canvasBoards', scope.boardId,
-        'canvasRows', 'object-' + row.id);
-      const fields = { ...write.fields, updatedAt: sdk.serverTimestamp() };
-      if (row.id === ids[1]) fields.lastMutation = { ...fields.lastMutation, references: { 'object-linked-frame': 0 } };
-      if (row.action === 'create') batch.set(ref, { ...fields, createdAt: sdk.serverTimestamp() });
-      else batch.update(ref, fields);
-    }
-    await assertFails(batch.commit());
-    await apply(join);
-    const transform = (mutationId, fields) => plan(mutationId,
-      [frameId, ...ids].map(id => patchRow(id, fields)));
-    await apply(transform('move-live', { x: 25 }));
-    const stale = transform('resize-live', { width: 300 });
-    for (const id of ids) {
-      await owner.pilot.transition({ projectId: scope.projectId, actor: owner.uid, taskId: id,
-        kind: 'tombstone', revision: 1, epoch: 0, mutationId: 'archive-' + id, projectEpoch: 0 });
-      await owner.pilot.transition({ projectId: scope.projectId, actor: owner.uid, taskId: id,
-        kind: 'restore', revision: 2, epoch: 1, mutationId: 'restore-' + id, projectEpoch: 0 });
-      await assertFails(owner.canvas.apply({ ...stale, rows: stale.rows.map(row => row.id === id ? row :
-        { ...row, references: Object.fromEntries(Object.entries(row.references).map(([key, epoch]) =>
-          [key, sourceEpochs[key] ?? epoch])) }) }));
-      sourceEpochs['task-' + id] = 2;
-    }
-    await apply(transform('resize-fresh', { width: 300 }));
-    await apply(plan('detach-live', [patchRow(frameId, { members: ids.slice(1) }),
-      patchRow(ids[0], { groupId: '' })]));
-    await apply(plan('rejoin-live', [patchRow(frameId, { members: ids }),
-      patchRow(ids[0], { groupId: frameId })]));
-    await apply(plan('archive-live-frame', [patchRow(frameId, { members: [] }, 'archive'),
-      ...ids.map(id => patchRow(id, { groupId: '' }))]));
-  });
+  await t.test('atomic frames validate each live task generation', () =>
+    require('../helpers/restricted-transactions.cjs').linkedFrame({sdk,assertFails,owner,scope,note,frame}));
   await t.test('board journal restores a reserved ID after a lost create acknowledgement', async () => {
     const { openCanvasSync } = require('../../src/cloud/spark/canvasSync.cjs');
     const values = new Map();

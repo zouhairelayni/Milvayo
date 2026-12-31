@@ -39,11 +39,11 @@ test('screen time intent cannot send when the journal cannot persist',async()=>{
   await assert.rejects(queue.enqueue(timeIntent('p','t','alice','m','2026-12-26','1','')),/disk full/);
   assert.equal(sends,0);assert.deepEqual(queue.snapshot(),[]);
 });
-test('normal screens reuse one isolated emulator-only shared editor instead of dual-writing',()=>{
+test('normal screens reuse one isolated target-bound shared editor instead of dual-writing',()=>{
   const tasks=read('src/screens/tasks/Tasks.js'),resources=read('src/screens/workspace/Workspace.js'),launcher=read('src/screens/workspace/SharedWork.js'),editor=read('src/screens/workspace/SparkCollaboration.js');
   assert.match(tasks,/<SharedWork active=\{screenActive\}/);
   assert.match(resources,/<SharedWork active=\{screenActive\} timeOnly/);
-  assert.match(launcher,/!client\?\.emulator\|\|!client\.controller/);
+  assert.match(launcher,/!\(client\?\.target\|\|client\?\.emulator\)\|\|!client\.controller/);
   assert.match(launcher,/state\.status==='verified'&&!state\.busy/);
   assert.match(launcher,/if\(!active\|\|!account\)return null/);
   assert.match(launcher,/<SparkCollaboration key=\{account\}/);
@@ -53,7 +53,8 @@ test('normal screens reuse one isolated emulator-only shared editor instead of d
   assert.match(editor,/active\.listTime\(task\.id,\{after:timePage\.nextCursor\}\)/);
   assert.doesNotMatch(editor,/useStore|logTime\(|setTimeRate\(/);
   assert.doesNotMatch(read('src/screens/workspace/SparkAccount.js'),/<SparkCollaboration/);
-  assert.match(read('src/cloud/spark/transport.cjs'),/projectId !== 'demo-milvayo-spark'/);
+  const {createSparkPilot}=require('../../src/cloud/spark/transport.cjs');
+  for(const projectId of ['milvayo','other'])assert.throws(()=>createSparkPilot({projectId,uid:'alice',sdk:{},db:{app:{options:{projectId}}}}),/emulator-only/);
 });
 
 for (const kind of ['typed-match', 'legacy-match', 'replacement', 'denied', 'closed']) {

@@ -8,11 +8,11 @@ const { createCanvasTransport } = require('./canvasTransport.cjs');
 
 const active = new Set();
 
-async function openCanvasSync({ controller, db, sdk, storage, projectId, boardId, acquireWriter }) {
+async function openCanvasSync({target, controller, db, sdk, storage, projectId, boardId, acquireWriter }) {
   const scope = controller.captureVerifiedScope();
   const pid = id(projectId), bid = id(boardId);
   const lease = 'spark-journal:' + scope.key + ':' + pid + ':canvas:' + bid;
-  const transport = createCanvasTransport({ db, sdk, scope });
+  const transport = createCanvasTransport({target, db, sdk, scope });
   if (active.has(lease)) throw Error('Canvas sync is already open for this account');
   active.add(lease);
   let release;

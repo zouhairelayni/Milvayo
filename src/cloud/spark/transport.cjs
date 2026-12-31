@@ -6,9 +6,9 @@ const { createInvitations } = require('./invitations.cjs');
 const { createTaskTime } = require('./taskTime.cjs');
 const { createTaskNotes } = require('./taskNotes.cjs');
 // Explicit SDK injection makes the transaction logic testable offline. This pilot
-// is wired into emulator-only shared screens, never the production database.
-function createSparkPilot({ db, sdk, uid, projectId }) {
-  if (projectId !== 'demo-milvayo-spark' || !db || db.app?.options?.projectId !== projectId) throw Error('Spark pilot is emulator-only');
+// requires an explicit app binding outside the dedicated emulator.
+function createSparkPilot({ target, db, sdk, uid, projectId }) {
+  if (!require('./target.cjs').allowed(db, projectId, target)) throw Error('Spark pilot is emulator-only');
   M.id(uid);
   const root = p => sdk.doc(db, 'sparkProjects', M.id(p));
   const task = (p, t) => sdk.doc(db, 'sparkProjects', M.id(p), 'tasks', M.id(t));
@@ -127,9 +127,10 @@ function createSparkPilot({ db, sdk, uid, projectId }) {
     const cursor = after === null ? [] : [sdk.startAfter(M.id(after))];
     return [sdk.orderBy(sdk.documentId()), ...cursor, sdk.limit(pageLimit)];
   }
-  async function listProjects({ pageLimit = 20, after = null } = {}) {
+  async function listProjects({ namedId, pageLimit = 20, after = null } = {}) {
+    if(target?.live)M.id(namedId);
     const collection = sdk.collection(db, 'sparkProjects');
-    const query = sdk.query(collection, sdk.where('memberUids', 'array-contains', uid), ...pageConstraints(pageLimit, after));
+    const query = sdk.query(collection, ...(target?.live?[sdk.where(sdk.documentId(),'==',namedId)]:[]), sdk.where('memberUids', 'array-contains', uid), ...pageConstraints(pageLimit, after));
     const snapshot = await sdk.getDocsFromServer(query);
     const rows = [];
     const snapshots = [];

@@ -16,6 +16,7 @@ const roles=['viewer','commenter','contributor','manager'];
 const inviteUrl=process.env.EXPO_PUBLIC_MILVAYO_INVITE_URL;
 
 export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismissalGuard}) {
+  const live=process.env.EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST==='true';
   const [project,setProject]=useState('');
   const [name,setName]=useState('');
   const [projects,setProjects]=useState(null);
@@ -324,17 +325,17 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
   return <View style={{gap:12}}>
     <T muted size={13}>Your account ID is {uid}</T>
     {!timeOnly?<>
-    <Input accessibilityLabel="New demo project name" placeholder="New demo project name" value={name} onChangeText={setName} editable={!busy}/>
-    <Button label="Create demo project" disabled={busy||staleDraft||!name.trim()} onPress={()=>run(async api=>{
-      const id=Crypto.randomUUID();
+    <Input accessibilityLabel={live?'New live test project name':'New demo project name'} placeholder={live?'New live test project name':'New demo project name'} value={name} onChangeText={setName} editable={!busy}/>
+    <Button label={live?'Create live test project':'Create demo project'} disabled={busy||staleDraft||!name.trim()} onPress={()=>run(async api=>{
+      const id=live?project.trim():Crypto.randomUUID();
       const created=await api.createProject(id,name.trim());
       await open(api,id,undefined,created&&{...created,role:'owner'});
       setName('');
     })}/>
     </>:null}
-    <Button label="Find my demo projects" variant="secondary" disabled={busy} onPress={()=>run(async api=>{
+    <Button label={live?'Find approved project by ID':'Find my demo projects'} variant="secondary" disabled={busy} onPress={()=>run(async api=>{
       setProjects(null);
-      setProjects(await api.listProjects());
+      setProjects(await api.listProjects(live?{namedId:project.trim()}:{}));
     })}/>
     {projects?.rows.filter(row=>!timeOnly||!row.editVersion).map(row=><Button key={row.id} label={row.name+(row.lifecycle?.state==='tombstoned'?' · Archived':'')} variant="ghost" disabled={busy||staleDraft} onPress={()=>run(api=>open(api,row.id,row.editVersion,row))}/>)}
     {onSnapshot?projects?.snapshots?.map(row=><Button key={row.id}
@@ -344,8 +345,8 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
       setProjects(await api.listProjects({after:projects.nextCursor}));
     })}/>:null}
     {projects?.rows.length===0&&(!onSnapshot||!projects.snapshots?.length)?<T muted size={13}>No projects on this page</T>:null}
-    <Input accessibilityLabel="Demo project ID" placeholder="Demo project ID" value={project} onChangeText={setProject} editable={!busy}/>
-    <Button label="Open demo project" variant="secondary" disabled={busy||staleDraft||!project.trim()} onPress={()=>run(async api=>{
+    <Input accessibilityLabel={live?'Approved test project ID':'Demo project ID'} placeholder={live?'Approved test project ID':'Demo project ID'} value={project} onChangeText={setProject} editable={!busy}/>
+    <Button label={live?'Open live test project':'Open demo project'} variant="secondary" disabled={busy||staleDraft||!project.trim()} onPress={()=>run(async api=>{
       const id=project.trim();
       const row=projects?.rows.find(row=>row.id===id&&!row.unknown)??await api.openProject(id);
       if(timeOnly&&row.editVersion)throw Error('Time accounting is unavailable for editable task copies');

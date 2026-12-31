@@ -6,8 +6,8 @@ const { rowKey, normalizeIntent, planWrites, encodeBackup, backupRecord, stable,
 
 const rowKeyForTask = value => 'task-' + id(value);
 
-function createCanvasTransport({ db, sdk, scope }) {
-  if (scope.projectId !== 'demo-milvayo-spark' || db?.app?.options?.projectId !== scope.projectId) {
+function createCanvasTransport({ target, db, sdk, scope }) {
+  if (!require('./target.cjs').allowed(db, scope.projectId, target)) {
     throw Error('Shared Canvas requires the Milvayo demo emulator');
   }
   const root = pid => sdk.doc(db, 'sparkProjects', id(pid));

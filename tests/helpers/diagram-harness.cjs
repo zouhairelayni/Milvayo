@@ -14,6 +14,7 @@ function load(file, mocks, expose = [], globals = {}, moduleOptions = {}) {
     if (Object.hasOwn(mocks, id)) return mocks[id];
     if (id === 'react/jsx-runtime') return require(id);
     if (id.endsWith('.cjs')) return require(path.resolve(path.dirname(filename), id));
+    if (id === '../../cloud/auth/client') return { sharedAvailable: () => false };
     throw Error('Unmocked diagram import: ' + id);
   }, module, module.exports);
   return module.exports;

@@ -133,7 +133,17 @@ async function scenarios({sdk,db,forceRetry},samples,mode){
   await measure('local-intent-no-network',()=>{assert.ok(M.makeIntent(updated,uid,'edit-3',{title:'Local draft'}));});
   if (mode === 'offline-sdk-double') {
    const {resolveConfig}=require('../src/cloud/auth/config.cjs');
-   await measure('c8-invalid-config-local',()=>{
+   await measure('c8-invalid-config-local',async()=>{
+    const env={live:'true',projectId:'milvayo',appId:'1:743625866918:web:7cb9defb6c2a3106aa3e67',apiKey:'AIza'+'x'.repeat(35),authDomain:'milvayo.firebaseapp.com',invite:'https://milvayo.web.app/invite'};
+    assert.throws(()=>resolveConfig({...env,host:'localhost'}));
+    const app={options:resolveConfig(env).options},target=require('../src/cloud/spark/target.cjs').bindLive(app,env);
+    const scope={projectId:'milvayo',uid,assertCurrent(){}};
+    assert.throws(()=>createSparkPilot({...scope,db,sdk:m.sdk,target}));
+    const hosted=createSparkPilot({...scope,db:{app},sdk:m.sdk,target});
+    for(const namedId of [undefined,'','bad/id','__reserved__'])
+     await assert.rejects(hosted.listProjects({namedId}),/Invalid document ID/);
+    const api=require('../src/cloud/spark/publication.cjs').createPublication({db:{app},scope,sdk:m.sdk,target,enableCompact:true});
+    await assert.rejects(api.prepareCompact({},'wrong'),/disabled/);
     assert.equal(resolveConfig({}),null);
     assert.throws(()=>resolveConfig({projectId:pid}));
     assert.throws(()=>resolveConfig({projectId:'milvayo',emulator:'true'}));
@@ -272,6 +282,8 @@ async function authScenarios(samples){
    async updateProfile(u,v){authCalls++;Object.assign(u,v);},
    async sendEmailVerification(){authCalls++;},
    async signOut(){authCalls++;publish(null);},
+   // Cached claim inspection is separate from provider requests.
+   async getIdTokenResult(user){return {claims:{sub:user.uid,aud:'demo-milvayo-spark',email_verified:user.emailVerified}};},
    async signInWithEmailAndPassword(_a,email){authCalls++;const u={uid:'moc',email,emailVerified:true};publish(u);return {user:u};},
    async sendPasswordResetEmail(){authCalls++;},async reload(u){authCalls++;u.emailVerified=true;},async getIdToken(){authCalls++;return 'synthetic';}
   };
@@ -337,7 +349,13 @@ async function invitationScenarios(env, sdk, samples) {
   await measure(issuer, 'invite-send', () => issuer.pilot.sendInvitation(request));
   await measure(issuer, 'invite-owner-page', () => issuer.pilot.listInvitations(p, {pageLimit:1}));
   await measure(recipient, 'invite-accept', () => recipient.pilot.acceptInvitation(p, request.invitationId));
-  await measure(recipient, 'project-directory-page', () => recipient.pilot.listProjects({pageLimit:1}));
+  const named=require('../tests/helpers/named-directory.cjs').namedDirectory(recipient.db,victim,uid);
+  await measure(recipient, 'project-directory-page', async()=>{
+   const page=await (i%2?named({namedId:p}):recipient.pilot.listProjects({pageLimit:1}));
+   assert.equal(page.rows.length,1);
+   if(i%2)assert.equal(page.rows[0].id,p);
+   assert.equal(recipient.measured.snapshot().queryRequests,1);
+  });
   await measure(recipient, 'task-review-read', () => recipient.pilot.getTask(p, 'task'));
   await measure(recipient, 'invite-accept-duplicate', () => recipient.pilot.acceptInvitation(p, request.invitationId));
   await issuer.pilot.sendInvitation(cancel);

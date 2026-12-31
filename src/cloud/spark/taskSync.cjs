@@ -8,7 +8,7 @@ const { knownStaleGovernance } = require('./governanceModel.cjs');
 const { createGovernanceTransport } = require('./governanceTransport.cjs');
 const active = new Set();
 
-async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWriter, editVersion }) {
+async function openTaskSync({target, controller, db, sdk, storage, projectId, acquireWriter, editVersion }) {
   const scope = controller.captureVerifiedScope();
   const pid = id(projectId);
   const lease = scope.key + ':' + pid;
@@ -70,7 +70,7 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
   try {
     releaseWriter = await acquireWriter?.('spark-journal:' + lease);
     check();
-    const transport = createSparkPilot({ db, sdk, uid: scope.uid, projectId: scope.projectId });
+    const transport = createSparkPilot({target, db, sdk, uid: scope.uid, projectId: scope.projectId });
     let governance;
     const queue = await openOutbox({
       uid: scope.uid,
@@ -100,8 +100,8 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
         },
         async governance(intent, options) {
           check();
-          if (intent.kind === 'delivery' && editVersion === 1 && scope.projectId === 'demo-milvayo-spark' && taskPage) {
-            governance ??= createGovernanceTransport({db, sdk, scope});
+          if (intent.kind === 'delivery' && editVersion === 1 && require('./target.cjs').allowed(db,scope.projectId,target) && taskPage) {
+            governance ??= createGovernanceTransport({target,db, sdk, scope});
           }
           if (!governance || !(governanceAvailable || intent.kind === 'delivery' && taskPage) || projectSnapshot?.id !== pid) {
             throw Object.assign(Error('Verify governance access before retrying'), {code:'permission-denied'});
@@ -255,7 +255,7 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
       verifyGovernanceRecord: (kind, recordId) => run(async () => {
         if(!governanceAvailable && !taskPage) throw Error('Verify the shared page first');
         const token = pageToken;
-        governance ??= createGovernanceTransport({db, sdk, scope});
+        governance ??= createGovernanceTransport({target,db, sdk, scope});
         const row = kind === 'task' ? await transport.getTask(pid, recordId, editVersion, { requireVerified: true }) :
           await governance.readRecord(pid, kind, recordId);
         check();
@@ -273,10 +273,10 @@ async function openTaskSync({ controller, db, sdk, storage, projectId, acquireWr
       }),
       listenGovernancePage(onRows, onError, after) {
         check();
-        if (editVersion !== 1 || scope.projectId !== 'demo-milvayo-spark') {
+        if (editVersion !== 1 || !require('./target.cjs').allowed(db,scope.projectId,target)) {
           throw Error('Shared governance requires an editable demo project');
         }
-        governance ??= createGovernanceTransport({db, sdk, scope});
+        governance ??= createGovernanceTransport({target,db, sdk, scope});
         stopPage();
         governanceAvailable = false;
         const token = Symbol();

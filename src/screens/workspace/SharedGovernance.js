@@ -7,7 +7,7 @@ import {importBoardFile} from '../../canvas/importBoardFile';
 import {DOC_BY_KEY} from '../../governance/pm';
 const {id:makeLocalId}=require('../../domain/model.cjs');
 const {syncNotice,pausedNotice}=require('../../cloud/spark/outbox.cjs');
-const {incarnation}=require('../../cloud/spark/model.cjs');
+const {incarnation,id:documentId}=require('../../cloud/spark/model.cjs');
 const {schemas,governanceKey,normalizeIntent,knownStaleGovernance,governanceBudgetSummary,pmFieldId}=require('../../cloud/spark/governanceModel.cjs');
 const {initialDelivery,normalizeDeliveryIntent,releaseReady}=require('../../cloud/spark/governanceDelivery.cjs');
 const {pmFields}=require('../../cloud/spark/governanceSchemas.cjs');
@@ -63,6 +63,7 @@ const visibleFields={
 
 export default function SharedGovernance({uid,mode,dismissalGuard}){
  const api=useMemo(()=>openSparkCollaboration(uid),[uid]);
+ const [approvedId,setApprovedId]=useState('');
  const [projects,setProjects]=useState([]),[nextProject,setNextProject]=useState(null),[selected,setSelected]=useState(null);
  const [backup,setBackup]=useState(null),[preference,setPreference]=useState(undefined);
  const [taskMode,setTaskMode]=useState(false),[tasks,setTasks]=useState([]);
@@ -103,9 +104,14 @@ export default function SharedGovernance({uid,mode,dismissalGuard}){
   finally{running.current=false;if(mounted.current)setBusy(false);}
  }
  async function list(after=null){
-  const page=await api.listProjects({after});
+  let namedId;
+  if(api.live){
+   try{namedId=documentId(approvedId.trim());}
+   catch{return setNotice('Enter a valid approved project ID.');}
+  }
+  const page=await api.listProjects(api.live?{namedId}:{after});
   setProjects(old=>[...(after?old:[]),...page.rows.filter(project=>project.editVersion===1)]);
-  setNextProject(page.nextCursor);
+  setNextProject(api.live?null:page.nextCursor);
  }
  function confirm(records){
   setPending(old=>{
@@ -176,7 +182,7 @@ export default function SharedGovernance({uid,mode,dismissalGuard}){
   clearPage();setPreference(undefined);setBackup(null);
   setSelected(null);setTaskMode(false);setTasks([]);setRows([]);setPending({});setCursor(undefined);setTaskCursor(undefined);
   setArchivedFields(false);setJournal([]);
-  if(!mounted.current)return;
+  if(!mounted.current||!entry)return;
   const project=await api.openProject(entry.id,{includeMembers:mode==='discussion'});
   if(!mounted.current)return;
   if(project.editVersion!==1)throw Error('This project is no longer an editable shared copy');
@@ -405,10 +411,16 @@ export default function SharedGovernance({uid,mode,dismissalGuard}){
    <T weight="600">{backup.project.name}</T><T muted>Verified local backup · {backup.governanceRecords.length} governance records</T>
    <Button label="Close backup preview" variant="ghost" onPress={()=>setBackup(null)}/>
   </Card>:null}
+  {api.live&&selected?<Button label="Change project" variant="secondary" disabled={busy||!!draft}
+   onPress={()=>run(async()=>{await select(null);setApprovedId('');setProjects([]);})}/>:<>
+  {api.live?<Input accessibilityLabel="Approved project ID" placeholder="Approved project ID"
+   autoCapitalize="none" autoCorrect={false} editable={!busy} value={approvedId}
+   onChangeText={value=>{if(!running.current){setApprovedId(value);setProjects([]);setNotice('');}}}/>:null}
   <Button label="Load editable shared projects"  variant="secondary" disabled={busy} onPress={()=>run(()=>list())}/>
   {projects.map(project=><Button key={project.id} label={project.name} variant={selected?.id===project.id?'primary':'secondary'}
    disabled={busy} onPress={()=>run(()=>select(project))}/>)}
   {nextProject?<Button label="More shared projects" variant="secondary" disabled={busy} onPress={()=>run(()=>list(nextProject))}/>:null}
+  </>}
   {selected&&verified?<View style={{gap:12}}>
    <T muted>{selected.name} · {selected.role}{(taskMode?taskCursor:cursor)?' · More records available':''}</T>
    {mode==='delivery'?<Button label={taskMode?'Show delivery records':'Edit task delivery evidence'}

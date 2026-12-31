@@ -84,7 +84,7 @@ export function Sprints({ openTask }) {
     title="Sprints"
     subtitle={active ? `${active.name} · ${fmt(active.start)} to ${fmt(active.end)}` : 'Plan iterations, track delivery and manage the backlog'}
   >
-  {process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_PROJECT_ID==='demo-milvayo-spark'?<SharedGovernanceEntry mode="delivery"/>:null}
+  {require('../../cloud/auth/client').sharedAvailable()?<SharedGovernanceEntry mode="delivery"/>:null}
     <ScreenIntro title="Sprint planning" description={active ? `${active.name} · ${fmt(active.start)} to ${fmt(active.end)}` : 'Plan iterations, then track delivery against the frozen sprint history.'}/>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 4, alignItems:'center' }}>
       <IconBtn label="New sprint" icon="plus" onPress={()=>startForm('create')}/>
@@ -197,7 +197,7 @@ export function Releases({ releaseRequest = false, onReleaseRequestHandled }) {
   useHeaderActions('releases', releaseHeader, activeScreen);
   return (
     <Page title="Releases" subtitle="Release records and verification gates. No Git operations are performed here.">
-      {process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_PROJECT_ID==='demo-milvayo-spark'?<SharedGovernanceEntry mode="delivery"/>:null}
+      {require('../../cloud/auth/client').sharedAvailable()?<SharedGovernanceEntry mode="delivery"/>:null}
       {s.releases.length === 0 ? <EmptyState title="A clear path to release" description="Collect linked work and verification gates in a release record." action={<Button label="New release" icon="plus" onPress={()=>{reset(null);setFormOpen(true);}}/>}/> : null}
       <Sheet visible={formOpen} title={editing?'Edit release':'New release'} onClose={()=>setFormOpen(false)}
         footer={<><Button label="Cancel" small variant="ghost" onPress={()=>setFormOpen(false)}/><Button label={editing?'Save changes':'Create release'} small onPress={save}/></>}>
@@ -265,7 +265,7 @@ export function Testing() {
 
   return (
     <Page title="Acceptance evidence" subtitle="A clear record of what has been checked. Results are entered by people, not run automatically.">
-      {process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_PROJECT_ID==='demo-milvayo-spark'?<SharedGovernanceEntry mode="delivery"/>:null}
+      {require('../../cloud/auth/client').sharedAvailable()?<SharedGovernanceEntry mode="delivery"/>:null}
       {!s.checks.length?<EmptyState title="Define what good looks like" description="Add acceptance checks to a task, then record the result and evidence here."/>:null}
       <Card style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
         {CHECK_STATES.map((st) => (

@@ -315,3 +315,48 @@ test('board creation keeps its reserved ID until explicit Resume board change',a
  assert.deepEqual(sent,[[sent[0][0],false],[sent[0][0],true]]);
  assert.deepEqual(await canvas.pendingHeaders(),[]);
 });
+
+test('Canvas restricts hosted discovery, isolates account keys and keeps demo pagination',async()=>{
+ for(const live of [true,false]){
+  const calls=[],h=lifecycleHarness();
+  let update;
+  const controller={getState:()=>({status:'verified',account:{uid:'alice'}}),subscribe:fn=>{update=fn;return ()=>{};}};
+  let current=h;
+  const shared=load('src/screens/canvas/SharedCanvas.js',{
+   react:new Proxy({},{get:(_,key)=>current.hooks[key]}),'react-native':{View:'View'},'../../ui/ui':palette,
+   '../../app/navigation/useBackNavigation':{},'../../cloud/auth/client':{getSparkAccount:()=>({controller,target:{live}})},
+   '../../cloud/spark/client':{openSparkCanvas:()=>({listBoards:async()=>({docs:[],size:0})}),
+    openSparkCollaboration:uid=>({listProjects:async options=>{
+     calls.push([uid,{...options}]);return {rows:options.after?[]:[project],nextCursor:'last'};
+    }})},
+   '../../canvas/importBoardFile':{},'./CanvasEditor':'CanvasEditor','expo-clipboard':{}
+  });
+  const root=()=>{current=h;return h.render(shared.default,{});};
+  root();const editor=root();
+  assert.equal(editor.key,'alice');
+  const child=lifecycleHarness();
+  const render=()=>{current=child;return child.render(editor.type,editor.props);};
+  const press=label=>control(render(),label).props.onPress();
+  const input=()=>nodes(render()).find(n=>n.props.accessibilityLabel==='Approved project ID');
+  if(live){
+   await press('Find shared projects');input().props.onChangeText('bad/path');await press('Find shared projects');
+   assert.deepEqual(calls,[]);
+   input().props.onChangeText(' p ');await press('Find shared projects');
+   assert.deepEqual(calls,[['alice',{namedId:'p'}]]);
+   assert.ok(!control(render(),'More projects'));
+   await press('Project');await press('Change project');
+   assert.equal(input().props.value,'');assert.ok(!control(render(),'Project'));
+   input().props.onChangeText('p');await press('Find shared projects');
+   update({status:'verified',account:{uid:'bob'}});
+   const next=root();assert.equal(next.key,'bob');
+   current=lifecycleHarness();
+   const fresh=current.render(next.type,next.props);
+   assert.ok(!control(fresh,'Project'));
+   assert.equal(nodes(fresh).find(n=>n.props.accessibilityLabel==='Approved project ID').props.value,'');
+  }else{
+   assert.ok(!input());await press('Find shared projects');await press('More projects');
+   assert.deepEqual(calls,[['alice',{after:null}],['alice',{after:'last'}]]);
+  }
+  child.unmount();h.unmount();
+ }
+});

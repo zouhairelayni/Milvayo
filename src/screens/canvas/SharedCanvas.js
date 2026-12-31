@@ -10,24 +10,28 @@ import CanvasEditor from './CanvasEditor';
 const {id,iso}=require('../../domain/model.cjs');
 const {blocksCanvasDismissal}=require('../../cloud/spark/canvasSync.cjs');
 const {syncNotice,pausedNotice}=require('../../cloud/spark/outbox.cjs');
-const {incarnation}=require('../../cloud/spark/model.cjs');
+const {incarnation,id:documentId}=require('../../cloud/spark/model.cjs');
 const {canvasSourceKey,captureEditBasis,adaptEditorCommand,inverseCommand,planWrites,projectBoard,rowKey,MAX_BOARD_BYTES,MAX_ROW_BYTES,planImport}=require('../../cloud/spark/canvasModel.cjs');
 
 export default function SharedCanvas({onBack,template}) {
  const [uid,setUid]=useState(null);
+ const [activation,wake]=useState(0);
  useEffect(()=>{
+
   const client=getSparkAccount();
-  if(!client.emulator||!client.controller)return;
+  if(client?.inactive)return client.subscribe(()=>wake(n=>n+1));
+  if(!(client.target||client.emulator)||!client.controller)return;
   const update=state=>setUid(state.status==='verified'&&!state.busy?state.account?.uid:null);
   const stop=client.controller.subscribe(update);
   update(client.controller.getState());
   return stop;
- },[]);
- return uid?<Workspace key={uid} uid={uid} onBack={onBack} template={template}/>:
-  <Page><T>Shared Canvas requires a verified demo account</T><Button label="Back to Canvas" onPress={onBack}/></Page>;
+ },[activation]);
+ return uid?<Workspace key={uid} uid={uid} live={getSparkAccount().target?.live===true} onBack={onBack} template={template}/>:
+  <Page><T>Shared Canvas requires a verified shared account</T><Button label="Back to Canvas" onPress={onBack}/></Page>;
 }
 
-function Workspace({uid,onBack,template}) {
+function Workspace({uid,onBack,template,live}) {
+ const [approvedId,setApprovedId]=useState('');
  const [projects,setProjects]=useState([]),[projectCursor,setProjectCursor]=useState(null);
  const [project,setProject]=useState(null),[boards,setBoards]=useState([]),[boardCursor,setBoardCursor]=useState();
  const [imports,setImports]=useState([]),[importCursor,setImportCursor]=useState();
@@ -50,9 +54,14 @@ function Workspace({uid,onBack,template}) {
  }
  function listProjects(after=null) {
   return act(async()=>{
-   const result=await api().projects.listProjects({after});
+   let namedId;
+   if(live){
+    try{namedId=documentId(approvedId.trim());}
+    catch{return setNotice('Enter a valid approved project ID.');}
+   }
+   const result=await api().projects.listProjects(live?{namedId}:{after});
    setProjects(old=>after?[...old,...result.rows]:result.rows);
-   setProjectCursor(result.nextCursor);
+   setProjectCursor(live?null:result.nextCursor);
   });
  }
  async function listBoards(next,cursor) {
@@ -139,10 +148,13 @@ function Workspace({uid,onBack,template}) {
   }}/>;
  const editor=project&&['owner','manager','contributor'].includes(project.role)&&incarnation(project.lifecycle).state==='active';
  return <Page>
+  {live&&!project?<Input accessibilityLabel="Approved project ID" placeholder="Approved project ID"
+   autoCapitalize="none" autoCorrect={false} editable={!busy} value={approvedId}
+   onChangeText={value=>{if(!acting.current){setApprovedId(value);setProjects([]);setNotice('');}}}/>:null}
   <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
    <Button label="Back to Canvas" variant="secondary" onPress={onBack}/>
    {!project?<Button label="Find shared projects" onPress={()=>listProjects()} disabled={busy}/>:null}
-   {project?<Button label="Change project" variant="secondary" onPress={()=>{setProject(null);setBoards([]);setPreflight(null);setImports([]);setImportCursor(undefined);}}/>:null}
+   {project?<Button label="Change project" variant="secondary" disabled={busy} onPress={()=>{if(live){setApprovedId('');setProjects([]);}setProject(null);setHeaders([]);setBoardCursor(undefined);setTitle('');setRecoveryId('');setBoards([]);setPreflight(null);setImports([]);setImportCursor(undefined);}}/>:null}
   </View>
   {notice?<T accessibilityRole="alert">{notice}</T>:null}
   {!project?projects.map(item=><Button key={item.id} label={item.name} variant="secondary"

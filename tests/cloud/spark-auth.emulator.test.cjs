@@ -30,6 +30,8 @@ test('Auth emulator: signup, resend, verified token, reset and account switching
   return codes.map(code=>code.oobCode);
  };
  await wait('guest');
+ await assert.rejects(c.signUp('invalid',old),{code:'auth/invalid-email'});
+ await assert.rejects(c.signUp(email,'short'),{code:'auth/weak-password'});
  assert.deepEqual(await c.signUp(email,old,'Milvayo tester'),{profileSaved:true,verificationSent:true});
  await wait('unverified');
  assert.equal((await sdk.getIdTokenResult(auth.currentUser)).claims.email_verified,false);
@@ -45,6 +47,8 @@ test('Auth emulator: signup, resend, verified token, reset and account switching
  await c.signOut();await wait('guest');
  assert.equal(auth.currentUser,null);
  assert.throws(()=>before.assertCurrent(),/expired/);
+ await assert.rejects(c.signUp(email,old),{code:'auth/email-already-in-use'});
+ await assert.rejects(c.signIn(email,'incorrect-password'));
  await c.resetPassword(email);
  await sdk.confirmPasswordReset(auth,(await readCodes('PASSWORD_RESET')).at(-1),next);
  await assert.rejects(c.signIn(email,old));
@@ -105,6 +109,7 @@ test('Auth emulator: Google identity persists through SDK reinitialization and l
   await close();
 
   auth = await start();
+  for(let i=0;i<100&&controller.getState().status==='restoring';i++)await new Promise(r=>setTimeout(r,20));
   assert.equal(auth.currentUser.uid, original.uid);
   assert.equal(controller.captureVerifiedScope().key, original.key);
   assert.throws(() => original.assertCurrent(), /expired/);

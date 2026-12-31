@@ -8,8 +8,8 @@ const {encodeGovernanceBackup,MAX_ROWS,MAX_BYTES} = require('./governanceBackup.
 const {utf8Bytes}=require('../../store/importFiles.cjs');
 const {governanceKey, normalizeIntent, planWrite, planWbsParent, validateData, normalizePreferenceIntent} = require('./governanceModel.cjs');
 
-function createGovernanceTransport({db, sdk, scope}) {
-  if (scope.projectId !== 'demo-milvayo-spark' || db?.app?.options?.projectId !== scope.projectId) {
+function createGovernanceTransport({target, db, sdk, scope}) {
+  if (!require('./target.cjs').allowed(db, scope.projectId, target)) {
     throw Error('Shared governance requires the Milvayo demo emulator');
   }
 

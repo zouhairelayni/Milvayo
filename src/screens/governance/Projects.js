@@ -39,7 +39,7 @@ export function Projects({embedded=false,projectRequest=null,onProjectRequestHan
  const header=<View style={{gap:20}}>
   <ScreenIntro title="Your projects" description={`${open.length} active projects · ${projects.length-open.length} archived. Open a project to inspect its delivery and governance.`} action={<Button label="Create project" small icon="plus" onPress={()=>setCreating(true)}/>}/>
 
-  {process.env.EXPO_PUBLIC_MILVAYO_FIREBASE_PROJECT_ID==='demo-milvayo-spark'?<SharedGovernanceEntry mode="projects"/>:null}
+  {require('../../cloud/auth/client').sharedAvailable()?<SharedGovernanceEntry mode="projects"/>:null}
   <CreateProjectSheet visible={creating} onClose={()=>setCreating(false)} onCreated={openDetail}/>
   <Input value={query} onChangeText={value=>{setQuery(value);setLimit(20)}} placeholder="Find a project by name or code" accessibilityLabel="Find a project"/>
  </View>;

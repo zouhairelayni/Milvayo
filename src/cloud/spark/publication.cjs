@@ -6,17 +6,18 @@ const { id } = require('./model.cjs');
 const { profile, compactProfile, terminalCommitment, digest, planPublication, decodeProject,
   chunkLength, compactManifest, verifyLifecycleBackup } = require('./publicationModel.cjs');
 
-function createPublication({ db, sdk, scope, enableCompact = false }) {
-  if (scope.projectId !== 'demo-milvayo-spark' || db.app?.options?.projectId !== scope.projectId) {
+function createPublication({ target, db, sdk, scope, enableCompact = false }) {
+  if (!require('./target.cjs').allowed(db, scope.projectId, target)) {
     throw Error('Shared publication requires the Spark demo emulators');
   }
+  if(target?.live) enableCompact=false;
   const uid = id(scope.uid);
   const root = p => sdk.doc(db, 'sparkProjects', id(p));
   const row = (p, key) => sdk.doc(db, 'sparkProjects', id(p), 'projectRecords', key);
 
   const targetId = plan => plan.cloudId ?? plan.projectId;
   const recordTotal = state => state.protocol === compactProfile ? state.total : state.manifest.length;
-  const publicationProfile = state => [profile, compactProfile].includes(state?.protocol);
+  const publicationProfile = state => (state?.protocol===profile||(!target?.live&&state?.protocol===compactProfile));
   const recordsAt = p => sdk.collection(db, 'sparkProjects', id(p), 'projectRecords');
 
   async function checkpoint(plan, operation) {

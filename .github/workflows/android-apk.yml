@@ -3,6 +3,10 @@ name: Milvayo · Android APK
 on:
   workflow_dispatch:
     inputs:
+      live_test:
+        description: Controlled Milvayo test on work only
+        type: boolean
+        default: false
       demo_qa:
         description: Use only the on-device Milvayo Spark demo emulators
         type: boolean
@@ -54,6 +58,29 @@ jobs:
       - name: Run regression tests
         run: npm test
 
+      - name: Select controlled hosted profile
+        if: inputs.live_test
+        env:
+          WEB_KEY: ${{ vars.MILVAYO_FIREBASE_API_KEY }}
+          ANDROID_KEY: ${{ vars.MILVAYO_ANDROID_FIREBASE_API_KEY }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/work
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "${{ inputs.demo_qa }}" = false
+          [[ "$WEB_KEY" =~ ^AIza[A-Za-z0-9_-]{35}$ && "$ANDROID_KEY" =~ ^AIza[A-Za-z0-9_-]{35}$ ]]
+          {
+            echo EXPO_NO_DOTENV=1
+            echo EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST=true
+            echo EXPO_PUBLIC_MILVAYO_FIREBASE_PROJECT_ID=milvayo
+            echo EXPO_PUBLIC_MILVAYO_FIREBASE_AUTH_DOMAIN=milvayo.firebaseapp.com
+            echo EXPO_PUBLIC_MILVAYO_FIREBASE_APP_ID=1:743625866918:web:7cb9defb6c2a3106aa3e67
+            echo EXPO_PUBLIC_MILVAYO_ANDROID_FIREBASE_APP_ID=1:743625866918:android:269eb55839d83095aa3e67
+            echo EXPO_PUBLIC_MILVAYO_FIREBASE_API_KEY="$WEB_KEY"
+            echo EXPO_PUBLIC_MILVAYO_ANDROID_FIREBASE_API_KEY="$ANDROID_KEY"
+            echo EXPO_PUBLIC_MILVAYO_ANDROID_APP_CHECK=play-integrity
+            echo EXPO_PUBLIC_MILVAYO_INVITE_URL=https://milvayo.web.app/invite
+          } >> "$GITHUB_ENV"
+
       - name: Select loopback demo profile
         if: inputs.demo_qa
         run: |
@@ -66,6 +93,13 @@ jobs:
 
       - name: Generate Android project locally
         run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Enforce HTTPS for controlled testing
+        if: inputs.live_test
+        working-directory: android/app/src/main
+        run: |
+          sed -i 's/ android:usesCleartextTraffic="[^"]*"//g;s/<application /<application android:usesCleartextTraffic="false" /' AndroidManifest.xml
+          grep -q 'android:usesCleartextTraffic="false"' AndroidManifest.xml
 
       - name: Permit demo traffic only on loopback
         if: inputs.demo_qa
@@ -171,6 +205,8 @@ jobs:
             printf 'APK certificate SHA-256 mismatch or unrecognized output.\nExpected: %s\nFound: %s\n' "$expected" "${actual:-none}" >&2
             exit 1
           fi
+          sha1="$(awk '/certificate SHA-1 digest:/ { print tolower($NF) }' apk-signature.txt | tr -d ':\r' | sort -u)"
+          [[ "$sha1" == 834d081437adba0f17738ecf8c6e06b208255526 ]]
           tools="$(dirname "$signer")"
           identity="$("$tools/aapt" dump badging "$apk" | sed -n '1p')"
           version="$(node -p "require('./app.json').expo.version")"
@@ -179,6 +215,18 @@ jobs:
           unzip -p "$apk" assets/index.android.bundle > "$RUNNER_TEMP/app.hbc"
           test "$(od -An -tx1 -N8 "$RUNNER_TEMP/app.hbc" | tr -d ' ')" = c61fbc03c103191f
           profile=release
+          if [[ "${{ inputs.live_test }}" == true ]]; then
+            profile=live-test
+            audience="$(node -p "require('./src/cloud/auth/config.cjs').googleWebClientId")"
+            grep -aqF "$audience" "$RUNNER_TEMP/app.hbc"
+            unzip -p "$apk" 'classes*.dex' > "$RUNNER_TEMP/classes.bin"
+            grep -aqF MilvayoGoogle "$RUNNER_TEMP/classes.bin"
+            grep -aqF MilvayoAppCheck "$RUNNER_TEMP/classes.bin"
+            grep -aqF 'https://milvayo.web.app/invite' "$RUNNER_TEMP/app.hbc"
+            "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+            grep -Eq 'usesCleartextTraffic.*0x0$' "$RUNNER_TEMP/manifest.txt"
+            ! grep -q networkSecurityConfig "$RUNNER_TEMP/manifest.txt" || exit 1
+          fi
           if [[ "${{ inputs.demo_qa }}" == true ]]; then
             profile=demo
             grep -aqF 'demo-milvayo-spark' "$RUNNER_TEMP/app.hbc"
@@ -191,8 +239,18 @@ jobs:
           file="Milvayo-v$version-$profile-arm64.apk"
           cp "$apk" "$file"
           sha256sum "$file" > "$file.sha256"
-          printf '%s\n' "$GITHUB_SHA" "$identity" "$abi_list" "$profile" "$actual" 'Hermes bytecode verified' > apk-evidence.txt
+          printf '%s\n' "$GITHUB_SHA" "$identity" "$abi_list" "$profile" "$actual" "$sha1" 'Hermes bytecode verified' > apk-evidence.txt
           cat apk-evidence.txt "$file.sha256"
+
+      - name: Preserve APK verification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: Milvayo-evidence-${{ github.ref_name }}-arm64-${{ github.run_number }}
+          path: |
+            Milvayo-v*-arm64.apk.sha256
+            apk-evidence.txt
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload signed Android APK
         uses: actions/upload-artifact@v4
@@ -203,7 +261,7 @@ jobs:
             Milvayo-v*-arm64.apk.sha256
             apk-evidence.txt
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
 
       - name: Remove temporary signing key
         if: always()
