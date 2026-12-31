@@ -371,3 +371,7 @@ Owner decisions: (1) exact baseline; (2) auxiliary private invite document excep
 - https://firebase.google.com/docs/storage/faqs-storage-changes-announced-sept-2024
 
 Pricing/quotas may change. The roadmap is a proposed architecture and development plan, not device/production acceptance. Historical candidate reports and the separately executed Termux checkpoint are both recorded above. Live deployment and production performance remain outside this checkpoint.
+
+## C10 F10–F11
+
+Centered account screens, inset password controls and provider marks. Enabled the missing Play Integrity API in milvayo. See the C10 ledger for owner Web acceptance and remaining device gates. Firestore stays closed.

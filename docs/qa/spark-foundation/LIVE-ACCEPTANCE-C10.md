@@ -174,3 +174,15 @@ Expo dependency validation used the local offline metadata. All 734 syntax check
 | qa-evidence/operation-cost/2026-12-31T01-57-58-084Z-28570-73b060.zip | `e3f5bcf342ded2fc3178376a25f8ed411694e00e6675d643a95fa19c7711d304` |
 
 Both source inventories match each raw archive. The verifier independently checked archive integrity, suite counts, cost sample maxima and latency percentiles. The source archive contains the complete project tree. The QA archive includes all three raw runs, inventories, checksums and the cumulative C9 and incremental C10 patch pairs. Scratch reconstruction verified both directions against the original trees. Use the matching reverse patch only on its exact candidate and preserve independent local edits. C9 and its rollback ancestors remain intact. The verbatim owner specification retains its historical trailing space. All other changed paths passed whitespace and credential checks.
+
+## C10 F10–F11 · Android integrity and account screens
+
+Owner acceptance on 0c224286 covers real Web email registration, verification, recovery, Google sign-in, Google-first password creation and subsequent sign-in through both providers. These observations are separate from automation.
+
+For com.milvayo.projects, the signed APK and Firebase Android app 1:743625866918:android:269eb55839d83095aa3e67 agree on SHA-256 23f819ea5ceaee57d1c2274099386ce2fc3531b05eeafea6cab5ea996edbb0f4. Service Usage showed playintegrity.googleapis.com disabled. Enabled it only in milvayo and confirmed ENABLED. App Check v1 and v1beta GET and batchGet returned 3600s, unrecognized versions allowed, licensing optional (omitted false), MEETS_DEVICE_INTEGRITY. No provider field required correction. No Web or enforcement change. Billing disabled. Deny-all remains active.
+
+The disabled API was a concrete prerequisite failure. It does not establish why Console displayed Register. Verify Play Console → Milvayo → Test and release → App integrity → Play Integrity API → linked project 743625866918. Do not replace an existing different link without review. Console registration status, genuine device attestation, offline authenticated restoration, Apple and full two-account isolation remain open. No collaboration authorization.
+
+Account screens use a centered 420-wide column, 48-point fields, inset password visibility, coral actions and provider marks. Comparison captures use isolated RIVNA AuthView with backend calls stubbed and the hosted-profile Milvayo export. Roll back UI by restoring the prior Hosting version 8eb644e9cb1a7ab6 and matching signed 0c224286 build. Retain deny-all. No data migration.
+
+Final automated verification passed 1,538 application, 575 legacy and 33 Spark tests with 52 skips. The first Spark run exhausted the default heap. Full rerun used 768 MiB. All 312 unchanged budgets passed across 600 offline and 2,251 emulator samples. Chromium passed cache replacement, responsive gateway and offline signed-out reload. Fingerprints cced4f567372e953c087a1c5fe43c62070ac8a4fa29a9be35dd85e4cd4023602 and c611d3ca1b2f9f2c632bf76ae255ecf9d2537b233525b91fcc9224586b377d77.

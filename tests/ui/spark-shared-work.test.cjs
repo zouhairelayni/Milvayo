@@ -859,6 +859,8 @@ test('hosted root blocks protected children through restoration, history and ver
   }});
   const render=()=>h.render('AccountGate',{children:'private workspace'});
   assert.match(text(render()),/Restoring/);
+  assert.ok(nodes(render()).some(n=>n.props.style?.maxWidth===420&&n.props.style.width==="100%"));
+  assert.ok(nodes(render()).some(n=>n.props.style?.justifyContent==="center"&&n.props.style.flexDirection==="row"));
   for(const status of ['guest','unavailable','unverified','guest']){
    notify({status,account:status==='unverified'?{uid:'a',verified:false}:null});
    const tree=render();
@@ -890,6 +892,7 @@ test('hosted onboarding confirms password, preserves provider choice and securit
  const render=()=>h.render('default',{hosted:true,onboarding:true});
  render();
  assert.match(text(render()),/a@example.test/);
+ assert.equal(control(render(),'Create password').props.auth,true);
  const fields=nodes(render()).filter(n=>typeof n.type==='function'&&n.type.name==='PasswordField');
  assert.equal(fields.length,2);
  fields[0].props.onChangeText('password-one');

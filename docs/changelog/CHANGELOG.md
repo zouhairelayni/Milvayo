@@ -6087,3 +6087,7 @@ Restored original pre-RIVNA Claude Orange `#D97757` for Orange accent; all nine 
 - Precomputed the original 72-point vector contour alignment; changed runtime to pure `react-native-svg` compound path geometry with no WebView or masks. Three ribbons remain fully visible through morph. Six cutouts reveal in 3–2–1 order after the columns settle.
 - Includes reduced-motion support and cleanup of animation frames on unmount. No new dependencies, business-logic changes or `.niyav` backup format changes.
 - Added 5 targeted motion tests and updated version/brand expectations in older tests. See `docs/qa/modern/NP-v0.5.58-PONYTAIL-AUDIT.md`. Native device motion and startup acceptance remain to be checked.
+
+## C10 F10–F11
+
+Centered account screens, inset password controls and provider marks. Enabled the missing Play Integrity API in milvayo. See the C10 ledger for owner Web acceptance and remaining device gates. Firestore stays closed.
