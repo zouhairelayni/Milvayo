@@ -60,7 +60,7 @@ class MilvayoGoogleModule : Module() {
       }
     }
 
-    AsyncFunction("clear") Coroutine {
+    AsyncFunction("clear") Coroutine { ->
       generation.incrementAndGet()
       try {
         val context = appContext.reactContext ?: return@Coroutine false
