@@ -55,11 +55,11 @@ export function Segmented({ options, value, onChange, fill, wrap = true }) {
 }
 
 // Filled capsule, tonal utility and clearly separated destructive actions.
-export function Button({label,onPress,icon,variant='primary',disabled}){
+export function Button({label,onPress,icon,variant='primary',disabled,stretch=false}){
  const{c}=useTheme();const primary=variant==='primary',danger=variant==='danger';
  const color=primary?c.bg:danger?c.danger:c.ink;
  return <PressSurface accessibilityRole="button" accessibilityLabel={label} accessibilityState={{disabled:!!disabled}} disabled={disabled} onPress={onPress} hitSlop={3}
-  containerStyle={{alignSelf:'flex-start',maxWidth:'100%',flexShrink:1}}
+  containerStyle={{alignSelf:stretch?'stretch':'flex-start',maxWidth:'100%',flexShrink:1}}
   style={{minHeight:Platform.OS==='android'?48:46,paddingHorizontal:primary?19:14,paddingVertical:11,borderRadius:primary?24:12,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:9,
     borderWidth:primary||variant==='ghost'?0:1,borderColor:danger?c.danger+'44':c.line,backgroundColor:primary?c.ink:variant==='ghost'?'transparent':danger?c.danger+'12':c.elevated}}>
   {icon?<Feather name={icon} size={16} color={color}/>:null}<T size={13} weight="600" color={color} numberOfLines={1} style={{flexShrink:1,lineHeight:20}}>{label}</T>
@@ -74,7 +74,7 @@ export function IconBtn({icon,onPress,solid,label}){
 
 // lazy: keep the typed text here and pass it to onChangeText once typing pauses (300 ms), on blur, on submit and on unmount.
 // Use it for fields that save into the store on every change; plain fields behave as before.
-export function Input({ value, onChangeText, placeholder, style, multiline, onSubmitEditing, keyboardType, editable = true, autoFocus, onBlur, lazy = false, secure = false, accessibilityLabel }) {
+export function Input({ value, onChangeText, placeholder, style, multiline, onSubmitEditing, keyboardType, editable = true, autoFocus, onBlur, lazy = false, secure = false, sensitive = false, accessibilityLabel }) {
   const { c } = useTheme();
   const wide = useWide();
   const [text, setText] = useState(value);
@@ -103,9 +103,9 @@ export function Input({ value, onChangeText, placeholder, style, multiline, onSu
       keyboardType={keyboardType}
       // Password fields: masked, no suggestions, no spell-check or auto-capitalisation that would copy the text elsewhere.
       secureTextEntry={secure}
-      autoCapitalize={secure || keyboardType==='email-address' ? 'none' : undefined}
-      autoCorrect={secure || keyboardType==='email-address' ? false : undefined}
-      spellCheck={secure ? false : undefined}
+      autoCapitalize={secure || sensitive || keyboardType==='email-address' ? 'none' : undefined}
+      autoCorrect={secure || sensitive || keyboardType==='email-address' ? false : undefined}
+      spellCheck={secure || sensitive ? false : undefined}
       contextMenuHidden={secure || undefined}
       style={[
         {

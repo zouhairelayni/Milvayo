@@ -130,7 +130,7 @@ test('shared notices reject raw payloads and keep exact recovery guidance',()=>{
  assert.equal(syncNotice(Error('Enter between 0.01 and 24 hours')),'Enter between 0.01 and 24 hours');
 });
 
-test('C10 hosted guest waits for deliberate activation and binds only its own Firebase app',()=>{
+test('C10 hosted client stays lazy until root activation and binds only its own Firebase app',()=>{
  const entry=require.resolve('../../src/cloud/auth/client.js');
  const code=require('@babel/core').transformFileSync(entry,{configFile:false,babelrc:false,plugins:['@babel/plugin-transform-modules-commonjs']}).code;
  const calls=[],api={},local=require('node:module').createRequire(entry);
@@ -146,6 +146,21 @@ test('C10 hosted guest waits for deliberate activation and binds only its own Fi
   './appCheck':{configureAppCheck(){calls.push('check');}}
  };
  new Function('require','exports','process',code)(name=>services[name]||local(name),api,{env});
+ assert.equal(api.requiresAccount(),true);
+ const profiles=[
+  [{},false],
+  [{FIREBASE_PROJECT_ID:'demo-milvayo-spark',AUTH_EMULATOR:'true'},false],
+  [{SHARED_LIVE_TEST:'true',FIREBASE_PROJECT_ID:'demo-milvayo-spark',AUTH_EMULATOR:'true'},true],
+  [{SHARED_LIVE_TEST:'true',AUTH_EMULATOR_HOST:'localhost'},true],
+  [{FIREBASE_PROJECT_ID:'wrong'},true]
+ ];
+ for(const [settings,required] of profiles){
+  const instance={};
+  const profile=Object.fromEntries(Object.entries(settings).map(([key,v])=>['EXPO_PUBLIC_MILVAYO_'+key,v]));
+  new Function('require','exports','process',code)(name=>services[name]||local(name),instance,{env:profile});
+  assert.equal(instance.requiresAccount(),required);
+  if(required)assert.equal(instance.activateAccount().controller,null);
+ }
  let refreshed=0;
  const stop=api.getSparkAccount().subscribe(()=>refreshed++);
  assert.ok(api.sharedAvailable());assert.ok(api.getSparkAccount().inactive);
@@ -237,4 +252,67 @@ test('a late claim response after sign-out cannot restore a shared session',asyn
  await Promise.resolve();
  assert.equal(controller.getState().status,'guest');
  assert.throws(()=>controller.captureVerifiedScope());
+});
+
+test('password linking checks recent Google proof, collisions and account switches',async()=>{
+ for(const result of ['ok','collision','switch','cancel']){
+  const user={uid:'a',email:'person@example.test',emailVerified:true,providerData:[{providerId:'google.com'}]};
+  let recent=false,emit,links=0;
+  const auth={currentUser:user};
+  const sdk={
+   onIdTokenChanged(_,fn){emit=fn;fn(user);return ()=>{};},
+   async getIdTokenResult(){return {claims:{sub:'a',aud:'milvayo',email_verified:true,auth_time:recent?Math.floor(Date.now()/1000):1}};},
+   EmailAuthProvider:{credential:email=>({email})},
+   async linkWithCredential(current,credential){
+    links++;
+    assert.equal(current,user);assert.equal(credential.email,user.email);assert.ok(recent);
+    if(result==='collision')throw Object.assign(Error(),{code:'auth/credential-already-in-use'});
+    user.providerData.push({providerId:'password'});
+    return {user};
+   },
+   async reload(){},async getIdToken(_,force){assert.equal(force,true);}
+  };
+  const c=createAccountController({auth,sdk,projectId:'milvayo',async reauthenticateGoogle(current,check){
+   check();assert.equal(current,user);
+   if(result==='cancel')throw Object.assign(Error(),{code:'auth/popup-closed-by-user'});
+   if(result==='switch')await emit(auth.currentUser={uid:'b'});
+   recent=true;
+  }});
+  await Promise.resolve();
+  c.skipPassword();
+  assert.equal(c.getState().offerPassword,false);
+  assert.equal(c.getState().canAddPassword,true);
+  await assert.rejects(c.addPassword('short'),{code:'auth/weak-password'});
+  const pending=c.addPassword('fixture-password');
+  await assert.rejects(c.addPassword('fixture-password'),{code:'auth/account-busy'});
+  if(result==='ok'){
+   await pending;
+   assert.equal(c.getState().account.uid,'a');
+   assert.equal(c.getState().canAddPassword,false);
+  }else await assert.rejects(pending,{code:{collision:'auth/credential-already-in-use',switch:'auth/account-changed',cancel:'auth/popup-closed-by-user'}[result]});
+  assert.equal(links,['ok','collision'].includes(result)?1:0);
+  c.close();
+ }
+});
+
+test('restored offline verification permits local work only, other restoration errors fail closed',async()=>{
+ for(const code of ['auth/network-request-failed','auth/user-disabled','unknown']){
+  const user={uid:'a',emailVerified:true};
+  const c=createAccountController({auth:{currentUser:user},projectId:'milvayo',sdk:{
+   onIdTokenChanged(_,next){next(user);return ()=>{};},
+   async getIdTokenResult(){throw Object.assign(Error(),{code});}
+  }});
+  await Promise.resolve();
+  assert.equal(c.getState().status,code==='auth/network-request-failed'?'offline':'unavailable');
+  assert.throws(()=>c.captureVerifiedScope());
+  c.close();
+ }
+});
+
+test('hosted legacy session rejects every endpoint before authentication or network access',async()=>{
+ const session=require('../../src/cloud/session.cjs').createCloudSession({hosted:true});
+ for(const host of ['127.0.0.1','localhost','10.0.2.2','example.test']){
+  await assert.rejects(session.connect({host}),/Connection unavailable/);
+  assert.equal(session.getState().connected,false);
+ }
 });

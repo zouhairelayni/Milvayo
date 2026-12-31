@@ -3,7 +3,9 @@ const PREFIX = 'milvayo-assets-__APP_VERSION__';
 const SHELL = /* stamped shell */ ['/'];
 const CACHE = PREFIX + '-__BUILD_ID__';
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  // The previous guest HTML can still be fresh in the browser's HTTP cache.
+  const requests = SHELL.map(url => url === '/' ? new Request(url, { cache: 'reload' }) : url);
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(requests)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys

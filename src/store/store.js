@@ -126,7 +126,9 @@ export function StoreProvider({children,onReady,loading}){
   }catch(e){if(wrote)AsyncStorage.removeItem(key).catch(()=>{});throw e}
   finally{loaded.current=true}
  });
- if(!cloudRef.current)cloudRef.current=require('../cloud/session.cjs').createCloudSession({storage:AsyncStorage,getWorkspace:()=>currentRef.current,getLocalId:()=>indexRef.current?.activeId,
+ if(!cloudRef.current)cloudRef.current=require('../cloud/session.cjs').createCloudSession({
+  hosted:process.env.EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST==='true',
+  storage:AsyncStorage,getWorkspace:()=>currentRef.current,getLocalId:()=>indexRef.current?.activeId,
   applyRemote:async(next,localId)=>{if(localId!==indexRef.current?.activeId)throw Error('Workspace changed during synchronization');put(next);const activeWriter=writer.current;if(!activeWriter||!(await activeWriter.flush()))throw Error('Cloud changes could not be saved locally');}});
  const api=useMemo(()=>({
   cloudSession:()=>cloudRef.current,

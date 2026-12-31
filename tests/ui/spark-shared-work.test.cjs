@@ -848,3 +848,61 @@ test('C10 account sheet defers activation, preserves local access and sanitizes 
  assert.match(text(render()),/unavailable here/);
  h.unmount();
 });
+
+test('hosted root blocks protected children through restoration, history and verification until verified',{skip:unavailable},()=>{
+ const {screenHarness,text,nodes}=harness;
+ for(const platform of ['android','web']){
+  let state={status:'restoring'},notify;
+  const client={target:{live:true},controller:{getState:()=>state,subscribe(fn){notify=fn;return ()=>{};}}};
+  const h=screenHarness('src/screens/workspace/SparkAccount.js',{}, {platform,trackEffects:true,mocks:{
+   '../../cloud/auth/client':{requiresAccount:()=>true,activateAccount:()=>client}
+  }});
+  const render=()=>h.render('AccountGate',{children:'private workspace'});
+  assert.match(text(render()),/Restoring/);
+  for(const status of ['guest','unavailable','unverified','guest']){
+   notify({status,account:status==='unverified'?{uid:'a',verified:false}:null});
+   const tree=render();
+   assert.ok(nodes(tree).some(n=>n.type==='SafeAreaView'));
+   assert.ok(nodes(tree).some(n=>n.type==='KeyboardAvoidingView'));
+   assert.doesNotMatch(text(tree),/private workspace/);
+  }
+  state={status:'verified',account:{uid:'a',verified:true}};
+  notify({...state,offerPassword:true});
+  assert.doesNotMatch(text(render()),/private workspace/);
+  notify(state);
+  assert.match(text(render()),/private workspace/);
+  notify({...state,status:'offline'});
+  assert.match(text(render()),/private workspace/);
+  notify({status:'guest'});
+  assert.doesNotMatch(text(render()),/private workspace/);
+  h.unmount('AccountGate');
+ }
+});
+
+test('hosted onboarding confirms password, preserves provider choice and security settings',{skip:unavailable},async()=>{
+ const {screenHarness,text,nodes,control}=harness;
+ let calls=0,skip=0;
+ const controller={getState:()=>({status:'verified',account:{verified:true,email:'a@example.test'},canAddPassword:true}),
+  subscribe:()=>()=>{},skipPassword(){skip++;},async addPassword(){calls++;}};
+ const h=screenHarness('src/screens/workspace/SparkAccount.js',{}, {trackEffects:true,mocks:{
+  '../../cloud/auth/client':{getSparkAccount:()=>({controller,target:{live:true}})}
+ }});
+ const render=()=>h.render('default',{hosted:true,onboarding:true});
+ render();
+ assert.match(text(render()),/a@example.test/);
+ const fields=nodes(render()).filter(n=>typeof n.type==='function'&&n.type.name==='PasswordField');
+ assert.equal(fields.length,2);
+ fields[0].props.onChangeText('password-one');
+ fields[1].props.onChangeText('password-two');
+ await control(render(),'Create password').props.onPress();
+ assert.equal(calls,0);assert.match(text(render()),/must match/);
+ control(render(),'Continue using Google only').props.onPress();
+ assert.equal(skip,1);
+ control(render(),'Add password').props.onPress();
+ for(const field of fields)field.props.onChangeText('password-one');
+ await control(render(),'Create password').props.onPress();
+ assert.equal(calls,1);
+ assert.ok(control(render(),'Sign out'));
+ assert.ok(!control(render(),'Continue locally without an account'));
+ h.unmount();
+});

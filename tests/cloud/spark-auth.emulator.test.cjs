@@ -149,3 +149,44 @@ test('Auth emulator: Apple provider signs in under a separate verified account s
   await controller.apple();
   assert.notEqual(controller.captureVerifiedScope().key,original.key);
 });
+
+test('Google-first emulator collision preserves the original UID and both methods retain a linked UID',{
+ skip:process.env.MILVAYO_SPARK_EMULATORS!=='1'?'Requires Spark Auth emulator':false
+},async t=>{
+ const sdk=require('firebase/auth'),{initializeApp,deleteApp}=require('firebase/app');
+ const projectId='demo-milvayo-spark';
+ const app=initializeApp({apiKey:'milvayo-spark-emulator',projectId},randomUUID());
+ const auth=sdk.initializeAuth(app,{persistence:sdk.inMemoryPersistence});
+ sdk.connectAuthEmulator(auth,'http://127.0.0.1:9198',{disableWarnings:true});
+ let email=randomUUID()+'@example.test',sub=randomUUID();
+ const password=randomUUID();
+ const controller=createAccountController({auth,sdk,projectId,googleAvailable:true,
+  googleSignIn:a=>sdk.signInWithCredential(a,sdk.GoogleAuthProvider.credential(JSON.stringify({sub,email,email_verified:true})))});
+ t.after(async()=>{controller.close();await deleteApp(app);});
+ await auth.authStateReady();
+ await controller.google();
+ const original=controller.captureVerifiedScope().uid;
+ assert.ok(controller.getState().offerPassword);
+ // firebase-tools 15.38.1 checks email uniqueness before resolving the linking ID token.
+ // Keep the real collision path, then construct a second linked fixture in the supported order.
+ await assert.rejects(controller.addPassword(password),{code:'auth/email-already-in-use'});
+ assert.equal(controller.captureVerifiedScope().uid,original);
+ assert.equal(controller.getState().canAddPassword,true);
+ await controller.signOut();
+ email=randomUUID()+'@example.test';
+ sub=randomUUID();
+ await controller.signUp(email,password);
+ const codes=await (await fetch('http://127.0.0.1:9198/emulator/v1/projects/'+projectId+'/oobCodes')).json();
+ await sdk.applyActionCode(auth,codes.oobCodes.find(x=>x.email===email).oobCode);
+ await controller.refreshVerification();
+ const uid=controller.captureVerifiedScope().uid;
+ await sdk.linkWithCredential(auth.currentUser,sdk.GoogleAuthProvider.credential(JSON.stringify({sub,email,email_verified:true})));
+ await controller.refreshVerification();
+ assert.equal(controller.getState().canAddPassword,false);
+ for(const login of [()=>controller.signIn(email,password),()=>controller.google()]){
+  await controller.signOut();
+  await login();
+  assert.equal(controller.captureVerifiedScope().uid,uid);
+  assert.equal(controller.getState().offerPassword,false);
+ }
+});

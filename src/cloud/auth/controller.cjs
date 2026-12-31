@@ -8,23 +8,26 @@ function scopeKey(projectId, uid) {
   if (!projectId || !uid || typeof projectId !== 'string' || typeof uid !== 'string') throw Error('Account scope required');
   return 'milvayo-spark-account-v1:' + encodeURIComponent(projectId) + ':' + encodeURIComponent(uid);
 }
-function createAccountController({auth, sdk, googleSignIn, googleAvailable, clearGoogleState, appleSignIn, appleAvailable = false, projectId}) {
+function createAccountController({auth, sdk, reauthenticateGoogle, googleSignIn, googleAvailable, clearGoogleState, appleSignIn, appleAvailable = false, projectId}) {
   let state = { status: 'restoring', account: null, busy: false, googleAvailable, appleAvailable, projectId };
   let generation = 0, activeUid = null, restoring = true, closed = false;
   const listeners = new Set();
   const publish = next => { if(closed) return; state = {...state,...next}; for(const fn of listeners) fn(state); };
+  let skippedUid=null;
   let observation=0, signingOut=false;
   const expired=code=>['auth/user-disabled','auth/user-token-expired','auth/invalid-user-token','auth/user-signed-out'].includes(code);
   const invalidate=()=>{
     generation++; observation++; activeUid=null;
-    publish({status:'unavailable',account:null});
+    skippedUid=null;
+    publish({status:'unavailable',account:null,offerPassword:false,canAddPassword:false});
   };
   const observe = async user => {
     if(closed || (signingOut&&user))return;
     if(user!==auth.currentUser)return;
     const ticket=++observation;
+    const initial=restoring;
     restoring = false;
-    if ((user?.uid || null) !== activeUid) { activeUid = user?.uid || null; generation++; }
+    if ((user?.uid || null) !== activeUid) { skippedUid=null; activeUid = user?.uid || null; generation++; }
     const account = publicAccount(user);
     if(account?.verified){
       // Read the SDK's cached token result. Only the verification button forces refresh.
@@ -33,13 +36,19 @@ function createAccountController({auth, sdk, googleSignIn, googleAvailable, clea
         const {claims}=await sdk.getIdTokenResult(user);
         if(ticket!==observation||closed||auth.currentUser!==user)return;
         account.verified=claims.email_verified===true && claims.sub===user.uid && claims.aud===projectId;
-      }catch{
-        if(ticket===observation&&!closed&&auth.currentUser===user)invalidate();
+      }catch(e){
+        if(ticket!==observation||closed||auth.currentUser!==user)return;
+        if((initial||state.account?.verified&&state.account.uid===user.uid)&&e?.code==='auth/network-request-failed'){
+          publish({account,status:'offline',canAddPassword:false,offerPassword:false});
+        }else invalidate();
         return;
       }
     }
     if(state.status==='verified'&&!account?.verified)generation++;
-    publish({account,status:account ? (account.verified ? 'verified' : 'unverified') : 'guest'});
+    const providers=user?.providerData||[];
+    const canAddPassword=!!account?.verified && !!account.email &&
+      providers.some(p=>p.providerId==='google.com')&&!providers.some(p=>p.providerId==='password');
+    publish({account,canAddPassword,offerPassword:canAddPassword&&skippedUid!==account?.uid,status:account ? (account.verified ? 'verified' : 'unverified') : 'guest'});
   };
   const stop = sdk.onIdTokenChanged(auth, observe, () => {
     invalidate();
@@ -115,6 +124,51 @@ function createAccountController({auth, sdk, googleSignIn, googleAvailable, clea
       error('auth/native-google-unavailable','Use Milvayo Web/PWA for Google sign-in'))); },
     apple() { return run(() => federatedSignIn(appleSignIn,appleAvailable,
       error('auth/native-apple-unavailable','Use Milvayo Web/PWA for Apple sign-in'))); },
+    skipPassword(){
+      const user=requireUser();
+      if(state.busy||!state.canAddPassword)return;
+      skippedUid=user.uid;
+      publish({offerPassword:false});
+    },
+    addPassword(password){return run(async()=>{
+      const user=requireUser(),epoch=generation,uid=user.uid,email=user.email;
+      const check=()=>{
+        if(closed||generation!==epoch||auth.currentUser!==user||user.uid!==uid||
+           !user.emailVerified||!email||user.email!==email||state.status!=='verified'||
+           !user.providerData?.some(p=>p.providerId==='google.com'))
+          throw error('auth/account-changed','Sign in again');
+      };
+      check();
+      if(!state.canAddPassword||user.providerData.some(p=>p.providerId==='password'))
+        throw error('auth/provider-already-linked','Already linked');
+      if(typeof password!=='string'||password.length<8)throw error('auth/weak-password','Use eight characters');
+      const recent=async()=>{
+        const {claims}=await sdk.getIdTokenResult(user);
+        check();
+        const age=Date.now()/1000-claims.auth_time;
+        return claims.sub===uid&&claims.aud===projectId&&claims.email_verified===true&&age>=0&&age<300;
+      };
+      if(!await recent()){
+        if(!reauthenticateGoogle)throw error('auth/requires-recent-login','Sign in again');
+        check();
+        await reauthenticateGoogle(user,check);
+        check();
+        if(!await recent())throw error('auth/requires-recent-login','Sign in again');
+      }
+      check();
+      if(user.providerData.some(p=>p.providerId==='password'))
+        throw error('auth/provider-already-linked','Already linked');
+      const result=await sdk.linkWithCredential(user,sdk.EmailAuthProvider.credential(email,password));
+      check();
+      if(result.user.uid!==uid)throw error('auth/account-changed','Sign in again');
+      await sdk.reload(user);
+      check();
+      await sdk.getIdToken(user,true);
+      check();
+      await observe(user);
+      check();
+      if(!user.providerData.some(p=>p.providerId==='password'))throw error('auth/link-unconfirmed','Check account');
+    });},
     resetPassword(email) { return run(async () => {
       requireGuest();
       try { await sdk.sendPasswordResetEmail(auth,emailValue(email)); }
@@ -147,7 +201,8 @@ function createAccountController({auth, sdk, googleSignIn, googleAvailable, clea
         return true;
       }finally{
         signingOut=false;
-        await observe(auth.currentUser);
+        if(auth.currentUser)invalidate();
+        else await observe(null);
       }
     }); },
     captureVerifiedScope() {

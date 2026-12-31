@@ -1,4 +1,86 @@
-# C10 controlled testing · deployment blocked
+# C10 controlled testing · authentication only
+
+## F05–F09 · Hosted authentication gateway
+
+The owner replaced hosted guest access with mandatory verified Firebase sign-in. This supersedes earlier hosted guest acceptance and deferred Auth activation. Local-only and explicit emulator development profiles retain guest access. The original Web Google sign-in was owner-reported successful before this correction. Provider mocks and emulator identities do not establish device acceptance.
+
+### Interface and access
+
+Before review, the workspace fold mixed sign-in with navigation. Spacing extended below short viewports, the form competed with workspace colors and controls, password visibility was missing, local continuation was ambiguous, and the screen lacked an independent heading. The reference was RIVNA AuthView's compact grouping and keyboard-aware structure. Applied Damir Sokolovsky’s Unslop review standard (CC BY 4.0).
+
+- Product — precise independent project workspace.
+- Character — calm and dependable.
+- World — a quiet workbench.
+- Moment — verify identity before mounting workspace content.
+- Signature — the Milvayo board mark, coral theme and existing type.
+
+Safe-area scroll layout, existing buttons and theme colors, labelled eye controls and a bounded column support narrow and wide screens. The form has no workspace chrome or extra motion. Settings keeps security and logout. The live build excludes the legacy connection panel and refuses legacy session connections. Development identifiers still exist in profile validation and compatibility code. No credential, local database or journal migration is required. Device-local projects remain device-local and are not assigned to the first account to sign in.
+
+Auth restoration precedes the store. Offline recovery from a network error is limited to the restored verified Firebase user or an already verified session. It cannot issue a verified collaboration scope. Other restoration failures keep the workspace closed. A changed UID remounts the workspace. Auth sessions never request project publication.
+
+Google-only users with verified email can skip password creation or open it from security settings. Firebase linking checks the original UID, email, provider and generation, requires a recent login, and uses Google reauthentication when needed. A successful link requires reload, forced token refresh and both provider entries. No application password or credential storage was introduced.
+
+### Regression findings
+
+The initial session guard assumed a process global in the legacy VM. The store now supplies the hosted flag. Chromium initially reused old guest HTML while installing a new cache. The worker now reloads the HTML during install. The previous cache was replaced in an upgrade from the actual 250-file guest artifact. Existing open tabs need a reload after update.
+
+Firebase Tools 15.38.1 rejects Google-first password linking on the same email. Its emulator checks email uniqueness before resolving the linking ID token. Tested refusal and unchanged UID. The emulator also verified both login methods resolve to one UID when linked in the reverse order. The controller success test uses a provider double. Genuine Google-first linking remains an explicit acceptance requirement. No alternate account creation or reset fallback was introduced.
+
+Local Chromium verified 320px and desktop layouts, password visibility, recovery navigation, browser back, deep link with history and local preferences, no workspace flash, service worker replacement and signed-out offline reload. Local-only and demo guest tests exercised Tasks, Canvas and offline reload. Expo Go, Fast Refresh, device keyboard, signed runtime, installation, hosted provider linking and genuine attestation on the corrected build remain untested.
+
+### Controlled deployment and rollback
+
+Deploy only Hosting for milvayo. Hold Firestore at deny-all ruleset 1dec6914-462e-40ce-827d-3c7308679789. No collaboration window is open. The previous Hosting version 1016a17076c76217 permits guest access. Disable the test site if the new gateway fails and keep denial active. Do not silently re-enable hosted guest access. Apply the verified reverse patch from this correction in a clean checkout for source rollback. Protect device-local work before clearing client data. The earlier APK permits hosted guest access and must not be used for this acceptance.
+
+### Frozen verification
+
+- Focused tests passed 202 with 18 emulator exclusions. MTEST passed 1,538 application cases with 34 emulator exclusions, 575 legacy cases with 18 Spark exclusions, and all 33 dedicated Spark cases. No failures. The initial password assertion was updated to require autocorrect and spelling protection for revealed passwords too.
+- All 11 gateway scenarios ran ten times each with zero instrumented Firestore reads, writes, deletes, transactions and listeners. The controller doubles counted one Google adapter call, three Auth calls for successful linking including reload and forced token refresh, one for rejected linking and one for logout. The other paths made no provider calls in the fixture. App Check requests, wire traffic and production billing were not measured by this harness.
+- Expo dependencies, native module discovery, 735 JS/JSX/CJS parses, Web and Android Metro exports, signed-out Chromium checks and local and emulator guest navigation passed. Only the test assertion changed after bundle export, confirmed by inventory diff. Android compilation is an independent GitHub Actions step.
+- Original 301-definition SHA-256 `273fed3366d1d2d307f1603e181ecabef846c06a551fcb56026a5217d021500b`. Canonical Rules and indexes unchanged. Web ZIP SHA-256 `28210a1532b6512a39c57f4a9f028c0f129796e8f1da06d4bcadfa12c498577f`.
+- Source fingerprint `e6b3bf9c584a36e39719c311d3f7ba13d05ac3879c8bbb4597d1de71140200e7`
+- Source fingerprint `79e41aa383451a73bb957ca02f73f9eb960b7d662a2e039e8b7ac4a69fde8271`
+- mtest evidence `qa-evidence/functional/2026-12-31T16-02-01-243Z-18971-7ae72a.zip` SHA-256 `d75eb763269ff543c7275a6d01ea08fbc69f2d7f4671046e99f0b0bdc60caf06`
+- offline evidence `qa-evidence/operation-cost/2026-12-31T16-01-58-710Z-18958-842352.zip` SHA-256 `8daa22675b3c5370540fe77863d71f0bc52259c2c86b838cf24db54544761fef`
+- emulator evidence `qa-evidence/operation-cost/2026-12-31T16-20-06-312Z-5963-834a5b.zip` SHA-256 `1644a4cc13cb79f16396147da593cd6f253329bc54b69ecba3be71d5d499b3e7`
+
+## C10 contained authentication pilot · 31 December 2026
+
+Owner confirmed isolation and accepted missing aggregate telemetry for containment and authentication. Console reported No Data. Unavailable usage remains unknown. Android Play Integrity registered. Firestore deny-all active, anonymous synthetic lookup denied. Hosted Web guest Tasks, Canvas, service worker control and offline reload passed in headless Chromium. Physical sign-in, attestation and account isolation pending. Collaboration remains closed. This entry supersedes earlier holds for containment and Hosting.
+
+Android v1 readback after scoped v1beta PATCH confirmed allowUnrecognizedVersion true, requireLicensed false (default omitted under accountDetails), MEETS_DEVICE_INTEGRITY and 3,600-second TTL. The original signing SHA-256 and Web site key binding matched. Billing and enforcement remain disabled.
+
+Firestore cloud.firestore switched from 3c5e543e-6644-402f-9433-b5fe3bd51192 to 1dec6914-462e-40ce-827d-3c7308679789 at 15:23:13 UTC. Single deployed source SHA-256 `0ac74054628e6fd0739dab385c6745cd905eb242c371723bb09a5e00acf9b8d0` matched before and after Hosting. One anonymous GET at a fresh random project path returned 403 PERMISSION_DENIED. Reserve one read conservatively for this probe. No application writes or deletes.
+
+Hosting release 1798730622354000 omitted 19 bundled TTFs through the node_modules ignore glob. Corrected the temporary deployment filter. Active release 1798730654932000, version 1016a17076c76217, matches all 250 ZIP files plus two Firebase-managed initialization endpoints. Archive SHA-256 `e77e5cae3c108a97979e4108db6b69e1691e6005114e5146b61efb1593b492d1`. Browser transfer observation 996,270 bytes from the guest harness excludes unobserved traffic and is not a billing measurement. Reserve 12 MiB of the 50 MiB cap for this check.
+
+Rollback evidence in qa-evidence/functional/C10-live-0fa406e. Keep denial active. If restoration is needed, verify deny.rules against the digest and deploy only firestore:rules with deny.json targeting milvayo, then verify the active source and refusal. No prior working site existed. Disable Hosting on milvayo if unsafe and clear installed clients' cached site data only after protecting private local work. Never restore the incomplete release or historically permissive Rules. Keep enforcement off. Do not generate the cohort window until authentication and security pass.
+
+## C10 signed build · 31 December 2026
+
+Published the Kotlin coroutine correction on work at `0fa406e6f55e8d10cfd916ada28d9660cea8c538`. [Run 52986836610](https://github.com/zouhairelayni/Milvayo/actions/runs/52986836610) passed. Signed ARM64 live-test APK 0.8.10 (100) verified. All 301 budget definitions and canonical Rules and indexes match the reviewed source. Deployment and device acceptance await quota confirmation.
+
+APK SHA-256 `625bf00c229322b53bcb0f63e5f62f64492077933d59b3e5c22a0edd4e4d90e1`. Package com.milvayo.projects. The workflow inspected the merged manifest for cleartext denial and absence of a network override. Local apksigner confirmed SHA-1 `834d081437adba0f17738ecf8c6e06b208255526` and SHA-256 `23f819ea5ceaee57d1c2274099386ce2fc3531b05eeafea6cab5ea996edbb0f4`. Verified ZIP integrity, ARM64-only libraries, both Expo registration names, Credential Manager, Play Integrity and packaged Hermes magic and hosted configuration. Physical login and attestation remain untested. The only source change since Web export was Android Kotlin. The reviewed Web ZIP and deny-all hashes still match. See [quota evidence](C10-QUOTAS.md). Earlier build results follow for history.
+
+## C10 Android build and Web App Check · 31 December 2026
+
+Published Gradle module version 1.0.0 at `47ad1d2dcbee9fc34f9c1f684f34be0da8deaeef`. [Run 52983290760](https://github.com/zouhairelayni/Milvayo/actions/runs/52983290760) passed autolinking and failed Kotlin compilation at the Google credential clearing coroutine. Local explicit zero-argument fix pending signed build. All 15 focused JS tests passed. No APK produced.
+
+Enabled reCAPTCHA Enterprise and verified one score key bound to the existing Web app for milvayo.web.app and milvayo.firebaseapp.com. Billing disabled and Auth and Firestore enforcement off. Owner confirmed isolation. Quota evidence pending. No deployment, enrollment or interactive acceptance.
+
+Updated Web ZIP SHA-256 `e77e5cae3c108a97979e4108db6b69e1691e6005114e5146b61efb1593b492d1`. Public configuration and site key verified in bundle. Guest Tasks, Canvas and service worker offline reload passed locally with 4,848,015 bytes local transfer. Genuine attestation remains untested. Monitoring returned administrative database metrics only. Missing document, Hosting and assessment series do not establish usage. Prepared isolated Hosting and deny-all selectors. Keep Firestore denied on rollback and disable the test site if no previous Hosting release exists. Earlier status follows for history.
+
+## Publication and live preflight · 31 December 2026
+
+The owner approved F01–F04 and controlled authentication. Published work at `2576e3c2b073faac44daa141c4c28dcf01f399f5` after matching both inventories, raw archives, three bidirectional patch pairs, ancestry and all 301 budgets. This update supersedes earlier approval status below.
+
+Verified historical v0.5.59 via apksigner and registered both missing certificate hashes for com.milvayo.projects. Firebase listed both and returned the matching Android OAuth SHA-1 binding and existing Web audience. Email/password, Apple and Google enabled. Authorized domains are localhost, milvayo.firebaseapp.com and milvayo.web.app. Consent and actual redirects remain unverified. Billing disabled. Auth and Firestore App Check unenforced.
+
+Configured the two public client API key variables for the reviewed workflow. [Run 52981777087](https://github.com/zouhairelayni/Milvayo/actions/runs/52981777087) passed signing key setup but failed Expo autolinking due to unspecified Gradle project.version. No APK or packaged Hermes evidence. Local fix matches module package 1.0.0. All 15 focused auth tests passed. Native compilation pending.
+
+Hosted-profile Web ZIP SHA-256 `30c4d3211961583cc82bc897af2025d7a299cadb2ea5b8b356ebfdaf785ea833`. Confirmed compiled public config, guest Tasks and Canvas, service worker cache and offline reload locally. Local transfer 4,847,663 bytes. Web attestation requires a verified site key. Enterprise key lookup returned 403 with API disabled or unused. Rebuild with the verified site key before deployment.
+
+Monitoring returned no 24-hour usage series for Firestore operations or Hosting transfer. No evidence of quota headroom or tenant isolation. Emergency Rules digest matches the packet. Existing hosted Rules remain active. No enrollment, deployment or collaboration. Require isolation and aggregate quota confirmation before containment. Keep safe denial as the rollback target.
 
 C9 was published as `94a868275416269a85058c8abadb7628b270846b` on work. Nine approved paths matched the evidence and staged inventories. Both patch directions, the three ZIPs, budget digest and 17 predecessors plus both C8 commits were checked. The independent retention change belongs only to C10. No C10 commit, dispatch or deployment has been approved.
 

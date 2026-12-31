@@ -107,7 +107,7 @@ export function Collaboration({openTask}){
  const p=useProject();const {s,addReminder,finishReminder,deleteReminder,deleteComment}=useStore();
  const [taskId,setTaskId]=useState(''),[date,setDate]=useState(today()),[note,setNote]=useState('');
  const [composing,setComposing]=useState(false),[view,setView]=useState('reminders');
- return <Page title="Keep work connected" subtitle="Local comments and reminders, with cloud conversations when an emulator workspace is connected." actions={<Button label="New reminder" icon="plus" onPress={()=>setComposing(true)}/>}>
+ return <Page title="Keep work connected" subtitle="Comments, reminders and project conversations." actions={<Button label="New reminder" icon="plus" onPress={()=>setComposing(true)}/>}>
   {require('../../cloud/auth/client').sharedAvailable()?<SharedGovernanceEntry mode="discussion"/>:null}
   <CloudDiscussion project={p} openTask={openTask}/>
   <Segmented fill options={[{value:'reminders',label:'Reminders'},{value:'comments',label:'Comments'}]} value={view} onChange={setView}/>

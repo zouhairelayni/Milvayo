@@ -146,3 +146,17 @@ test('automation checks remain distinct callable actions in their contextual Run
   assert.deepEqual(Array.from(row.props.items,item=>item.label),['Due checks','Card aging','Flag overdue']);
   row.props.items.forEach(item=>item.onPress()); assert.deepEqual(calls,['due','aging','overdue']);
 });
+
+test('Settings hides the legacy connection fold in live builds and preserves development access',()=>{
+ for(const live of [true,false]){
+  const h=screenHarness('src/screens/workspace/Workspace.js',{},{
+   globals:{process:{env:live?{EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST:'true'}:{}}},
+   mocks:{...workspaceMocks,'../../ui/theme/iconPreview.cjs':()=>1,
+    '../../cloud/auth/client':{requiresAccount:()=>live}}
+  });
+  const tree=h.render('Settings',{go(){}});
+  const titles=nodes(tree).map(n=>n.props.title);
+  assert.equal(titles.includes('Firebase emulator'),!live);
+  assert.ok(titles.includes('Milvayo account'));
+ }
+});

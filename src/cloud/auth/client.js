@@ -16,6 +16,13 @@ function settings(){return {
       emulator:process.env.EXPO_PUBLIC_MILVAYO_AUTH_EMULATOR,
       host:process.env.EXPO_PUBLIC_MILVAYO_AUTH_EMULATOR_HOST
      };}
+export function requiresAccount(){
+ const env=settings();
+ const hosted=typeof location!=='undefined'&&['milvayo.web.app','milvayo.firebaseapp.com'].includes(location.hostname);
+ const demo=env.projectId==='demo-milvayo-spark'&&env.emulator==='true';
+ const local=!env.projectId&&!env.emulator&&!env.host&&!env.apiKey&&!env.appId&&!env.authDomain;
+ return hosted||!!env.live||(!demo&&!local);
+}
 const subscribers=new Set();
 export function sharedAvailable(){
  try{const env=settings();return !!resolveConfig(env)?.emulatorUrl||env.live==='true';}catch{return false;}
@@ -31,6 +38,7 @@ export function getSparkAccount(activate=false){
   attempted=true;
   try{
     const env=settings();
+    if(requiresAccount()&&env.live!=='true')throw Error('Invalid hosted profile');
     const config=resolveConfig(env);
     if(!config) return client={controller:null,error:'Firebase account setup is not configured. Local work is available.'};
     const app=initializeApp(config.options,'milvayo-spark-account');
@@ -41,6 +49,7 @@ export function getSparkAccount(activate=false){
     const target=emulator||(env.live==='true'?require('../spark/target.cjs').bindLive(app,env):null);
     return client={target,controller:createAccountController({auth,sdk,projectId:config.options.projectId,
       googleAvailable:googleAvailable&&(!nativeGoogle||target?.live===true),
+      reauthenticateGoogle:(user,check)=>googleSignIn(auth,check,target,user),
       googleSignIn:(current,assertGuest)=>googleSignIn(current,assertGuest,target),
       clearGoogleState:nativeGoogle&&target?.live?clearGoogleState:undefined,
       appleAvailable,appleSignIn}),emulator,error:null};

@@ -7,7 +7,7 @@ const {createPollingPolicy}=require('./polling.cjs');
 const {createChangeFeed}=require('./changeFeed.cjs');
 const {createSender,alignOrders,collapseProjectDeletes}=require('./v4Writes.cjs');
 const stale=require('./canvasStale.cjs');
-function createCloudSession({storage,getWorkspace,getLocalId,applyRemote,onChange=()=>{}}){
+function createCloudSession({hosted=false,storage,getWorkspace,getLocalId,applyRemote,onChange=()=>{}}){
  let client=null,journal=null,scope=null,timer=null,busy=false,stopped=false,original=null,lastPresenceAuthorization=0,lastCaptureError=null,activeTick=null,lastDrain=0,nextPoll=0,sendSoonAt=0,quickTimer=null,missed=0,sentSinceFull=false,syncInterval=45000,visible=true,signalLive=false,stopSignal=null,v4=null;
  const polling=createPollingPolicy();
  const {isGone}=require('./conflictGone.cjs');
@@ -85,6 +85,7 @@ function createCloudSession({storage,getWorkspace,getLocalId,applyRemote,onChang
  }
 
  async function connect(options){
+  if(hosted)throw Error('Connection unavailable in this build');
   if(client||state.busy)throw Error('Disconnect before opening another cloud account');const expectedLocalId=getLocalId();emit({busy:true,error:''});stopped=false;
   try{
    client=await require('./client').createEmulatorClient(options.host);const uid=await client.login(options.email,options.password,options.create===true);

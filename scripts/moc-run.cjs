@@ -58,7 +58,7 @@ async function main(){
  }
  const e=Q.evidence('operation-cost');
  let rows=[],blocked=null,errors=[];
- try{rows=[...await S.scenarios(S.offlineSdk(),samples,'offline-sdk-double'),...await S.authScenarios(samples),...await canvasOfflineScenarios(samples),...await governanceOfflineScenarios(samples)];}catch(err){errors.push('Offline measurement failed: '+err.message);}
+ try{rows=[...await S.scenarios(S.offlineSdk(),samples,'offline-sdk-double'),...await S.authScenarios(samples),...await require('./moc-gateway.cjs').gatewayScenarios(samples),...await canvasOfflineScenarios(samples),...await governanceOfflineScenarios(samples)];}catch(err){errors.push('Offline measurement failed: '+err.message);}
  if(options.has('--emulator')){
   blocked=await Q.emulatorBlock('spark');
   if(!blocked){
@@ -69,7 +69,11 @@ async function main(){
   }
  }
  const summary=aggregate(rows),baselinePath=values['--baseline']?path.resolve(values['--baseline']):path.join(__dirname,'moc-baseline.json');
- try{errors.push(...compare(summary,JSON.parse(fs.readFileSync(baselinePath,'utf8'))));}catch(err){errors.push('Baseline: '+err.message);}
+ try{
+  const baseline=JSON.parse(fs.readFileSync(baselinePath,'utf8'));
+  baseline.budgets={...require('./moc-gateway.cjs').budgets,...baseline.budgets};
+  errors.push(...compare(summary,baseline));
+ }catch(err){errors.push('Baseline: '+err.message);}
  const workloads=[100,1000,100000].map(users=>({users,assumptions:{opensPerUser:1,docsPerOpen:5,editsPerUser:2,watchersPerEdit:1,averageDocBytes:512},estimate:estimate({users,opensPerUser:1,docsPerOpen:5,editsPerUser:2,watchersPerEdit:1,averageDocBytes:512})}));
  const status=errors.length?'FAIL':blocked?'BLOCKED':'PASS';
  const report={status,sourceFingerprint:Q.fingerprint(e.out),samples,emulator:options.has('--emulator')?(blocked||'requested; inspect results'):'not requested',errors,summary,workloads,quotaModel:QUOTA,unsupported:['Unrestricted shared Canvas and governance profiles','Full project synchronization','Native Google device acceptance'],limitations:['SDK-level counts, not invoiced Firestore operations','JSON payload bytes, not wire bandwidth; excludes protocol/auth overhead','Offline latency is local execution only; emulator latency is not production','Auth API call counts are mock-based; Auth network bytes unavailable','Listener callback payloads are not billable reads; Security Rules/index reads estimated only','Shared-screen scenarios drive the session API, with emulator network toggles and a simulated account transition. Browser and native rendering, real provider flows and wire reconnect counts are outside these measurements','Default baseline is a candidate budget, not owner-accepted production baseline']};

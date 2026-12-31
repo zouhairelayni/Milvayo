@@ -1,5 +1,29 @@
 # Milvayo — Firebase Spark-only development roadmap (revised)
 
+## C10 F05–F09 · Authenticated hosted applications
+
+Signed Android and hosted Web/PWA require a restored verified Firebase identity. A full-screen gateway replaces the hosted guest entry. Google-only users may add a password to the same UID during onboarding or in Settings. The legacy emulator panel is limited to development. A PWA update reloads the entry HTML to avoid retaining the old guest shell. Earlier guest and configuration entries are historical.
+
+Frozen regressions passed 1,538 application, 575 legacy and 33 Spark cases. MOCTEST passed 600 offline and 2,251 emulator samples across 301 preserved and 11 additional budgets. Real Google-first linking, account switching, device acceptance, attestation and collaboration remain release gates. See the C10 acceptance ledger for the controlled scope.
+
+## C10 contained authentication pilot · 31 December 2026
+
+Owner confirmed isolation and accepted missing aggregate telemetry for containment and authentication. Console reported No Data. Unavailable usage remains unknown. Android Play Integrity registered. Firestore deny-all active, anonymous synthetic lookup denied. Hosted Web guest Tasks, Canvas, service worker control and offline reload passed in headless Chromium. Physical sign-in, attestation and account isolation pending. Collaboration remains closed. This entry supersedes earlier holds for containment and Hosting.
+
+## C10 signed build · 31 December 2026
+
+Published the Kotlin coroutine correction on work at `0fa406e6f55e8d10cfd916ada28d9660cea8c538`. [Run 52986836610](https://github.com/zouhairelayni/Milvayo/actions/runs/52986836610) passed. Signed ARM64 live-test APK 0.8.10 (100) verified. All 301 budget definitions and canonical Rules and indexes match the reviewed source. Deployment and device acceptance await quota confirmation.
+
+## C10 Android build and Web App Check · 31 December 2026
+
+Published Gradle module version 1.0.0 at `47ad1d2dcbee9fc34f9c1f684f34be0da8deaeef`. [Run 52983290760](https://github.com/zouhairelayni/Milvayo/actions/runs/52983290760) passed autolinking and failed Kotlin compilation at the Google credential clearing coroutine. Local explicit zero-argument fix pending signed build. All 15 focused JS tests passed. No APK produced.
+
+Enabled reCAPTCHA Enterprise and verified one score key bound to the existing Web app for milvayo.web.app and milvayo.firebaseapp.com. Billing disabled and Auth and Firestore enforcement off. Owner confirmed isolation. Quota evidence pending. No deployment, enrollment or interactive acceptance.
+
+## C10 publication · 31 December 2026
+
+Published `2576e3c2b073faac44daa141c4c28dcf01f399f5` with 301 unchanged budgets. Registered both original Android certificate fingerprints and verified OAuth binding. Run 52981777087 failed during Expo autolinking. Local Web offline reload passed. Containment, signed Android, genuine authentication, attestation and collaboration remain open. Earlier candidate status follows for history.
+
 ## C10 controlled test candidate · 31 December 2026
 
 C9 closed on work at 94a868275416269a85058c8abadb7628b270846b. C10 F01–F04 add scoped hosted project lookup, restricted Rules verification, Firebase-verified account state and Android Credential Manager Google sign-in. MTEST passed 1,531 application, 572 legacy emulator and 32 Spark emulator tests with zero failures. All 301 cost budgets passed unchanged. Source approval, Android native compilation, signed Android and Hermes verification, live containment, hosted authentication, usage verification and device acceptance remain open. See [C10 QA](qa/spark-foundation/LIVE-ACCEPTANCE-C10.md).

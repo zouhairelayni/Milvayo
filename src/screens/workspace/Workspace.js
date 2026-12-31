@@ -10,7 +10,8 @@ import { useTheme, ACCENTS, PRIORITY_COLOR, STATUS_COLOR } from '../../ui/theme/
 import { money, openHours } from '../../store/data';
 import DiagnosticsPanel from '../../diagnostics/DiagnosticsPanel';
 import Backup from './Backup';
-import CloudPanel from './CloudPanel';
+import {requiresAccount} from '../../cloud/auth/client';
+const CloudPanel=process.env.EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST==='true'?null:require('./CloudPanel').default;
 import SparkAccount from './SparkAccount';
 import SharedWork from './SharedWork';
 import { syncLauncherIcon } from '../../ui/theme/launcherIcon';
@@ -255,7 +256,7 @@ export function Activity() {
 export function Settings({go, backupRequest}) {
  useRenderMetric('settings');
   const { flush, cloudSession } = useStoreActions();
-  const cloudState=cloudSession?.().getState();
+  const cloudState=requiresAccount()?null:cloudSession?.().getState();
   const { c, pref, mode, setPref, accentPref, setAccent } = useTheme();
   const [colorsOpen,setColorsOpen]=useState(false),[iconConfirm,setIconConfirm]=useState(false),[accountOpen,setAccountOpen]=useState(false);
   const [tab,setTab]=useState(backupRequest ? 'backup' : 'general');
@@ -290,8 +291,8 @@ export function Settings({go, backupRequest}) {
       </View>
     </Card>
     <Fold title="Local diagnostics" subtitle="Performance and crash evidence for this device"><DiagnosticsPanel /></Fold>
-    <Fold title="Milvayo account" subtitle="Sign in, create an account or continue locally" open={accountOpen} onToggle={setAccountOpen}><SparkAccount onContinueLocal={()=>setAccountOpen(false)}/></Fold>
-    <Fold title="Firebase emulator" subtitle="Explicit cloud connection and administration" initial={!!(cloudState?.connected||cloudState?.busy)}><CloudPanel /></Fold>
+    <Fold title="Milvayo account" subtitle={requiresAccount()?'Account security and sign out':'Sign in, create an account or continue locally'} open={accountOpen} onToggle={setAccountOpen}><SparkAccount hosted={requiresAccount()} onContinueLocal={()=>setAccountOpen(false)}/></Fold>
+    {CloudPanel&&!requiresAccount()&&<Fold title="Firebase emulator" subtitle="Explicit cloud connection and administration" initial={!!(cloudState?.connected||cloudState?.busy)}><CloudPanel /></Fold>}
 
     </>}
   </Page>;

@@ -9,6 +9,7 @@ import { LayoutProvider, useLayoutPreference, useWide } from '../ui/ui';
 import { Sidebar } from '../components/shell/Menus';
 import { TopBar, TabBar, PhoneHeader, ViewPill } from '../components/shell/Bars';
 import CreateMore from '../components/shell/CreateMore';
+import {AccountGate} from '../screens/workspace/SparkAccount';
 import BoardMorph from '../components/brand/BoardMorph';
 import { HeaderActionsContext } from '../components/shell/HeaderActions';
 import ScreenErrorBoundary from '../components/shell/ScreenErrorBoundary';
@@ -342,6 +343,6 @@ function ColdStartGate() {
 export default function ModernApp({}) {
   useLayoutEffect(() => { void diagnosticMonitor.start(); }, []);
   return <SafeAreaProvider>
-    <LayoutProvider><ThemeProvider><ColdStartGate /></ThemeProvider></LayoutProvider>
+    <LayoutProvider><ThemeProvider><AccountGate><ColdStartGate /></AccountGate></ThemeProvider></LayoutProvider>
   </SafeAreaProvider>;
 }

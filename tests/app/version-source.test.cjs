@@ -27,3 +27,19 @@ test('service worker cache name gets the app.json version at build time', () => 
   assert.match(read('package.json'), /expo export[^"]*&& node scripts\/stamp-sw\.cjs dist/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a replacement service worker fetches fresh HTML before activating the authenticated shell',async()=>{
+ const handlers={};
+ let installed,requests,activated=false;
+ const self={addEventListener(name,fn){handlers[name]=fn;},skipWaiting(){activated=true;}};
+ const caches={async open(){return {async addAll(entries){requests=entries;}};}};
+ class LocalRequest extends Request {
+  constructor(url,options){super(new URL(url,'https://milvayo.web.app'),options);}
+ }
+ require('node:vm').runInNewContext(read('public/service-worker.js'),{self,caches,Request:LocalRequest});
+ handlers.install({waitUntil(promise){installed=promise;}});
+ await installed;
+ assert.equal(requests[0].url,'https://milvayo.web.app/');
+ assert.equal(requests[0].cache,'reload');
+ assert.equal(activated,true);
+});

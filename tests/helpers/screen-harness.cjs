@@ -104,6 +104,7 @@ function screenHarness(file, store, extra = {}) {
     if (id === './TimelineZoomControls') return { __esModule: true, default: 'TimelineZoomControls' };
     if (id === './DueSoon') return 'DueSoon';
     if (id.endsWith('/SharedWork')) return 'SharedWork';
+    if(id.endsWith('/brand/BoardMorph'))return 'BoardMorph';
     if (id === './SparkAccount') return 'SparkAccount';
     if (id.endsWith('/management/Management')) return { TaskConfiguration: 'TaskConfiguration' };
     if (id.endsWith('/TaskFields')) return { Field: 'Field', InlineDrop: 'InlineDrop', DateField: 'DateField', CustomValueInput: 'CustomValueInput' };
@@ -116,7 +117,7 @@ function screenHarness(file, store, extra = {}) {
     if (id.endsWith('/store/data')) return data;
     if (id === './today.cjs') return require('../../src/screens/overview/today.cjs');
     if (id === '../../cloud/spark/outbox.cjs') return require('../../src/cloud/spark/outbox.cjs');
-    if (id === '../../cloud/auth/client') return { sharedAvailable: () => false };
+    if (id === '../../cloud/auth/client') return { sharedAvailable: () => false, requiresAccount:()=>false };
     throw Error('Unmocked screen import: ' + id);
   };
   vm.runInNewContext('(function(require,module,exports){' + code + '\n})', {setTimeout,clearTimeout,process:{env:{}},...extra.globals,requestAnimationFrame: fn => { frames.set(++frameSerial, fn); return frameSerial; }, cancelAnimationFrame: id => frames.delete(id) })(req, m, m.exports);
