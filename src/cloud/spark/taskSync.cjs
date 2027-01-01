@@ -300,14 +300,16 @@ async function openTaskSync({target, controller, db, sdk, storage, projectId, ac
           }
         };
       },
-      listenPage(onRows, onError, { retainPrivateDraft = false, ...options } = {}) {
+      listenPage(onRows, onError, { retainPrivateDraft = false, onCache, ...options } = {}) {
         check();
         stopPage();
         const token = Symbol();
         pageToken = token;
         const stop = transport.listenTasks(pid, page => {
-          if (closed || pageToken !== token || page.fromCache || page.hasPendingWrites) return;
+          if (closed || pageToken !== token) return;
           try { scope.assertCurrent(); } catch { return; }
+          if (page.fromCache) { onCache?.(); return; }
+          if (page.hasPendingWrites) return;
           taskPage = page;
           onRows(page);
         }, error => {

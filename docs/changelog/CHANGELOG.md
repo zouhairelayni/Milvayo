@@ -6095,3 +6095,9 @@ Centered account screens, inset password controls and provider marks. Enabled th
 ## C10 F12–F14 · Private workspaces and sign-in methods
 
 Hosted accounts now open independent local workspaces. Old unowned data stays quarantined. Use a complete personal backup to import a separate verified copy. Account settings support explicit Google connections and Apple connections on Web. Shared tasks distinguish pending work, review and server confirmation. Local edits stay on the device. Live collaboration remains blocked.
+
+## C10 F15–F16 · 0.8.10 candidate
+
+Hosted Shared tasks remembers the last opened ID per account on that device. Reopening still verifies project access. Unsent task changes can resume when the existing page listener confirms the server again. Uncertain attempts still require Retry. Offline, denied and review states remain distinct. Private workspace files are never uploaded by signing in. Live sync acceptance remains pending.
+
+Apple sign-in and linking controls are hidden in production pending valid provider setup. Existing provider code and linked status remain available.

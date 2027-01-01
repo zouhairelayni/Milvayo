@@ -379,3 +379,9 @@ Centered account screens, inset password controls and provider marks. Enabled th
 ## C10 F12–F14
 
 Account-scoped local workspaces, separate recovery copies and explicit provider linking extend the authenticated client. Supported shared records use the existing explicit project workflow and durable queue. Local projects remain private. The owner confirmed F10 registration and F11 design. Genuine attestation, provider linking, physical two-account isolation and controlled synchronization remain release gates. See the C10 ledger before enabling any cohort.
+
+### C10 F15–F16 · Open
+
+Owner accepted the authentication design, Android email and Google login, password recovery, account switching isolation on both platforms, offline local editing and Android cache/force-stop retention. Clearing app data erased local work. No cross-device delivery of local tasks or workspace occurred under containment. Both App Check registrations confirmed. Genuine attestation, live authorized task delivery, reconnect and clean restoration remain open. See C10-LEDGER.md for observed results and test boundaries.
+
+The shared task editor can resume eligible unsent task operations on a verified page. Ordinary workspace editors remain local. Account-owned cloud workspaces still require an explicit opt-in binding and scoped discovery as detailed in LIVE-ACCEPTANCE-C10.md. Apple deferred by owner until configured. No application version change.

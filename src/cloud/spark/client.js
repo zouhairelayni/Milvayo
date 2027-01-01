@@ -21,6 +21,18 @@ function getTargetFirestore(target) {
   }
   return db;
 }
+// A local shortcut only. Opening still fetches the authorized project root.
+export async function lastSharedProject(uid, id) {
+  const {controller,target}=getSparkAccount();
+  if(!target?.live)return null;
+  const scope=controller.captureVerifiedScope();
+  if(scope.uid!==uid)return null;
+  const key=scope.key+':last-shared-task-project:v1';
+  if(id)await AsyncStorage.setItem(key,id);
+  const value=id||await AsyncStorage.getItem(key);
+  scope.assertCurrent();
+  return value;
+}
 export function openSparkCollaboration(expectedUid) {
   const {controller, target}=getSparkAccount();
   if(!target || !controller) throw Error('Spark collaboration requires a verified shared account');

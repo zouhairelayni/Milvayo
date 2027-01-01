@@ -98,6 +98,8 @@ export function AccountGate({children}){
 
 export default function SparkAccount({onContinueLocal,hosted=false,onboarding=false}){
  const {c}=useTheme();
+ // Apple consent stays testable until the Services ID is configured.
+ const deferApple=process.env.NODE_ENV==='production';
  const [confirmation,setConfirmation]=useState('');
  const [client,setClient]=useState(null),[state,setState]=useState({status:'restoring',busy:false});
  const [mode,setMode]=useState(onboarding?'link':'signin'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[name,setName]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState('');
@@ -164,7 +166,7 @@ export default function SparkAccount({onContinueLocal,hosted=false,onboarding=fa
    {state.status==='verified'&&client.target?.live?<View style={{gap:8}}>
     <T weight="600">Sign-in methods</T>
     {state.methods?.includes('password')?<T>Email/password · Linked</T>:null}
-    {[['google.com','Google',state.googleAvailable],['apple.com','Apple',state.appleAvailable]].map(([id,label,available])=>
+    {[['google.com','Google',state.googleAvailable],['apple.com','Apple',state.appleAvailable]].filter(([id])=>id!=='apple.com'||!deferApple||state.methods?.includes(id)).map(([id,label,available])=>
      state.methods?.includes(id)?<T key={id}>{label} · Linked</T>:!available?<T key={id}>{label} · Connect on Web</T>:
      mode===id?<View key={id} style={{gap:8}}>
       <T>Allow {label} to sign in to this account? {id==='apple.com'?'This associates your Apple identity, including a private relay email, with your Milvayo account.':''}</T>
@@ -185,7 +187,7 @@ export default function SparkAccount({onContinueLocal,hosted=false,onboarding=fa
    <Button auth={hosted} stretch label={busy?'Please wait…':mode==='signup'?'Create account':mode==='reset'?'Send reset email':'Sign in'} disabled={busy||!email.trim()||(mode!=='reset'&&!password)} onPress={submit}/>
    {mode!=='reset'?<>
     {state.googleAvailable?<Button auth={hosted} stretch providerMark={<ProviderMark/>} label="Continue with Google" variant="secondary" disabled={busy} onPress={()=>run(()=>controller.google())}/>:<T muted size={12}>Google sign-in is unavailable here. Use the signed Android test build or Web/PWA.</T>}
-    {state.appleAvailable?<Button auth={hosted} stretch providerMark={<ProviderMark apple color={c.ink}/>} label="Continue with Apple" variant="secondary" disabled={busy} onPress={()=>run(()=>controller.apple())}/>:null}
+    {!deferApple&&state.appleAvailable?<Button auth={hosted} stretch providerMark={<ProviderMark apple color={c.ink}/>} label="Continue with Apple" variant="secondary" disabled={busy} onPress={()=>run(()=>controller.apple())}/>:null}
    </>:null}
    {mode==='signin'?<View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'center',columnGap:8}}>
     <Button auth={hosted} stretch label="Create account" variant="ghost" disabled={busy} onPress={()=>choose('signup')}/>

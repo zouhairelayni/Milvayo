@@ -5,7 +5,7 @@ import {Share,View} from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as Clipboard from 'expo-clipboard';
 import {Button,Input,T} from '../../ui/ui';
-import {openSparkCollaboration} from '../../cloud/spark/client';
+import {lastSharedProject,openSparkCollaboration} from '../../cloud/spark/client';
 const {incarnation,makeCreateIntent,makeIntent}=require('../../cloud/spark/model.cjs');
 const {makeCommentIntent,makeCommentRemoval}=require('../../cloud/spark/taskNotes.cjs');
 const {timeIntent,formatDay}=require('../../cloud/spark/timeInput.cjs');
@@ -46,6 +46,10 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
   const [projectRecord,setProjectRecord]=useState(null);
   const [commentPage,setCommentPage]=useState(null);
   const [comment,setComment]=useState('');
+  const [cached,setCached]=useState(false);
+  const offline=useRef(false);
+  const [paused,setPaused]=useState(false);
+  const autoHead=useRef(null);
   const [pending,setPending]=useState(0);
   const [review,setReview]=useState(null);
   const [shared,setShared]=useState(null);
@@ -61,7 +65,11 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
   const mounted=useRef(true);
   useEffect(()=>{
     mounted.current=true;
-    return ()=>{mounted.current=false;session.current?.close();session.current=null;};
+    let valid=true;
+    if(live&&!timeOnly&&lastSharedProject)lastSharedProject(uid).then(id=>{
+      if(valid&&id&&liveUid.current===uid&&!session.current)setProject(value=>value||id);
+    }).catch(()=>{});
+    return ()=>{valid=false;mounted.current=false;session.current?.close();session.current=null;};
   },[uid]);
 
   function run(operation) {
@@ -80,6 +88,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
             const journal=session.current.journal();
             setPending(journal.length);
             const head=journal[0];
+            setPaused(head?.state==='attempted');
             setReview(head?.state==='review'?head:null);
             setShared(value=>value?.mutationId===head?.intent.mutationId?value:null);
           } catch {setPending(0);setReview(null);setShared(null);}
@@ -92,6 +101,8 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
   function listen(active,after=null) {
     const token=Symbol();
     pageToken.current=token;
+    offline.current=true;
+    setCached(false);
     confirmedPage.current=null;
     setConfirmations({});
     setPage(null);
@@ -105,6 +116,8 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
         setNotice('The shared task page has invalid lifecycle data. Reopen this project.');
         return;
       }
+      offline.current=false;
+      setCached(false);
       confirmedPage.current=next;
       setPage(next);
       setConfirmations(previous=>Object.fromEntries(Object.entries(previous).filter(([id,revision])=>
@@ -119,7 +132,11 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
       setNotice(error?.code==='workspace-in-use'?'This project is open in another tab.':
         error?.code==='workspace-coordination-unavailable'?'This browser cannot coordinate project edits across tabs.':
         error?.code==='permission-denied'?'Project access ended. Your local projects are still available.':'Project records are unavailable.');
-    },{after,pageLimit:20});
+    },{after,pageLimit:20,onCache:()=>{
+      if(!isCurrent())return;
+      offline.current=true;
+      setCached(true);
+    }});
   }
 
   function resetTask(row=null) {
@@ -136,6 +153,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
     clear?.();
     setPending(active.journal().length);
     setNotice('Saved on this device. Synchronization pending.');
+    if(live&&offline.current)return;
     const result=await active.flushOne({explicitRetry:false});
     if(result.outcome==='paused')return setNotice(pausedNotice);
     if(result.outcome==='review')setNotice('A queued operation needs review. It remains on this device.');
@@ -210,9 +228,12 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
     const next=await api.openTaskSync(id,version);
     if(!mounted.current||liveUid.current!==uid) {await next.close();return;}
     session.current=next;
+    autoHead.current=null;
+    setPaused(false);
     setCurrent(id);setProject(id);setEditVersion(version??null);
     applyProject(next,id,record);
     listen(next);
+    if(live&&!timeOnly&&api.live)await lastSharedProject(uid,id).catch(()=>{});
   }
 
   const submit=(action)=>run(async api=>{
@@ -255,6 +276,25 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
     if(result?.outcome==='review')setNotice('The archive or restore operation needs review.');
   });
   const mayEdit=rootLife.state==='active'&&activeTask&&['owner','manager','contributor'].includes(projectRole);
+  // Only a server-confirmed page may resume unsent task work. A failed
+  // attempt, including a failed local save, needs a deliberate user action.
+  useEffect(()=>{
+    if(!live||timeOnly||busy||cached||paused||review||!pending||!page||
+       rootLife.state!=='active'||!['owner','manager','contributor'].includes(projectRole))return;
+    const active=session.current,token=pageToken.current;
+    if(!active||!token||!isCurrentPage(active,token)||offline.current)return;
+    let head;
+    try {head=active.journal()[0];} catch {return;}
+    if(head?.state!=='pending'||head.intent.actor!==uid||head.intent.projectId!==current||
+       !head.intent.taskId||![undefined,'create'].includes(head.intent.kind)||
+       autoHead.current===head.intent.mutationId)return;
+    autoHead.current=head.intent.mutationId;
+    run(async()=>{
+      if(!isCurrentPage(active,token)||offline.current){autoHead.current=null;return;}
+      const result=await flushQueued(active);
+      if(result?.outcome==='review')setNotice('Conflict · Review the saved task change.');
+    });
+  },[live,timeOnly,busy,cached,paused,review,pending,page,projectRole,current,uid,rootLife.state]);
   const mayComment=mayEdit||(rootLife.state==='active'&&activeTask&&projectRole==='commenter');
   const mayModerate=['owner','manager'].includes(projectRole);
   const original=draft.current;
@@ -457,7 +497,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
           await active.enqueue(intent);
           if(!mounted.current||session.current!==active||liveUid.current!==uid) return;
           resetTask();
-          setNotice('Saved on this device. Sync the queued edit when ready.');
+          setNotice(live?'Saved on this device.':'Saved on this device. Sync the queued edit when ready.');
         } else await queueAndSend(active,intent,()=>resetTask());
       })}/>:<Button label="Create task" disabled={busy||staleDraft||!title.trim()||title.trim().length>240} onPress={()=>submit(async(_api,active,id)=>{
         if(!draft.current||staleDraft)return;
@@ -526,7 +566,8 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
         </>:null}
         <Button label="Close task editor" variant="ghost" disabled={busy||staleDraft} onPress={()=>resetTask()}/>
       </View>:null}
-      <T muted size={12}>Shared project · {review?'Review required':pending?busy?'Synchronizing':'Changes saved locally · Sync or retry to send':!page?'Waiting for server':Object.keys(confirmations).length?'Waiting for confirmation':'Current page synchronized'}</T>
+      <T muted size={12}>Shared project · {!projectRecord?'Synchronization unavailable':review?'Review required · Conflict or denied access':paused?'Sync paused · Retry required':
+        cached?'Offline or reconnecting · Last confirmed page':pending?busy?'Synchronizing':'Changes saved locally · Sync or retry to send':!page?'Waiting for server':Object.keys(confirmations).length?'Waiting for confirmation':'Current page synchronized'}</T>
       {pending>0?<T muted size={13}>{pending} operation(s) saved in the project queue</T>:null}
       {review?<View style={{gap:8}}>
         <T weight="600">Queued edit needs review</T>

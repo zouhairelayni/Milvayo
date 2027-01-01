@@ -367,13 +367,13 @@ test('archived shared task history stays selectable and restore waits for the op
   assert.equal(listeners,1);
 });
 
-function correctionScreen({project, row, refresh, timeOnly=false, retainDraft, flushOne, grant, outbox}) {
+function correctionScreen({live=false,project, row, refresh, timeOnly=false, retainDraft, flushOne, grant, outbox}) {
   const {screenHarness,control,nodes}=harness;
   const observed=[], queue=[], enqueued=[];
-  let opens=0, listens=0, mutations=0, deliver;
+  let opens=0, listens=0, mutations=0, deliver, cache;
   const active={
     observeProject: value=>observed.push(value),
-    listenPage(next){listens++;deliver=next;next({rows:row?[row]:[]});},
+    listenPage(next,error,options){cache=options.onCache;listens++;deliver=next;next({rows:row?[row]:[]});},
     close:async()=>{},journal:()=>queue,
     async enqueue(intent){enqueued.push(intent);queue.push({intent,state:'pending'});},
     async flushOne(){
@@ -391,7 +391,7 @@ function correctionScreen({project, row, refresh, timeOnly=false, retainDraft, f
     openProject:async()=>{opens++;return refresh?.();},
     openTaskSync:async()=>active, grant,
   };
-  const h=screenHarness('src/screens/workspace/SparkCollaboration.js',{}, {globals:{process:{env:{}}},mocks:{
+  const h=screenHarness('src/screens/workspace/SparkCollaboration.js',{}, {globals:{process:{env:{EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST:String(live)}}},mocks:{
     'expo-crypto':{randomUUID:()=> 'correction-'+(++mutations)},'expo-clipboard':{setStringAsync:async()=>true},
     '../../cloud/spark/client':{openSparkCollaboration:()=>api},
     '../../cloud/spark/lifecycle.cjs':require('../../src/cloud/spark/lifecycle.cjs'),
@@ -404,7 +404,7 @@ function correctionScreen({project, row, refresh, timeOnly=false, retainDraft, f
   const button=label=>control(render(),label);
   const press=label=>button(label).props.onPress();
   const input=label=>nodes(render()).find(node=>node.props.accessibilityLabel===label);
-  return {button,press,input,render,observed,enqueued,deliver:page=>deliver(page),counts:()=>[opens,listens]};
+  return {button,press,input,render,observed,enqueued,cache:()=>cache(),deliver:page=>deliver(page),counts:()=>[opens,listens]};
 }
 
 for(const editVersion of [undefined,1]) {
@@ -908,4 +908,62 @@ test('hosted onboarding confirms password, preserves provider choice and securit
  assert.ok(control(render(),'Sign out'));
  assert.ok(!control(render(),'Continue locally without an account'));
  h.unmount();
+});
+
+test('hosted task creation survives offline restart and resumes only pending work on a verified page',{skip:unavailable},async()=>{
+  let saved=null;
+  const sent=[], project={id:'p',name:'Fixture',role:'owner'};
+  const open=async()=>{
+    const outbox=await require('../../src/cloud/spark/outbox.cjs').openOutbox({
+      uid:'alice',projectId:'p',storage:{getItem:()=>saved,setItem:(_,raw)=>{saved=raw;}},
+      transport:{create(intent){
+        sent.push(intent);
+        if(sent.length===1)throw Object.assign(Error(),{code:'unavailable'});
+        return {outcome:'duplicate'};
+      }}
+    });
+    const ui=correctionScreen({live:true,project,outbox});
+    await ui.press('Find approved project by ID');
+    await ui.press('Fixture');
+    return {ui,outbox};
+  };
+  const first=await open();
+  first.ui.cache();
+  first.ui.input('New task title').props.onChangeText('Offline task');
+  await first.ui.press('Create task');
+  assert.match(harness.text(first.ui.render()),/Offline or reconnecting/);
+  const original=first.outbox.snapshot()[0];
+  assert.equal(original.state,'pending');
+  assert.equal(sent.length,0);
+  const {ui,outbox}=await open();
+  ui.render();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(sent,[original.intent]);
+  ui.cache();ui.render();ui.deliver({rows:[]});
+  assert.match(harness.text(ui.render()),/Retry required/);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(sent.length,1);
+  await ui.press('Retry queued edits (1)');
+  assert.deepEqual(sent,[original.intent,original.intent]);
+  assert.equal(outbox.snapshot().length,0);
+  assert.deepEqual(ui.counts(),[0,1]);
+});
+
+test('production defers Apple entry points without hiding linked status or Google', {skip:unavailable},()=>{
+ const {screenHarness,control,text}=harness;
+ let emit;
+ const controller={subscribe(fn){emit=fn;return ()=>{};},getState:()=>({status:'guest',appleAvailable:true,googleAvailable:true})};
+ const h=screenHarness('src/screens/workspace/SparkAccount.js',{},{
+  globals:{process:{env:{NODE_ENV:'production'}}},
+  mocks:{'../../cloud/auth/client':{getSparkAccount:()=>({controller,target:{live:true}})}}});
+ const render=()=>h.render('default',{hosted:true});
+ render();
+ assert.ok(control(render(),'Continue with Google'));
+ assert.equal(control(render(),'Continue with Apple'),undefined);
+ const state={...controller.getState(),status:'verified',account:{verified:true,uid:'a'},methods:['password']};
+ emit(state);
+ assert.ok(control(render(),'Connect Google'));
+ assert.equal(control(render(),'Connect Apple'),undefined);
+ emit({...state,methods:['password','apple.com']});
+ assert.match(text(render()),/Apple\s+· Linked/);
 });

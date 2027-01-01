@@ -127,3 +127,33 @@ test('restricted Rules retain linked frame atomicity, stale lifecycle fences and
   });
  });
 });
+
+test('restricted named restoration and bidirectional task delivery across independent clients',emulator,async()=>{
+ const sdk=require('firebase/firestore');
+ const {hostedPilot}=require('../helpers/named-directory.cjs');
+ await restricted('demo-milvayo-c10-restore',overlay(source,opts),async(env,db)=>{
+  const [owner,member]=opts.uids.map(uid=>hostedPilot(db(uid),sdk,uid));
+  const pid=opts.projects[0];
+  await owner.createProject(pid,'Recovery');
+  await owner.grant(pid,opts.uids[1],'contributor');
+  for(const [writer,reader,id] of [[owner,member,'androidTask'],[member,owner,'webTask']]){
+   const directory=await reader.listProjects({namedId:pid});
+   assert.deepEqual(directory.rows.map(row=>row.id),[pid]);
+   let stop,timer;
+   try{
+    const delivered=new Promise((resolve,reject)=>{
+     timer=setTimeout(()=>reject(Error('No verified task delivery')),15000);
+     stop=reader.listenTasks(pid,page=>{
+      if(!page.fromCache&&!page.hasPendingWrites&&page.rows.some(row=>row.id===id))resolve(page);
+     },reject);
+    });
+    const create=()=>writer.createTask(pid,id,id,'Medium','mutation-'+id);
+    assert.equal((await create()).outcome,'write');
+    assert.equal((await create()).outcome,'duplicate');
+    assert.equal((await delivered).rows.filter(row=>row.id===id).length,1);
+   }finally{clearTimeout(timer);stop?.();}
+  }
+  const clean=hostedPilot(db(opts.uids[0]),sdk,opts.uids[0]);
+  assert.equal((await clean.getTask(pid,'webTask')).title,'webTask');
+ });
+});
