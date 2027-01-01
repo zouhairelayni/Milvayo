@@ -15,8 +15,9 @@ const {projectProjection,referenceState}=require('../../cloud/spark/lifecycle.cj
 const roles=['viewer','commenter','contributor','manager'];
 const inviteUrl=process.env.EXPO_PUBLIC_MILVAYO_INVITE_URL;
 
-export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismissalGuard}) {
+export default function SparkCollaboration({uid,personal=false,storage,timeOnly=false,onSnapshot,dismissalGuard}) {
   const live=process.env.EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST==='true';
+  const [owned,setOwned]=useState(null);
   const [project,setProject]=useState('');
   const [name,setName]=useState('');
   const [projects,setProjects]=useState(null);
@@ -66,7 +67,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
   useEffect(()=>{
     mounted.current=true;
     let valid=true;
-    if(live&&!timeOnly&&lastSharedProject)lastSharedProject(uid).then(id=>{
+    if(!personal&&live&&!timeOnly&&lastSharedProject)lastSharedProject(uid).then(id=>{
       if(valid&&id&&liveUid.current===uid&&!session.current)setProject(value=>value||id);
     }).catch(()=>{});
     return ()=>{valid=false;mounted.current=false;session.current?.close();session.current=null;};
@@ -129,6 +130,10 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
       setConfirmations({});
       if(!draft.current)resetTask();
       setProjectRecord(null);setProjectRole(null);setPage(null);
+      if(personal){
+        setOwned(null);
+        if(error?.code==='permission-denied')storage.removeItem('personal-root-v1').catch(()=>{});
+      }
       setNotice(error?.code==='workspace-in-use'?'This project is open in another tab.':
         error?.code==='workspace-coordination-unavailable'?'This browser cannot coordinate project edits across tabs.':
         error?.code==='permission-denied'?'Project access ended. Your local projects are still available.':'Project records are unavailable.');
@@ -233,15 +238,57 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
     setCurrent(id);setProject(id);setEditVersion(version??null);
     applyProject(next,id,record);
     listen(next);
-    if(live&&!timeOnly&&api.live)await lastSharedProject(uid,id).catch(()=>{});
+    if(!personal&&live&&!timeOnly&&api.live)await lastSharedProject(uid,id).catch(()=>{});
   }
+
+  async function enterOwned(api,row){
+    await open(api,row.id,undefined,row);
+    if(!mounted.current||liveUid.current!==uid)return;
+    setOwned(row);
+    // Only the shortcut is cached. Task access still needs a server snapshot.
+    await storage.setItem('personal-root-v1',JSON.stringify({id:row.id,name:row.name})).catch(()=>{});
+  }
+  function restoreOwned(resume=false){
+    return run(async api=>{
+      const {ownedId,discoverOwned}=require('../../cloud/spark/ownedWorkspace.cjs');
+      if(resume&&api.live){
+        let saved;
+        try{saved=JSON.parse(await storage.getItem('personal-root-v1'));}catch{}
+        if(!mounted.current||liveUid.current!==uid)return;
+        if(saved?.id===ownedId(uid)&&typeof saved.name==='string'){
+          const row={id:saved.id,name:saved.name,role:'owner'};
+          await open(api,row.id,undefined,row);
+          setOwned(row);
+          return;
+        }
+      }
+      let row;
+      try{row=await discoverOwned(api,uid);}
+      catch(error){
+        // Canonical membership checks also deny a missing named root. Only
+        // explicit creation is permitted and a revision-one set cannot replace it.
+        if(error?.code!=='permission-denied'||current)throw error;
+        if(mounted.current&&liveUid.current===uid){
+          setOwned(false);
+          setNotice('No accessible workspace. Creation also requires approval.');
+        }
+        return;
+      }
+      if(!mounted.current||liveUid.current!==uid)return;
+      if(row)await enterOwned(api,row);
+      else setOwned(false);
+    });
+  }
+  useEffect(()=>{
+    if(personal&&live)restoreOwned(true);
+  },[personal,live,uid]);
 
   const submit=(action)=>run(async api=>{
     if(!session.current || !current || !mounted.current || liveUid.current!==uid) return;
     await action(api,session.current,current);
   });
   function pendingFields(row) {
-    if (!row || !editVersion || !pending || !session.current) return null;
+    if (!row || (!editVersion&&!personal) || !pending || !session.current) return null;
     try {
       return session.current.journal().reduce((fields, entry) =>
         entry.intent.taskId === row.id && entry.state !== 'review'
@@ -251,7 +298,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
   function waitingForTask(row) {
     if (!row) return false;
     if (row.revision < confirmations[row.id]) return true;
-    if (!pending || !session.current || !editVersion) return false;
+    if (!pending || !session.current || (!editVersion&&!personal)) return false;
     try { return session.current.journal().some(entry=>entry.intent.taskId===row.id); }
     catch { return true; }
   }
@@ -361,8 +408,27 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
     if(original.fields.has('time'))payload.time={workDate,hours,timeNote};
     if(await Clipboard.setStringAsync(JSON.stringify(payload)))setNotice('Original draft copied.');
   });
+  function pendingCreates(){
+    try{return session.current?.journal().filter(item=>item.intent.kind==='create'&&!page.rows.some(row=>row.id===item.intent.taskId))??[];}
+    catch{return [];}
+  }
   if((original&&original.uid!==uid)||(projection.current&&projection.current.uid!==uid))return null;
   return <View style={{gap:12}}>
+    {personal?<View style={{gap:8}}>
+      {owned===false?<Fragment>
+        <T muted size={13}>Create a private task project for this account. Device-only projects stay on this device.</T>
+        <Input accessibilityLabel="Cloud workspace name" placeholder="Workspace name" value={name} onChangeText={setName} editable={!busy} maxLength={60}/>
+        <Button label="Create cloud workspace" disabled={busy||!name.trim()} onPress={()=>run(async api=>{
+          if(!api.live)throw Error('Hosted account required');
+          const id=require('../../cloud/spark/ownedWorkspace.cjs').ownedId(uid);
+          setOwned(null);
+          const record=await api.createProject(id,name.trim());
+          const row={...record,role:'owner'};
+          await enterOwned(api,row);
+        })}/>
+      </Fragment>:owned?<T weight="600">{owned.name}</T>:<T muted>{busy?'Finding your workspace…':'Cloud workspace unavailable'}</T>}
+      {!projectRecord&&!busy?<Button label="Retry discovery" onPress={()=>restoreOwned()}/>:null}
+    </View>:<Fragment>
     <T muted size={13}>Your account ID is {uid}</T>
     {!timeOnly?<>
     <Input accessibilityLabel={live?'New live test project name':'New demo project name'} placeholder={live?'New live test project name':'New demo project name'} value={name} onChangeText={setName} editable={!busy}/>
@@ -401,8 +467,9 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
         await open(api,parsed.projectId,info.editVersion,info);setLink('');
       })}/>
     </View>:null}
+    </Fragment>}
     {current?<View style={{gap:8}}>
-      <T muted size={13}>{current}</T>
+      {!personal?<T muted size={13}>{current}</T>:null}
       <T muted size={12}>{projectRole?'Role: '+projectRole:'Permissions verified by Firestore on each operation'}</T>
       {rootLife.state==='unknown'?<T muted>Refresh project access before editing.</T>:null}
       {rootLife.state==='tombstoned'?<T muted>Archived project · read-only history</T>:null}
@@ -416,8 +483,8 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
           throw error;
         }
       })}/>
-      {!timeOnly&&projectRole==='owner'?<Button label={rootLife.state==='active'?'Archive project':'Restore project'} variant="secondary" disabled={busy||!projectRecord||projectRecord.revisionUnknown} onPress={()=>archive()}/>:null}
-      {!timeOnly&&projectRole==='owner'?<>
+      {!personal&&!timeOnly&&projectRole==='owner'?<Button label={rootLife.state==='active'?'Archive project':'Restore project'} variant="secondary" disabled={busy||!projectRecord||projectRecord.revisionUnknown} onPress={()=>archive()}/>:null}
+      {!personal&&!timeOnly&&projectRole==='owner'?<>
       {inviteUrl&&rootLife.state==='active'?<Input accessibilityLabel="Invite email" placeholder="Invite email" keyboardType="email-address" value={email} onChangeText={setEmail} editable={!busy}/>:null}
       <Input accessibilityLabel="Member account ID" placeholder="Member account ID" value={target} onChangeText={setTarget} editable={!busy}/>
       <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{roles.map(value=><Button key={value} label={value[0].toUpperCase()+value.slice(1)} variant={value===role?'primary':'secondary'} disabled={busy} onPress={()=>setRole(value)}/>)}</View>
@@ -467,6 +534,8 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
       </>:null}
       {!page?<T muted size={13}>Waiting for a verified project snapshot</T>:null}
       {page?.rows.length===0?<T muted>No tasks on this page</T>:null}
+      {personal&&pending>0&&page?pendingCreates().map(item=>
+        <T key={item.intent.mutationId} muted>{item.intent.desired.title} · {item.state==='review'?'Review required':'Pending'}</T>):null}
       {page?.rows.map(row=><Fragment key={row.id}>
         <Button label={incarnation(row.lifecycle).state==='tombstoned'?'Archived task · '+row.title:pendingFields(row)?.title??row.title} variant="ghost" disabled={busy||staleDraft||waitingForTask(row)} onPress={()=>resetTask(row)}/>
         {!timeOnly&&rootLife.state==='active'&&['owner','manager'].includes(projectRole)?<Button
@@ -505,7 +574,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
         await queueAndSend(active,intent,()=>resetTask());
       })}/>}
       </>:null}
-      {task&&!timeOnly&&!editVersion?<View style={{gap:8}}>
+      {!personal&&task&&!timeOnly&&!editVersion?<View style={{gap:8}}>
         <Button label={commentPage?'Refresh comments':'Read comments'} variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
           setCommentPage(await active.listComments(task.id));
         })}/>
@@ -531,7 +600,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
           if(!staleDraft)await queueAndSend(active,draftIntent('comment',active),()=>{clearDraftGroup('comment');setComment('');});
         })}/></>:null}
       </View>:null}
-      {task&&!editVersion?<View style={{gap:8}}>
+      {personal&&task?<Button label="Close task editor" variant="ghost" disabled={busy||staleDraft} onPress={()=>resetTask()}/>:task&&!editVersion?<View style={{gap:8}}>
         <T weight="600">Shared time entries</T>
         <T muted size={12}>Only this task’s loaded page is shown. Rates are captured at first successful synchronization and are readable by project members. Local cost totals are unchanged.</T>
         <Button label={timePage?'Refresh time entries':'Read time entries'} variant="secondary" disabled={busy} onPress={()=>submit(async(_api,active)=>{
@@ -566,7 +635,7 @@ export default function SparkCollaboration({uid,timeOnly=false,onSnapshot,dismis
         </>:null}
         <Button label="Close task editor" variant="ghost" disabled={busy||staleDraft} onPress={()=>resetTask()}/>
       </View>:null}
-      <T muted size={12}>Shared project · {!projectRecord?'Synchronization unavailable':review?'Review required · Conflict or denied access':paused?'Sync paused · Retry required':
+      <T muted size={12}>{personal?'Cloud workspace':'Shared project'} · {!projectRecord?'Synchronization unavailable':review?'Review required · Conflict or denied access':paused?'Sync paused · Retry required':
         cached?'Offline or reconnecting · Last confirmed page':pending?busy?'Synchronizing':'Changes saved locally · Sync or retry to send':!page?'Waiting for server':Object.keys(confirmations).length?'Waiting for confirmation':'Current page synchronized'}</T>
       {pending>0?<T muted size={13}>{pending} operation(s) saved in the project queue</T>:null}
       {review?<View style={{gap:8}}>

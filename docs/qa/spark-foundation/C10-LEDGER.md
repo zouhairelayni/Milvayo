@@ -96,3 +96,19 @@ Before testing require genuine attestation, fresh headroom with 20% reserve, two
 2. With a confirmed page, disconnect Android and wait for offline status. Save, force stop, reopen as the same UID and reconnect. Reopen Shared tasks and open the remembered ID. Pending tasks should resume on a verified page. An uncertain send must wait for Retry. Check one copy only. Verify explicit conflict review on overlapping edits to the separately authorized editable copy.
 3. Switch A → B → A with work pending. Confirm isolation. Verify revocation and guest, outsider and wrong-project refusal. Never use real data. Stop on unexpected access, operations or quota uncertainty.
 4. Test clean-browser and cleared-storage restoration only on expendable test installations with confirmed server data and independent backups. Enter the approved ID again. Verify only authorized confirmed records return. Erased unsent work cannot be restored. Record results and restore verified containment.
+
+## C10 · Account-owned cloud task workspace · live acceptance pending
+
+Two exact designated accounts were looked up by email with a response field mask. Both were verified and enabled. No user enumeration. The owner accepted unknown quota headroom within existing caps, conditional on separate review of the exact Rules. This supersedes the earlier telemetry hold only. No assertion of zero usage or reserve is possible. No Firestore deployment authorized by that risk acceptance.
+
+The following is **not run on real devices**. Only begin the database checks after matching client distribution, genuine App Check confirmation and separate restricted deployment approval. Keep an operation tally including failed attempts. Do not use private projects.
+
+1. Check the signed app and Web version, identities and genuine attestation independently. Registration and successful Auth alone do not count. Check Play Integrity and Web provider exchange evidence for the test interval without copying tokens. Leave enforcement disabled.
+2. On Android sign in as the designated owner. Open Workspaces → My cloud workspace, create a new empty test workspace and add a disposable task. Only the fixed owner ID can create this root. Do not import local work.
+3. On a clean browser use the same owner account and select My cloud workspace. Verify the same name and task. Create a second task and confirm delivery on Android. Keep both pages open. Verify priority and title edits in reverse. Neither a Sync screen nor manual publication is required.
+4. Disconnect after a verified page, wait for offline state, save a unique change, and force stop. Restart and reconnect. Pending work should resume automatically in the selected workspace on verified access. An attempted operation with unknown outcome must stay paused until explicit Retry. If authentication itself could not restore online, reconnect Account first. Check exactly one copy.
+5. Edit the same field from stale bases and verify conflict review. Switch to device workspaces, sign out, try the collaborator and verify the private root is denied. Return to owner. Verify separate local records, drafts and journals. Test the editable collaboration fixture separately, grant only the designated contributor and verify revocation.
+6. With independent backups and verified delivery, use an expendable installation, clear application storage and select the cloud workspace after sign-in. Confirm synchronized records return. Device-local, unverified and unsent data cannot be recovered this way. Do not clear the only copy of any project.
+7. Stop at a cap, security anomaly or deadline. Restore the checked deny-all file, verify active hash and denial. Record every observation separately from emulator evidence.
+
+The previous named shared-project instructions apply only to the separate collaboration fixture. The controlled owner root is private and cannot grant membership. Apple remains deferred.

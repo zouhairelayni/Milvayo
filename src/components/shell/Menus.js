@@ -132,7 +132,7 @@ function ProjectDrawer({ onClose, onPick, inModal, embedded = false }) {
 // Workspace switcher: same slide-over as the project drawer. Tap a row to open it; the pencil opens rename and delete.
 function WorkspaceDrawer({ onClose, inModal, embedded = false }) {
   const { c } = useTheme();
-  const { workspaceList, workspace, switchWorkspace, createWorkspace, renameWorkspace, deleteWorkspace } = useStore();
+  const { openPersonal, workspaceList, workspace, switchWorkspace, createWorkspace, renameWorkspace, deleteWorkspace } = useStore();
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
   const [editId, setEditId] = useState('');
@@ -161,6 +161,11 @@ function WorkspaceDrawer({ onClose, inModal, embedded = false }) {
       </View> : null}
       {inModal ? <InlineNotice /> : null}
       <Body {...(embedded ? { style: { gap: 8 } } : { showsVerticalScrollIndicator: false, keyboardShouldPersistTaps: 'handled', contentContainerStyle: { gap: 6 } })}>
+        {openPersonal?<View style={{gap:8,padding:12}}>
+          <Button label="My cloud workspace" disabled={busy} onPress={()=>run(openPersonal)}/>
+          <T muted size={12}>Sync one private task project across devices. Local workspaces stay here.</T>
+          <T weight="600">Device only</T>
+        </View>:null}
         {workspaceList.items.map((w) => {
           const on = w.id === workspaceList.activeId;
           return (

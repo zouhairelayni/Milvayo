@@ -6101,3 +6101,7 @@ Hosted accounts now open independent local workspaces. Old unowned data stays qu
 Hosted Shared tasks remembers the last opened ID per account on that device. Reopening still verifies project access. Unsent task changes can resume when the existing page listener confirms the server again. Uncertain attempts still require Retry. Offline, denied and review states remain distinct. Private workspace files are never uploaded by signing in. Live sync acceptance remains pending.
 
 Apple sign-in and linking controls are hidden in production pending valid provider setup. Existing provider code and linked status remain available.
+
+## 0.8.10 · C10 controlled account workspace
+
+Added an opt-in cloud task workspace for the approved owner profile. The selected workspace reopens automatically per account. A clean client can find the same project without entering a project ID. Local workspaces keep their existing device-only storage. Unsent task edits resume through the existing scoped queue. Uncertain sends still require explicit Retry. Controlled live acceptance remains open.

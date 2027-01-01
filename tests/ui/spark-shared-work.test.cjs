@@ -367,7 +367,7 @@ test('archived shared task history stays selectable and restore waits for the op
   assert.equal(listeners,1);
 });
 
-function correctionScreen({live=false,project, row, refresh, timeOnly=false, retainDraft, flushOne, grant, outbox}) {
+function correctionScreen({live=false,personal=false,storage,cloud,project, row, refresh, timeOnly=false, retainDraft, flushOne, grant, outbox}) {
   const {screenHarness,control,nodes}=harness;
   const observed=[], queue=[], enqueued=[];
   let opens=0, listens=0, mutations=0, deliver, cache;
@@ -389,18 +389,19 @@ function correctionScreen({live=false,project, row, refresh, timeOnly=false, ret
   const api={
     listProjects:async()=>({rows:[project,{id:'other',name:'Other',role:'viewer'}]}),
     openProject:async()=>{opens++;return refresh?.();},
-    openTaskSync:async()=>active, grant,
+    openTaskSync:async()=>active, grant,...cloud,
   };
   const h=screenHarness('src/screens/workspace/SparkCollaboration.js',{}, {globals:{process:{env:{EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST:String(live)}}},mocks:{
     'expo-crypto':{randomUUID:()=> 'correction-'+(++mutations)},'expo-clipboard':{setStringAsync:async()=>true},
     '../../cloud/spark/client':{openSparkCollaboration:()=>api},
+    '../../cloud/spark/ownedWorkspace.cjs':require('../../src/cloud/spark/ownedWorkspace.cjs'),
     '../../cloud/spark/lifecycle.cjs':require('../../src/cloud/spark/lifecycle.cjs'),
     '../../cloud/spark/model.cjs':{...require('../../src/cloud/spark/model.cjs'),makeIntent:(base,uid,id,changes)=>
       require('../../src/cloud/spark/model.cjs').makeIntent(base,uid,id,{...changes})},
     '../../cloud/spark/taskNotes.cjs':require('../../src/cloud/spark/taskNotes.cjs'),
     '../../cloud/spark/timeInput.cjs':require('../../src/cloud/spark/timeInput.cjs'),
   }});
-  const render=(uid='alice')=>h.render('default',{uid,timeOnly});
+  const render=(uid='alice')=>h.render('default',{uid,timeOnly,personal,storage});
   const button=label=>control(render(),label);
   const press=label=>button(label).props.onPress();
   const input=label=>nodes(render()).find(node=>node.props.accessibilityLabel===label);
@@ -966,4 +967,47 @@ test('production defers Apple entry points without hiding linked status or Googl
  assert.equal(control(render(),'Connect Apple'),undefined);
  emit({...state,methods:['password','apple.com']});
  assert.match(text(render()),/Apple\s+· Linked/);
+});
+
+test('personal workspace creates once, resumes offline work without reopening sync and restores from a clean device',{skip:unavailable},async()=>{
+ const {ownedId}=require('../../src/cloud/spark/ownedWorkspace.cjs');
+ const pid=ownedId('alice');
+ assert.notEqual(pid,ownedId('bob'));
+ const turn=()=>new Promise(resolve=>setImmediate(resolve));
+ let root,lookups=0,writes=0;
+ const cloud={live:true,async listProjects({namedId}){
+   assert.equal(namedId,pid);lookups++;
+   if(!root)throw Object.assign(Error(),{code:'permission-denied'});
+   return {rows:[root]};
+ },async createProject(id,name){
+   assert.equal(id,pid);assert.equal(root,undefined);
+   root={id,name,role:'owner'};return root;
+ }};
+ const boot=async disk=>{
+   const storage={getItem:key=>disk.get(key)??null,async setItem(key,v){disk.set(key,v);}};
+   const outbox=await require('../../src/cloud/spark/outbox.cjs').openOutbox({
+     storage,projectId:pid,uid:'alice',transport:{create(){writes++;return {outcome:'write'};}}
+   });
+   const ui=correctionScreen({live:true,personal:true,storage,cloud,outbox});
+   ui.render();await turn();ui.render();await turn();
+   return ui;
+ };
+ const disk=new Map();
+ const ui=await boot(disk);
+ ui.input('Cloud workspace name').props.onChangeText('My tasks');
+ await ui.press('Create cloud workspace');
+ assert.deepEqual(ui.counts(),[0,1]);
+ assert.equal(ui.button('Set member role'),undefined);
+ ui.cache();
+ ui.input('New task title').props.onChangeText('Offline creation');
+ await ui.press('Create task');
+ assert.match(harness.text(ui.render()),/Offline creation/);
+ assert.equal(writes,0);
+ const resumed=await boot(disk);
+ assert.deepEqual(resumed.counts(),[0,1]);
+ assert.equal(writes,1);assert.equal(lookups,1);
+ const fresh=await boot(new Map());
+ assert.match(harness.text(fresh.render()),/My tasks/);
+ assert.deepEqual(fresh.counts(),[0,1]);
+ assert.equal(writes,1);assert.equal(lookups,2);
 });

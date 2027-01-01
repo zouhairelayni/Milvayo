@@ -235,3 +235,41 @@ MOCTEST passed 680 offline and 2,251 emulator samples. All 320 original budgets 
 - emulator ee6a02f528a0efa460da111ad3ea0c2b7f63efedddb4e7921dcdcd3679b9699a
 - Source v1 5fd61ba1c5f1a5b5b1401b5ef213c6b3bd387fea052108e442b71c0ab706abb9
 - Source v2 acc7cbbb6d39a3a7472adc9a246ef268429a1344aac8b143d2ea852e3dbfbaaa
+
+### C10 · Private account task workspace
+
+The controlled profile uses one protocol-1 project as the workspace and its project. Its stable ID is derived from the Firebase project, version and authenticated UID. This address is not a secret and does not grant authority. The independently generated Rules constrain the owner, both project IDs, expiry, protocols and roles. The second project is a separate protocol-2 editable fixture with settings, main board and one disposable task. No duplicate collection, sync worker or workspace document. The allowlist and fixture are kept outside Git.
+
+Only an explicit cloud selection changes the UID-scoped workspace preference. A local workspace or quarantine is never a publication source. Warm startup uses a scoped ID and display name to attach the existing bounded listener. A server-confirmed page is required before editing or draining the pending journal. Cold discovery uses a named membership query. Missing private projects can produce a denied query. The explicit create action cannot replace a root. A local draft after disconnect can be saved against an already verified page. A cold offline start does not expose cached cloud tasks. Reconnect may require restoring a verified Firebase session. Device-only work remains independently accessible.
+
+This one-project pilot does not upload a workspace tree, or support arbitrary multi-project groups. Protocol 1 supports task creation, title and priority. Editable imported records keep protocol 2 semantics. Additional families are excluded from this overlay. Do not use the general publication profile for private edits.
+
+**Private test packet.** The two designated accounts were enabled and verified at read-only lookup. Exact IDs, generated source, both diffs, fixture, rollback configuration and checksums are in the private Termux review directory outside the repository. Proposed source SHA-256 e3e2d2b1670ad3cc3496f8edb9da4113ef2d2997ae13f2424f66de7df99ee555, from separately authorized activation until 2027-01-01T21:50:48.024Z. If expired regenerate, retest and request new approval. Target milvayo default database only, selector firestore:rules. Same deny-all rollback SHA-256 0ac74054628e6fd0739dab385c6745cd905eb242c371723bb09a5e00acf9b8d0. Billing was disabled and Firestore App Check unenforced at preflight. The owner accepted bounded unknown headroom, not a measurement. No quota increase. Caps 200 estimated reads including dependent accesses and listeners, 40 attempted writes, zero deletes, 1 MiB Firestore and 50 MiB Hosting. No client or Rules claim of a hard budget counter.
+
+The exact prospective bytes were exercised against a disposable emulator with synthetic authenticated contexts for the designated UIDs. The first test incorrectly expected an empty query for a nonexistent named project. The canonical membership predicate denied it. The correction preserves that denial. Fresh discovery, private ACL refusal, rejected anonymous/unverified/outsider access, distinct owner and contributor roles, revocation, restoration, publication, duplicate and conflict controls passed. SDK measurements below exclude Rules-dependent reads, actual wire bytes, provider exchanges and billing.
+
+| Operation | Reads | Writes | Deletes | Additional evidence |
+|---|---:|---:|---:|---|
+| Absent named lookup | 0 returned | 0 | 0 | One denied query, billing unknown |
+| Create personal root | 0 | 1 | 0 | No local workspace data |
+| Clean discovery | 1 | 0 | 0 | One query, one root |
+| Hydrate one task | 0 explicit | 0 | 0 | One listener, one callback, one document |
+| Create or edit task | 1 | 1 | 0 | One transaction each |
+| Exact create or edit replay | 1 | 0 | 0 | Stable operation identity |
+| Overlap | 1 | 0 | 0 | Conflict |
+| Three-record editable fixture publication | 7 | 7 | 0 | Excludes grant and revocation |
+| Contributor typed edit | 1 | 1 | 0 | One transaction |
+
+The supplemental meter checks reuse existing MOCTEST instrumentation. They are separate from the 320 preserved budget definitions. The live result remains unverified. See C10-LEDGER.md for device gates.
+
+#### F17 automated gate · 0.8.10
+
+Clean MTEST passed 1,545 application, 576 legacy emulator and 35 Spark emulator tests, with zero failures and 36/20/0 skips respectively. Suite counts overlap and dedicated emulator cases are skipped outside their runners. The first run failed a path header check on an ignored F16 evidence helper. The helper was preserved byte-for-byte with a text suffix, the failed archive retained, and all six structure checks passed. No test or budget was weakened. Focused account and screen checks passed 43. Both MOCTEST modes passed, 680 offline and 2,251 emulator samples, 320/320 unchanged budgets. Expo validation, syntax, Android JS export and Chromium cache upgrade, signed-out navigation and offline reload passed. Physical and attestation tests are pending. To reverse the client change, use the prior 37a1cb42 builds with the same account storage, retaining all private data and journals. Restore database containment independently. Incremental and cumulative reconstruction evidence stays outside Git.
+
+- Source fingerprint 1ab5c26193ae6a435a5637c21aa8233d199604d01a482b964abb9b133f242ff8
+- Expanded fingerprint d68e7b545ce588519cbadd15ab26a72f2cd601b9918f89ce27ec3561041a25a0
+- Initial failed MTEST SHA-256 152984e2ef21f37057fa699fed91d6bcadf9057ad1455f92d0ba19546bd65958
+- Final MTEST SHA-256 9705a9d9ab4c4a67ccede685a0d47bfc2d1e122a474885164eda091cc6f7ced5
+- Offline MOCTEST SHA-256 fc79e09d4f20170c229c1f3cf0fba4ef4481be25282bdf0de25720acee7edc75
+- Emulator MOCTEST SHA-256 5719c86a318fcb1c1d153f49409d2e8ab85c3d9b0f8d6f38efe1de661e53cd74
+- Web archive SHA-256 1b0cc342d84393ed2b21d12cb6081eb41e47949533c6197b7c925ff3b3372317

@@ -27,6 +27,17 @@ const current=w=>w.projects.find(p=>p.id===w.selectedId);
 
 export function StoreProvider({children,onReady,loading,scope}){
  const [AsyncStorage]=useState(()=>require('./accountStorage.cjs').accountStorage(deviceStorage,scope.projectId,scope.uid));
+ const hosted=scope.private&&scope.projectId==='milvayo'&&process.env.EXPO_PUBLIC_MILVAYO_SHARED_LIVE_TEST==='true';
+ const [personal,setPersonal]=useState(false);
+ const selectPersonal=async enabled=>{
+  if(!hosted||!loaded.current||swapping.current)return false;
+  try{
+   await AsyncStorage.setItem('workspace-mode-v1',enabled?'personal':'local');
+   if(!loaded.current)return false;
+   setPersonal(enabled);
+   return true;
+  }catch{notify('Workspace selection could not be saved.','error');return false;}
+ };
  const [backupJobs]=useState(()=>require('./backupJobs').createBackupJobs(AsyncStorage));
  const [ws,setWs]=useState(null),[fault,setFault]=useState(''),[ready,setReady]=useState(false),[loadErrorCode,setLoadErrorCode]=useState('');
  useEffect(()=>{if(ready)onReady?.();},[ready,onReady]);
@@ -55,6 +66,11 @@ export function StoreProvider({children,onReady,loading,scope}){
    const started = Date.now();
    diagnosticMonitor.recordAction('startup storage read started');
    diagnosticMonitor.recordStartup('storage read started');
+   if(hosted){
+    const mode=await AsyncStorage.getItem('workspace-mode-v1');
+    if(!active)return;
+    setPersonal(mode==='personal');
+   }
    const rawIndex=await AsyncStorage.getItem(workspaces.INDEX_KEY);
    const parsed=workspaces.parseIndex(rawIndex),index=workspaces.reconcileIndex(parsed,await AsyncStorage.getAllKeys());
    await require('../cloud/lease.cjs').recoverCloudLease(AsyncStorage,index.activeId);
@@ -319,9 +335,13 @@ export function StoreProvider({children,onReady,loading,scope}){
  const view=useMemo(()=>ws?diagnosticMonitor.measureWork('selected project projection',()=>bridge.projectView(ws)):null,[ws]);
  const projects=useMemo(()=>ws?ws.projects.map(p=>({id:p.id,name:p.name,release:p.version,tasks:p.tasks.length,current:p.id===ws.selectedId,archived:p.archived})):[],[ws]);
  const workspaceList=useMemo(()=>idx?{activeId:idx.activeId,items:idx.items}:null,[idx]);
- const context=useMemo(()=>({backupJobs,storage:AsyncStorage,s:view,projects,workspace:ws,workspaceList,workspaceId:idx?.activeId,error:fault,notice,dismissNotice,...api}),[view,projects,ws,workspaceList,idx,fault,notice,dismissNotice,api]);
+ const context=useMemo(()=>({openPersonal:hosted?()=>selectPersonal(true):null,backupJobs,storage:AsyncStorage,s:view,projects,workspace:ws,workspaceList,workspaceId:idx?.activeId,error:fault,notice,dismissNotice,...api}),[view,projects,ws,workspaceList,idx,fault,notice,dismissNotice,api]);
  if(!ready)return loading!==undefined?loading:<View style={{flex:1,alignItems:'center',justifyContent:'center',gap:10}}><BoardMorph size={64}/><T weight="600">Opening your workspace</T><T muted size={13}>Projects and tasks stay on this device.</T></View>;
  if(!ws)return <View style={{flex:1,justifyContent:'center',padding:28,gap:12}}><T weight="600">{loadErrorCode==='workspace-in-use'?'Workspace open in another tab':loadErrorCode==='workspace-coordination-unavailable'?'Browser write coordination unavailable':'Workspace data could not be opened safely'}</T><T>{fault}</T>{!loadErrorCode.startsWith('workspace-')?<T>Return to your last working release. Do not clear application storage.</T>:null}</View>;
+ if(personal&&hosted){
+  const OwnedWorkspace=require('../screens/workspace/OwnedWorkspace').default;
+  return <OwnedWorkspace key={scope.uid} uid={scope.uid} storage={AsyncStorage} leave={()=>selectPersonal(false)}/>;
+ }
  return <ActionsContext.Provider value={api}><StoreContext.Provider value={context}><View style={{flex:1}}>{children}</View></StoreContext.Provider></ActionsContext.Provider>;
 }
 export const useStore=()=>useContext(StoreContext);

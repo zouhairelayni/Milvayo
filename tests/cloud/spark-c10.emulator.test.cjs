@@ -157,3 +157,9 @@ test('restricted named restoration and bidirectional task delivery across indepe
   assert.equal((await clean.getTask(pid,'webTask')).title,'webTask');
  });
 });
+
+test('personal profile confines the owner root and supports isolated restore and editable publication',emulator,async()=>{
+ const personal={...opts,personal:true,projects:[require('../../src/cloud/spark/ownedWorkspace.cjs').ownedId(opts.uids[0]),'editableTest']};
+ const rules=overlay(source,personal);
+ await restricted('demo-milvayo-c10-personal',rules,(env,db)=>require('../helpers/owned-spark.cjs').exercise(env,db,personal));
+});
